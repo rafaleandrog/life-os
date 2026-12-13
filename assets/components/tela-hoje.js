@@ -1,5 +1,5 @@
 'use strict';
-/* ============ TELA: HOJE ============
+/* ============ TELA: PRINCIPAL (rota #/hoje) ============
    Carga do dia (eventos + estimativas × janela útil), linha do tempo e, ao lado,
    Atrasadas · Hoje sem horário · Responder (por destinatário). Só leitura. */
 function saudacaoSP() {
@@ -64,27 +64,87 @@ function respondeHTML() {
   return blocoLateral('Responder', ts.length, ks.map(k => '<div class="hj-resp"><div class="hj-para">' + ICO.user + esc(k) + '<span>' + g.get(k).length + '</span></div>'
     + ordenar(g.get(k), ordLista).map(t => linhaTarefa(t, { semPrio: false })).join('') + '</div>').join(''));
 }
-function hojeHTML() {
-  const hoje0 = spHoje(), c = cargaDia(hoje0);
-  const abertas = T('tarefas').filter(aberta);
-  const atras = ordenar(abertas.filter(t => t.vencimento && t.vencimento < hoje0), t => t.vencimento + prioDe(t));
-  const semHora = ordenar(abertas.filter(t => t.vencimento === hoje0 && !t.hora), ordLista);
-  const { dia, itens } = itensDoDia(hoje0);
-  const vazio = !dia.length && !itens.length && !semHora.length && !atras.length;
-  const d = pDate(hoje0);
-  const resumo = DIAS_SEM_FULL[d.getDay()] + ', ' + d.getDate() + ' de ' + MESES[d.getMonth()];
-  const timeline = (dia.length || itens.length) ? '<div class="lt">' + linhaTempoHTML(hoje0) + '</div>' : '<div class="vazio sm"><div class="vazio-t">Nada marcado para hoje.</div></div>';
-  let extra = '';
-  try { extra = (typeof habitoChipsHTML === 'function' && (habitoChipsHTML() || '')) ? '<div class="hj-hab">' + habitoChipsHTML() + '</div>' : ''; } catch (_) {}
-  return '<div class="pg">' + cabecalhoTela(ucfirst(resumo), esc(saudacaoSP()) + '.') + cargaBarraHTML(c)
-    + (vazio && !respondeHTML() ? '<div class="vazio"><div class="vazio-t">Nada marcado para hoje.</div></div>' : '')
-    + '<div class="hj-grid"><section class="hj-l"><h2 class="hj-h">Linha do tempo</h2>' + timeline + '</section>'
-    + '<div class="hj-r">'
-    + blocoLateral('Atrasadas', atras.length, atras.map(t => linhaTarefa(t)).join(''), 'atras')
-    + blocoLateral('Hoje sem horário', semHora.length, semHora.map(t => linhaTarefa(t)).join(''))
-    + respondeHTML()
-    + (!atras.length && !semHora.length && !respondeHTML() ? '<section class="hj-s"><h2>Pendências</h2><div class="vazio sm"><div class="vazio-s">Sem atrasadas, sem tarefas soltas hoje.</div></div></section>' : '')
-    + '</div></div>'
-    + (extra ? '<details class="hj-mais"><summary>Hábitos de hoje</summary>' + extra + '</details>' : '') + '</div>';
+
+/* ---- indicadores ---- */
+const feitaEm = (t, ini, fim) => t.concluida && t.concluida_em && spPartes(t.concluida_em).data >= ini && spPartes(t.concluida_em).data <= (fim || ini);
+function indicadoresHTML(itens) {
+  return '<dl class="ind">' + itens.map(([l, v, sub, cls]) => '<div class="' + (cls || '') + '"><dt>' + l + '</dt><dd>' + v + '</dd>' + (sub ? '<small>' + sub + '</small>' : '') + '</div>').join('') + '</dl>';
 }
-reg('hoje', { titulo: 'Hoje', render: () => { garantirCarga(); return TelaEstado.carregando && !T('tarefas').length ? '<div class="pg">' + cabecalhoTela('Hoje') + esqueletoHTML(6) + '</div>' : hojeHTML(); } });
+function indicadoresDia(hoje0, c) {
+  const doDia = T('tarefas').filter(t => !t.abandonada && t.vencimento === hoje0 || feitaEm(t, hoje0));
+  const feitas = doDia.filter(t => t.concluida).length, atras = T('tarefas').filter(t => aberta(t) && t.vencimento && t.vencimento < hoje0).length;
+  const livre = Math.max(0, c.janela - c.total);
+  return indicadoresHTML([['Feitas hoje', feitas + '<span> de ' + doDia.length + '</span>', null],
+    ['Atrasadas', String(atras), atras ? 'pedem decisão' : 'em dia', atras ? 'err' : ''],
+    ['Horas livres', fmtHoras(livre), 'da janela de ' + fmtHoras(c.janela)],
+    ['Reuniões e eventos', fmtHoras(c.evMin), eventosDoDia(hoje0).timed.length + ' no calendário']]);
+}
+function diasDaSemana(ref) { const ini = inicioSemana(ref); return Array.from({ length: 7 }, (_, i) => addDias(ini, i)); }
+function indicadoresSemana(dias) {
+  const ini = dias[0], fim = dias[6], hoje0 = spHoje();
+  const prev = T('tarefas').filter(t => !t.abandonada && t.vencimento && t.vencimento >= ini && t.vencimento <= fim);
+  const feitas = prev.filter(t => t.concluida).length;
+  const cargas = dias.map(cargaDia), util = dias.filter(d => pDate(d).getDay() % 6 !== 0).length || 5;
+  const tot = cargas.reduce((s, c) => s + c.total, 0), cap = cfgJanelaUtilMin() * util;
+  const sobre = cargas.filter(c => c.sobrecarga).length;
+  const atras = T('tarefas').filter(t => aberta(t) && t.vencimento && t.vencimento < hoje0).length;
+  return indicadoresHTML([['Concluídas na semana', feitas + '<span> de ' + prev.length + '</span>', prev.length ? Math.round(feitas / prev.length * 100) + '% do previsto' : null],
+    ['Horas previstas', fmtHoras(tot), 'de ' + fmtHoras(cap) + ' em ' + util + ' dias úteis'],
+    ['Dias carregados', String(sobre), sobre ? 'acima da janela de ' + fmtHoras(cfgJanelaUtilMin()) : 'nenhum acima da janela', sobre ? 'warn' : ''],
+    ['Atrasadas', String(atras), atras ? 'de semanas anteriores ou de hoje' : 'em dia', atras ? 'err' : '']]);
+}
+/* ---- painéis recolhíveis: triagem e revisão ---- */
+function paineisHTML() {
+  const fila = ordenar(T('entrada').filter(n => ['proposto', 'revisar'].includes(n.status_triagem)), n => n.recebido_em || '', true);
+  const rv = (typeof listaRevisoes === 'function') ? listaRevisoes('noturna')[0] : null;
+  const ensaio = modoTriagem() === 'ensaio' ? '<div class="tg-faixa" role="status">' + ICO.bolt + '<b>Modo ensaio:</b> o Duet só propõe</div>' : '';
+  return '<div class="hj-pn">'
+    + '<details class="hj-mais"' + (fila.length ? '' : '') + '><summary>' + ICO.triagem + 'Fila de triagem <span class="c">' + fila.length + '</span></summary>' + ensaio
+    + '<p class="tg-nota">Somente leitura. Aprovar ou rejeitar é conversa com o Duet.</p>'
+    + (fila.length ? '<div class="tg-l">' + fila.slice(0, 5).map(cartaoTriagem).join('') + '</div>' + (fila.length > 5 ? '<p><button class="btn ghost small" data-act="nav" data-r="triagem">Ver as ' + fila.length + ' da fila</button></p>' : '') : '<div class="rv-v">Fila vazia.</div>') + '</details>'
+    + '<details class="hj-mais"><summary>' + ICO.revisao + 'Revisão das 22h <span class="c">' + (rv ? fmtDM(revData(rv)) : '—') + '</span></summary>'
+    + (rv ? revisaoCorpoHTML(rv) + '<p><button class="btn ghost small" data-act="nav" data-r="revisao/historico">Ver histórico de revisões</button></p>' : '<div class="rv-v">Nenhuma revisão das 22h ainda.</div>') + '</details></div>';
+}
+/* ---- dia ---- */
+function diaHTML() {
+  const hoje0 = spHoje(), c = cargaDia(hoje0);
+  const todas = T('tarefas').filter(t => !t.abandonada);
+  const atras = ordenar(todas.filter(t => aberta(t) && t.vencimento && t.vencimento < hoje0), t => t.vencimento + prioDe(t));
+  const doDia = ordenar(todas.filter(t => t.vencimento === hoje0 || feitaEm(t, hoje0)), t => (t.hora ? '0' + t.hora : '1') + prioDe(t));
+  const { dia, itens } = itensDoDia(hoje0);
+  const vazio = !dia.length && !itens.length && !doDia.length && !atras.length;
+  const timeline = (dia.length || itens.length) ? '<div class="lt">' + linhaTempoHTML(hoje0) + '</div>' : '<div class="vazio sm"><div class="vazio-t">Nada marcado para hoje.</div></div>';
+  return cargaBarraHTML(c) + indicadoresDia(hoje0, c)
+    + (vazio && !respondeHTML() ? '<div class="vazio"><div class="vazio-t">Nada marcado para hoje.</div></div>' : '')
+    + '<div class="hj-grid"><div class="hj-l">'
+    + blocoLateral('Atrasadas', atras.length, atras.map(t => linhaTarefa(t)).join(''), 'atras')
+    + blocoLateral('Hoje', doDia.length, doDia.map(t => linhaTarefa(t)).join(''))
+    + respondeHTML()
+    + '</div><aside class="hj-r"><h2 class="hj-h">Linha do tempo</h2>' + timeline + '</aside></div>' + paineisHTML();
+}
+/* ---- semana ---- */
+function semanaHTML(ref) {
+  const dias = diasDaSemana(ref), hoje0 = spHoje();
+  const linhas = dias.map(d => {
+    const dt = pDate(d), c = cargaDia(d), ev = eventosDoDia(d), ts = ordenar(T('tarefas').filter(t => !t.abandonada && t.vencimento === d), t => (t.hora ? '0' + t.hora : '1') + prioDe(t));
+    const pct = Math.min(100, c.total / (Math.max(c.janela, c.total) || 1) * 100);
+    const evs = ev.dia.map(x => '<div class="sm-ev"><i style="background:' + corEvento(x.e) + '"></i><span>' + esc(x.e.titulo) + '</span><small>dia inteiro</small></div>').join('')
+      + ev.timed.map(x => '<div class="sm-ev"><i style="background:' + corEvento(x.e) + '"></i><span>' + esc(x.e.titulo) + '</span><small>' + minParaHM(x.ini) + '–' + minParaHM(x.fim >= 1440 ? 0 : x.fim) + '</small></div>').join('');
+    return '<section class="sm-d' + (d === hoje0 ? ' hoje' : '') + (d < hoje0 ? ' passou' : '') + '"><header class="sm-h"><button class="sm-dn" data-act="nav" data-r="agenda/dia/' + d + '" aria-label="Abrir ' + d + ' na agenda"><span>' + DIAS_SEM[dt.getDay()] + '</span><b>' + dt.getDate() + '</b></button>'
+      + '<div class="sm-c"><div class="sm-bar' + (c.sobrecarga ? ' alta' : '') + '"><i style="width:' + pct.toFixed(1) + '%"></i></div><small>' + (c.total ? fmtHoras(c.total) + ' de ' + fmtHoras(c.janela) : 'livre') + '</small></div></header>'
+      + '<div class="sm-b">' + evs + ts.map(t => linhaTarefa(t, { semFrente: false })).join('') + (!evs && !ts.length ? '<div class="sm-v">Nada marcado</div>' : '') + '</div></section>';
+  }).join('');
+  return indicadoresSemana(dias) + '<div class="sm">' + linhas + '</div>';
+}
+reg('hoje', {
+  titulo: 'Principal',
+  render: (params) => {
+    garantirCarga();
+    const modo = params[0] === 'semana' ? 'semana' : 'dia';
+    const d = pDate(spHoje()), seg = [['dia', 'Dia'], ['semana', 'Semana']];
+    const resumo = DIAS_SEM_FULL[d.getDay()] + ', ' + d.getDate() + ' de ' + MESES[d.getMonth()];
+    const tabs = '<div class="seg" role="tablist" aria-label="Período">' + seg.map(([v, l]) => '<button role="tab" aria-selected="' + (v === modo) + '" class="' + (v === modo ? 'on' : '') + '" data-act="nav" data-r="hoje' + (v === 'semana' ? '/semana' : '') + '">' + l + '</button>').join('') + '</div>';
+    if (TelaEstado.carregando && !T('tarefas').length) return '<div class="pg">' + cabecalhoTela('Principal', '', tabs) + esqueletoHTML(6) + '</div>';
+    return '<div class="pg">' + cabecalhoTela(ucfirst(resumo), esc(saudacaoSP()) + '.', tabs) + (modo === 'semana' ? semanaHTML(spHoje()) : diaHTML()) + '</div>';
+  }
+});
