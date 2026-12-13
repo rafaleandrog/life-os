@@ -109,7 +109,7 @@ async function loginGoogle() {
   const client = window.supabaseClient;
   if (!client || !client.auth) {
     AUTH_STATE.error = 'Supabase indisponível. Tente novamente em instantes.';
-    toast(AUTH_STATE.error, { icone: '⚠️' });
+    toast(AUTH_STATE.error, { icone:'<i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>' });
     setAuthButtonVisible(true);
     return;
   }
@@ -123,7 +123,7 @@ async function loginGoogle() {
   });
   if (error) {
     AUTH_STATE.error = error.message;
-    toast('Falha no login Google: ' + error.message, { icone: '❌' });
+    toast('Falha no login Google: ' + error.message, { icone:'<i class="fa-solid fa-xmark" aria-hidden="true"></i>' });
     setAuthButtonVisible(true);
   }
 }
@@ -133,12 +133,12 @@ async function logout() {
   if (!client || !client.auth) return;
   const { error } = await client.auth.signOut();
   if (error) {
-    toast('Falha ao sair: ' + error.message, { icone: '❌' });
+    toast('Falha ao sair: ' + error.message, { icone:'<i class="fa-solid fa-xmark" aria-hidden="true"></i>' });
     return;
   }
   esquecerRegistroLogin();   // próximo login recomeça a contagem dos N dias
   updateAuthSession(null);
-  toast('Sessão encerrada.', { icone: '👋' });
+  toast('Sessão encerrada.', { icone:'<i class="fa-solid fa-hand" aria-hidden="true"></i>' });
 }
 
 async function restoreSession() {

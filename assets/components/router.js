@@ -60,7 +60,7 @@ function renderNav(atual) {
   $('#tabbar').innerHTML = tabs.map(t => '<button class="tb'+(base===t[0]||(t[0]==='mais'&&!MENU_PRINCIPAL.includes(base))?' on':'')+'" data-act="'+(t[0]==='mais'?'menu-mais':'nav')+'" data-r="'+t[0]+'"><span class="em">'+(t[0]==='mais'?iconeMenu('mais'):iconeMenu(t[0]))+'</span>'+t[2]+'</button>').join('');
   let fd = $('#fabdesk');
   if (!fd && matchMedia('(min-width:900px)').matches) {
-    fd = document.createElement('button'); fd.id = 'fabdesk'; fd.className = 'fab-desktop'; fd.innerHTML = '+';
+    fd = document.createElement('button'); fd.id = 'fabdesk'; fd.className = 'fab-desktop'; fd.innerHTML = '<i class="fa-solid fa-plus" aria-hidden="true"></i>';
     fd.setAttribute('data-act','fab'); fd.setAttribute('aria-label','Adicionar'); fd.title = 'Adicionar'; document.body.appendChild(fd);
   }
 }
@@ -77,23 +77,23 @@ act('menu-mais', () => {
   const itens = MENU.filter(([r]) => !MENU_PRINCIPAL.includes(r) && !MENU_OCULTO.includes(r));
   modal('<div class="bx-h"><div class="h2">Mais</div></div><div class="fabmenu">'
     + itens.map(([r,em,l]) => '<button data-act="nav-close" data-r="'+r+'"><span class="em">'+iconeMenu(r)+'</span>'+l+'</button>').join('')
-    + '<button data-act="fab"><span class="em">+</span>Adicionar</button></div>');
+    + '<button data-act="fab"><span class="em"><i class="fa-solid fa-plus" aria-hidden="true"></i></span>Adicionar</button></div>');
 });
 act('nav-close', el => { closeModal(); nav(el.dataset.r); });
 
-/* ============ MENU ➕ (registro em ≤ 2 toques) ============ */
+/* ============ MENU + (registro em ≤ 2 toques) ============ */
 const FAB_ITENS = [
-  ['qa-tarefa','✅','Tarefa'], ['qa-habito','🔁','Hábito'], ['qa-treino','🏋️','Treino'],
-  ['qa-corrida','🏃','Corrida'], ['qa-leitura','📖','Leitura'], ['qa-gasto','💸','Gasto'],
-  ['qa-aporte','📈','Aporte'], ['qa-peso','⚖️','Peso']
-  // ['qa-bloco','⏱️','Bloco']  // OCULTO junto com a Agenda (blocos de tempo desativados)
+  ['qa-tarefa','circle-check','Tarefa'], ['qa-habito','repeat','Hábito'], ['qa-treino','dumbbell','Treino'],
+  ['qa-corrida','person-running','Corrida'], ['qa-leitura','book-open','Leitura'], ['qa-gasto','money-bill-transfer','Gasto'],
+  ['qa-aporte','chart-line','Aporte'], ['qa-peso','scale-balanced','Peso']
+  // ['qa-bloco','stopwatch','Bloco']  // OCULTO junto com a Agenda (blocos de tempo desativados)
 ];
 act('fab', () => {
   modal('<div class="bx-h"><div class="h2">Adicionar</div></div><div class="fabmenu">'
-    + FAB_ITENS.map(([a,em,l]) => '<button data-act="'+a+'"><span class="em">'+em+'</span>'+l+'</button>').join('') + '</div>');
+    + FAB_ITENS.map(([a,em,l]) => '<button data-act="'+a+'"><span class="em"><i class="fa-solid fa-'+em+'" aria-hidden="true"></i></span>'+l+'</button>').join('') + '</div>');
 });
 // Handlers padrão (substituídos pelos módulos nas próximas etapas)
-FAB_ITENS.forEach(([a,,l]) => { if (!Actions[a]) act(a, () => { closeModal(); toast('“'+l+'” chega nas próximas etapas 🚧'); }); });
+FAB_ITENS.forEach(([a,,l]) => { if (!Actions[a]) act(a, () => { closeModal(); toast('“'+l+'” chega nas próximas etapas'); }); });
 
 /* ============ PLACEHOLDERS (substituídos a cada etapa) ============ */
 MENU.forEach(([r, em, l]) => {

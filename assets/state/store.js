@@ -145,7 +145,7 @@ function dedupPorId() {
     if (vistos.size !== arr.length) S.data[t] = Array.from(vistos.values());
   }
 }
-const saveLocal = debounce(() => { try { localStorage.setItem(LSK.data, JSON.stringify(S.data)); } catch(e) { toast('Atenção: armazenamento local cheio.', {icone:'⚠️'}); } }, 250);
+const saveLocal = debounce(() => { try { localStorage.setItem(LSK.data, JSON.stringify(S.data)); } catch(e) { toast('Atenção: armazenamento local cheio.', {icone:'<i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>'}); } }, 250);
 const saveQueue = () => { try { localStorage.setItem(LSK.queue, JSON.stringify(S.queue)); } catch(_) {} };
 const saveDead = () => { try { localStorage.setItem(LSK.dead, JSON.stringify(S.deadQueue)); } catch(_) {} };
 const saveFlags = () => localStorage.setItem(LSK.flags, JSON.stringify(FLAGS));
