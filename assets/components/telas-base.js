@@ -308,3 +308,79 @@ function selectHTML(chave, rotulo, opcoes, atual, tela) {
     + opcoes.map(([v, t]) => '<option value="' + esc(v) + '"' + (String(atual) === String(v) ? ' selected' : '') + '>' + esc(t) + '</option>').join('') + '</select></label>';
 }
 act('tt-filtro', el => { FILTROS[el.dataset.tela] = FILTROS[el.dataset.tela] || {}; FILTROS[el.dataset.tela][el.dataset.k] = el.value; render({ manterScroll: true, semFade: true }); });
+
+/* ============ AGENDA: eventos, carga do dia, cores ============ */
+const cfgJanelaUtilMin = () => Math.max(1, Number(getCfg('janela_util', 8)) || 8) * 60;
+function cfgAgendaJanela() {
+  const j = getCfg('agenda_janela', null) || {};
+  return { ini: hmParaMin(j.inicio || '07:00') ?? 420, fim: hmParaMin(j.fim || '22:00') ?? 1320 };
+}
+const eventosAtivos = () => T('eventos').filter(e => e.status !== 'cancelado');
+/* Dia inteiro (Google): início no 1º dia, fim EXCLUSIVO. Guardado como meia-noite UTC ou de
+   São Paulo — nos dois casos o dia certo é o da data que aparece no instante, lido no fuso em
+   que ele cai à meia-noite. */
+function diasDiaInteiro(e) {
+  const a = new Date(e.inicio), b = new Date(e.fim);
+  const dia = d => (d.getUTCHours() === 0 && d.getUTCMinutes() === 0) ? d.toISOString().slice(0, 10) : spPartes(d).data;
+  const d0 = dia(a); let d1 = addDias(dia(b), -1); if (d1 < d0) d1 = d0;
+  return [d0, d1];
+}
+/* Eventos de um dia (America/Sao_Paulo): {e, ini, fim} em minutos; dia inteiro à parte. */
+function eventosDoDia(data, lista) {
+  const dia = [], timed = [];
+  for (const e of (lista || eventosAtivos())) {
+    if (e.dia_inteiro) { const [d0, d1] = diasDiaInteiro(e); if (d0 <= data && data <= d1) dia.push({ e }); continue; }
+    const s = spPartes(e.inicio), f = spPartes(e.fim);
+    if (s.data > data || f.data < data) continue;
+    if (f.data === data && f.min === 0 && s.data < data) continue;
+    let ini = s.data === data ? s.min : 0, fim = f.data === data ? f.min : 1440;
+    if (fim <= ini) fim = Math.min(1440, ini + 15);
+    timed.push({ e, ini, fim });
+  }
+  timed.sort((a, b) => a.ini - b.ini || b.fim - a.fim);
+  return { dia, timed };
+}
+const tarefasAbertasDoDia = data => T('tarefas').filter(t => aberta(t) && t.vencimento === data);
+function blocoDeTarefa(t) { // só tarefa com vencimento + hora + estimativa vira bloco na grade
+  if (!t.vencimento || !t.hora || !duracaoMin(t)) return null;
+  const ini = hmParaMin(t.hora); return { t, ini, fim: Math.min(1440, ini + duracaoMin(t)) };
+}
+function unirMin(intervalos) { // minutos cobertos pela união de intervalos
+  const o = intervalos.slice().sort((a, b) => a[0] - b[0]); let tot = 0, fim = -1, ini = 0;
+  for (const [a, b] of o) { if (a > fim) { if (fim > ini) tot += fim - ini; ini = a; fim = b; } else if (b > fim) fim = b; }
+  return tot + (fim > ini ? fim - ini : 0);
+}
+/* Horas ocupadas do dia = eventos (união, sem dobrar sobreposição) + estimativas das tarefas com vencimento no dia */
+function cargaDia(data) {
+  const ev = eventosDoDia(data).timed, ts = tarefasAbertasDoDia(data);
+  const evMin = unirMin(ev.map(x => [x.ini, x.fim])), tarMin = ts.reduce((s, t) => s + duracaoMin(t), 0);
+  return { evMin, tarMin, total: evMin + tarMin, janela: cfgJanelaUtilMin(), sobrecarga: evMin + tarMin > cfgJanelaUtilMin() };
+}
+const textoCarga = c => (c.sobrecarga ? 'Dia carregado: ' : '') + fmtHoras(c.total) + ' de ' + fmtHoras(c.janela);
+
+/* Cor por calendário/conta: usa o mapeamento triagem_calendarios quando existir */
+const COR_CAL = { 'Tipolis': '#5B9DF5', 'Urbitá': '#E0894B', 'Pessoal': '#B38AF0' };
+const COR_CAL_EXTRA = ['#4FB8A8', '#D4B24A', '#E5718F', '#8FB75A', '#6C8CE0'];
+function chaveCalendario(e) {
+  const cfg = getCfg('triagem_calendarios', []);
+  const m = Array.isArray(cfg) ? cfg.find(c => c.calendario === e.calendario && (!c.conta || !e.conta || c.conta === e.conta)) : null;
+  if (m && m.projeto) return m.projeto;
+  if (m && m.calendario && COR_CAL[m.calendario]) return m.calendario;
+  if (COR_CAL[e.calendario]) return e.calendario;
+  const pj = e.projeto_id && byId('projetos', e.projeto_id); if (pj && COR_CAL[pj.nome]) return pj.nome;
+  const ar = e.area_id && areaDe(e.area_id); if (ar && COR_CAL[ar.nome]) return ar.nome;
+  return e.calendario || e.conta || 'Outros';
+}
+function corCalendario(chave) {
+  if (COR_CAL[chave]) return COR_CAL[chave];
+  let h = 0; for (const c of String(chave)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return COR_CAL_EXTRA[h % COR_CAL_EXTRA.length];
+}
+const corEvento = e => corCalendario(chaveCalendario(e));
+/* Sobreposição lado a lado (como no Google Agenda): devolve cada bloco com col/cols */
+function layoutBlocos(blocos) {
+  const o = blocos.slice().sort((a, b) => a.ini - b.ini || b.fim - a.fim); const out = []; let cluster = [], fimCluster = -1;
+  const fechar = () => { if (!cluster.length) return; const cols = []; for (const b of cluster) { let c = cols.findIndex(f => f <= b.ini); if (c < 0) { c = cols.length; cols.push(0); } cols[c] = b.fim; b.col = c; } for (const b of cluster) b.cols = cols.length; out.push(...cluster); cluster = []; };
+  for (const b of o) { if (cluster.length && b.ini >= fimCluster) { fechar(); fimCluster = -1; } cluster.push(b); fimCluster = Math.max(fimCluster, b.fim); }
+  fechar(); return out;
+}
