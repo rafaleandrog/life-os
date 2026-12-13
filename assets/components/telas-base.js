@@ -40,6 +40,7 @@ function relData(iso) {
 /* ---------- Ícones (traço 1,6px, currentColor) ---------- */
 const _i = (d, o) => '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"' + (o || '') + '>' + d + '</svg>';
 const ICO = {
+  geral: _i('<path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/><path d="M8 13h8"/>'),
   hoje: _i('<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/>'),
   lista: _i('<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r=".6"/><circle cx="4" cy="12" r=".6"/><circle cx="4" cy="18" r=".6"/>'),
   backlog: _i('<path d="M4 7h16M6 12h12M8 17h8"/>'),
@@ -196,12 +197,12 @@ function linhaTarefa(t, o) {
   const sil = silenciadoAte(t);
   const subs = (t.subtarefas || []);
   const direita = [
-    chipTipo(t), pontoUrg(t), o.semPrio ? '' : chipPrio(t), vencChip(t),
+    chipTipo(t), pontoUrg(t), o.semPrio ? '' : chipPrio(t), t.abandonada ? '<span class="venc">abandonada</span>' : (t.concluida && t.concluida_em ? '<span class="venc">feita ' + relData(spPartes(t.concluida_em).data) + '</span>' : vencChip(t)),
     duracaoMin(t) ? '<span class="dur">' + ICO.clock + fmtHoras(duracaoMin(t)) + '</span>' : '',
     temLink(t) ? '<span class="lk" title="Tem link">' + ICO.link + '<span class="vh">Tem link</span></span>' : '',
     ehDuet(t) ? seloDuet() : ''
   ].join('');
-  return '<div class="tr p' + prioDe(t) + (t.concluida ? ' feita' : '') + (sil ? ' silenciada' : '') + '" role="button" tabindex="0" data-act="tt-abrir" data-id="' + t.id + '">'
+  return '<div class="tr p' + prioDe(t) + (t.concluida || t.abandonada ? ' feita' : '') + (sil ? ' silenciada' : '') + '" role="button" tabindex="0" data-act="tt-abrir" data-id="' + t.id + '">'
     + '<span class="anel" aria-hidden="true"></span>'
     + '<div class="tr-m"><div class="tr-t">' + esc(t.titulo) + '</div>'
     + ((ctx.length || t.responder_a || sil || subs.length) ? '<div class="tr-c">'
@@ -384,3 +385,18 @@ function layoutBlocos(blocos) {
   for (const b of o) { if (cluster.length && b.ini >= fimCluster) { fechar(); fimCluster = -1; } cluster.push(b); fimCluster = Math.max(fimCluster, b.fim); }
   fechar(); return out;
 }
+
+/* ============ ATUALIZAÇÃO PERIÓDICA (sem realtime no banco) ============
+   Com a tela aberta, recarrega do Supabase a cada 60 s e só redesenha se algo mudou. */
+const TELAS_VIVAS = ['hoje', 'agenda', 'geral'];
+setInterval(async () => {
+  try {
+    if (document.visibilityState !== 'visible' || TelaEstado.carregando) return;
+    if (!TELAS_VIVAS.includes(rotaAtual().nome)) return;
+    if (!window.usuarioAutenticado || !usuarioAutenticado() || !navigator.onLine) return;
+    if ($('#gaveta')) return; // não redesenha por baixo da gaveta aberta
+    const r = await pullAll(true);
+    TelaEstado.ultima = new Date();
+    if (r === true) render({ manterScroll: true, semFade: true });
+  } catch (_) {}
+}, 60000);
