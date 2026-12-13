@@ -385,6 +385,7 @@ function normalizar(t, row, userId) {
   const out = {};
   if (!cols) { Object.assign(out, row); }
   else for (const c of cols) { const v = row[c]; out[c] = (v === undefined ? null : v); }
+  if (t === 'projetos' && !out.tipo) out.tipo = 'frente'; // coluna NOT NULL no banco
   if (userId != null) out.user_id = userId;
   return out;
 }
@@ -546,6 +547,7 @@ async function pullAll(silencioso) {
 }
 async function fullPush() { // conectar depois: envia tudo que existe localmente
   for (const t of Object.keys(TABLES)) {
+    if (SOMENTE_LEITURA.has(t)) continue;
     const rows = T(t);
     for (let i = 0; i < rows.length; i += 200) enqueue('up', t, rows.slice(i, i + 200));
   }
@@ -968,6 +970,7 @@ function sqlSetup() {
     ? '-- Dados já existentes serão adotados pela conta ' + (email || uid) + '.\n'
     : '-- ATENÇÃO: gere este script com o login Google já feito no app, para os dados existentes serem adotados pela sua conta.\n';
   for (const t of Object.keys(TABLES)) {
+    if (SOMENTE_LEITURA.has(t)) continue;
     s += '\nalter table ' + t + ' add column if not exists user_id uuid default auth.uid();';
     if (uid) s += "\nupdate " + t + " set user_id = '" + uid + "' where user_id is null;";
     s += '\ncreate index if not exists ' + t + '_user_idx on ' + t + '(user_id);'
@@ -1271,7 +1274,7 @@ const statusFeedback = v => FEEDBACK_STATUS[v] ? v : 'aberto';
 function setStatusFeedback(id, novo) { dbPatch('feedback', id, { status: novo, implementado_em: novo === 'implementado' ? nowISO() : null }); }
 const FEEDBACK_TIPOS = [{v:'bug', t:'🐞 Bug'}, {v:'sugestao', t:'💡 Sugestão'}];
 // telas para o assunto: "Geral" + as telas do menu (mesma fonte da navegação)
-const telasFeedback = () => [{v:'geral', t:'🧭 Geral'}].concat((typeof MENU !== 'undefined' ? MENU : []).map(([r, em, l]) => ({ v:r, t:em+' '+l })));
+const telasFeedback = () => [{v:'geral', t:'🧭 Geral'}].concat((typeof MENU !== 'undefined' ? MENU : []).map(([r, em, l]) => ({ v:r, t:l })));
 const tipoLabel = v => (FEEDBACK_TIPOS.find(o => o.v === v) || {}).t || '🐞 Bug';
 const telaLabel = v => (telasFeedback().find(o => o.v === v) || {}).t || (v || '🧭 Geral');
 function baixarArquivo(nome, conteudo, mime) {

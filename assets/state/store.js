@@ -12,8 +12,11 @@ const TABLES = {
   treino_planilhas:'id', treino_exercicios:'id', treino_sessoes:'id', treino_registros:'id',
   corridas:'id', corpo_registros:'id',
   livros:'id', artigos:'id', leitura_notas:'id', leitura_registros:'id',
-  textos:'id', revisoes:'id', conquistas:'codigo', configuracoes:'chave', feedback:'id', nutricao_perfil:'id', alimentos:'id', nutricao_registros:'id', nutricao_dia:'data', nutricao_refeicoes:'id'
+  textos:'id', revisoes:'id', conquistas:'codigo', configuracoes:'chave', feedback:'id', nutricao_perfil:'id', alimentos:'id', nutricao_registros:'id', nutricao_dia:'data', nutricao_refeicoes:'id',
+  eventos:'id', entrada:'id'   // espelho do calendário e fila da triagem — SÓ LEITURA no app (quem escreve é o Duet)
 };
+/* Tabelas que o app apenas lê: nunca entram na fila de escrita, no fullPush nem no SQL de setup. */
+const SOMENTE_LEITURA = new Set(['eventos','entrada']);
 /* etiquetas faz upsert pela PK (id) — não depende do índice único (user_id,nome),
    que pode não existir se havia duplicatas. A unicidade por nome é garantida no
    cliente (reaproveita etiqueta existente). */
@@ -25,7 +28,7 @@ const TABLE_ORDER = [
   // raízes (sem dependências) primeiro
   'areas','etiquetas','filtros','categorias_financeiras','contas_financeiras',
   'investimentos_ativos','treino_planilhas','artigos','rotina_modelos',
-  'corridas','corpo_registros','revisoes','conquistas','configuracoes','dias','feedback','nutricao_perfil','alimentos','nutricao_registros','nutricao_dia','nutricao_refeicoes',
+  'corridas','corpo_registros','revisoes','conquistas','configuracoes','dias','feedback','nutricao_perfil','alimentos','nutricao_registros','nutricao_dia','nutricao_refeicoes','eventos','entrada',
   // dependem de uma raiz
   'projetos','habitos','metas','livros','textos',
   // dependem de nível 2
@@ -43,7 +46,7 @@ const tableRank = t => { const i = TABLE_ORDER.indexOf(t); return i < 0 ? 500 : 
    obrigatorio=true  → linha não existe sem o pai; se o pai sumiu, a linha é descartada.
    obrigatorio=false → vínculo opcional; se o pai sumiu, o campo vira null (não quebra a FK). */
 const FK_REFS = {
-  projetos:[['area_id','areas',true]],
+  projetos:[['area_id','areas',true],['pai_id','projetos',false]],
   secoes:[['projeto_id','projetos',true]],
   tarefas:[['area_id','areas',false],['projeto_id','projetos',false],['secao_id','secoes',false]],
   habitos:[['area_id','areas',false]],
@@ -69,10 +72,10 @@ const FK_REFS = {
    (evita 400 "column ... does not exist"). user_id é acrescentado no flush. */
 const COLS = {
   areas:['id','nome','cor','icone','ordem','criado_em'],
-  projetos:['id','area_id','nome','icone','status','prazo','criado_em'],
+  projetos:['id','area_id','nome','icone','status','prazo','criado_em','tipo','pai_id'],
   secoes:['id','projeto_id','nome','ordem'],
   etiquetas:['id','nome','cor'],
-  tarefas:['id','titulo','descricao','area_id','projeto_id','secao_id','vencimento','hora','prioridade','estimativa_min','recorrencia','subtarefas','etiquetas','comentarios','links','ordem','origem','abandonada','concluida','concluida_em','criado_em','bloco_id'],
+  tarefas:['id','titulo','descricao','area_id','projeto_id','secao_id','vencimento','hora','prioridade','estimativa_min','recorrencia','subtarefas','etiquetas','comentarios','links','ordem','origem','abandonada','concluida','concluida_em','criado_em','bloco_id','tipo_acao','urgencia','responder_a'],
   filtros:['id','nome','criterios','ordem'],
   habitos:['id','nome','icone','area_id','tipo','meta_quantidade','unidade','freq_semanal','dias_ativos','tolerancia_streak','fonte_auto','ativo','criado_em'],
   habito_registros:['id','habito_id','data','valor'],
@@ -106,7 +109,9 @@ const COLS = {
   alimentos:['id','nome','base','cal','prot','carb','gord','gramas_unidade','favorito','categoria','criado_em'],
   nutricao_registros:['id','data','alimento_id','nome','qtd','unidade','cal','prot','carb','gord','criado_em'],
   nutricao_dia:['data','chk_prot','chk_agua','chk_treino','chk_cal'],
-  nutricao_refeicoes:['id','nome','tipo','horario','favorito','itens','criado_em']
+  nutricao_refeicoes:['id','nome','tipo','horario','favorito','itens','criado_em'],
+  eventos:['id','fonte','conta','calendario','evento_ref','titulo','inicio','fim','dia_inteiro','local','link','status','area_id','projeto_id','atualizado_em'],
+  entrada:['id','texto','origem','canal','remetente','recebido_em','conta_origem','ref_externa','status_triagem','motivo','resultado','tarefa_id','processado_em','criado_em']
 };
 
 /* ---- Estado local (offline-first, regra 12) ---- */

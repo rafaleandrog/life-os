@@ -34,27 +34,32 @@ window.addEventListener('hashchange', () => render()); // navegação por hash s
 
 /* ============ NAVEGAÇÃO / LAYOUT ============ */
 const MENU = [
-  ['hoje','☀️','Hoje'], ['tarefas','✅','Tarefas'], ['habitos','🔁','Hábitos'],
-  // ['agenda','📅','Agenda'],  // OCULTO (dinâmica de blocos desativada) — reative adicionando esta linha de volta ao menu
-  ['treino','🏋️','Treino'], ['leitura','📖','Leitura'], ['escrita','✍️','Escrita'],
-  ['metas','🎯','Metas'], ['financas','💰','Finanças'], ['dashboard','📊','Dashboard'], ['revisao','🧭','Revisão'], ['retro','🌅','Retro'], ['config','⚙️','Config']
+  // principais (telas de Tarefas, só leitura)
+  ['hoje','','Hoje'], ['lista','','Lista'], ['backlog','','Backlog'], ['projetos','','Projetos'],
+  ['agenda','','Agenda'], ['revisao','','Revisão'], ['triagem','','Triagem'],
+  // demais módulos
+  ['tarefas','','Tarefas (editar)'], ['habitos','','Hábitos'], ['treino','','Treino'], ['leitura','','Leitura'],
+  ['escrita','','Escrita'], ['metas','','Metas'], ['financas','','Finanças'], ['dashboard','','Dashboard'],
+  ['retro','','Retro'], ['config','','Config']
 ];
+const MENU_PRINCIPAL = ['hoje','lista','backlog','projetos','agenda','revisao','triagem'];
+const iconeMenu = r => (typeof ICO !== 'undefined' && ICO[r]) || '';
 function renderNav(atual) {
   const base = atual.split('/')[0];
-  $('#sidebar').innerHTML = '<div class="logo"><span class="mark">⚡</span> Life OS<button class="sb-x" data-act="sb-toggle" title="Recolher menu" aria-label="Recolher menu">«</button></div>'
-    + MENU.map(([r, em, l]) => '<button class="navit'+(base===r?' on':'')+'" data-act="nav" data-r="'+r+'"><span class="em">'+em+'</span>'+l+'</button>').join('')
+  const item = ([r, , l]) => '<button class="navit'+(base===r?' on':'')+'" data-act="nav" data-r="'+r+'"'+(base===r?' aria-current="page"':'')+'><span class="em">'+iconeMenu(r)+'</span><span class="nl">'+l+'</span></button>';
+  $('#sidebar').innerHTML = '<div class="logo"><span class="mark">L</span><span class="logo-t">Life OS</span><button class="sb-x" data-act="sb-toggle" title="Recolher menu" aria-label="Recolher menu">'+(typeof ICO!=='undefined'?ICO.chevL:'«')+'</button></div>'
+    + '<nav class="nav-p" aria-label="Principal">'+MENU.filter(m => MENU_PRINCIPAL.includes(m[0])).map(item).join('')+'</nav>'
+    + '<div class="nav-sec">Mais módulos</div><nav class="nav-s" aria-label="Módulos">'+MENU.filter(m => !MENU_PRINCIPAL.includes(m[0])).map(item).join('')+'</nav>'
     + '<div class="foot" data-act="nav" data-r="config">'+syncDotHTML()+'<span id="synclabel">'+syncLabel()+'</span></div>';
   const tit = (Views[base] && Views[base].titulo) || 'Life OS';
-  $('#topbar').innerHTML = '<span style="font-size:19px">⚡</span><span class="t">'+esc(tit)+'</span>'
+  $('#topbar').innerHTML = '<span class="mark">L</span><span class="t">'+esc(tit)+'</span>'
     + '<span class="row" data-act="nav" data-r="config" style="cursor:pointer">'+syncDotHTML()+'</span>';
-  const tabs = [['hoje','☀️','Hoje'], ['tarefas','✅','Tarefas'], null, ['habitos','🔁','Hábitos'], ['mais','☰','Mais']];
-  $('#tabbar').innerHTML = tabs.map(t => t === null
-    ? '<div class="tb fab-slot"><button class="fab" data-act="fab">＋</button></div>'
-    : '<button class="tb'+(base===t[0]?' on':'')+'" data-act="'+(t[0]==='mais'?'menu-mais':'nav')+'" data-r="'+t[0]+'"><span class="em">'+t[1]+'</span>'+t[2]+'</button>').join('');
+  const tabs = ['hoje','lista','backlog','projetos'].map(r => MENU.find(m => m[0] === r)).concat([['mais','','Mais']]);
+  $('#tabbar').innerHTML = tabs.map(t => '<button class="tb'+(base===t[0]||(t[0]==='mais'&&!MENU_PRINCIPAL.slice(0,4).includes(base))?' on':'')+'" data-act="'+(t[0]==='mais'?'menu-mais':'nav')+'" data-r="'+t[0]+'"><span class="em">'+(t[0]==='mais'?iconeMenu('mais'):iconeMenu(t[0]))+'</span>'+t[2]+'</button>').join('');
   let fd = $('#fabdesk');
   if (!fd && matchMedia('(min-width:900px)').matches) {
-    fd = document.createElement('button'); fd.id = 'fabdesk'; fd.className = 'fab-desktop'; fd.textContent = '＋';
-    fd.setAttribute('data-act','fab'); document.body.appendChild(fd);
+    fd = document.createElement('button'); fd.id = 'fabdesk'; fd.className = 'fab-desktop'; fd.innerHTML = '+';
+    fd.setAttribute('data-act','fab'); fd.setAttribute('aria-label','Adicionar'); fd.title = 'Adicionar'; document.body.appendChild(fd);
   }
 }
 function syncDotHTML() {
@@ -67,10 +72,10 @@ function syncLabel() {
 }
 act('nav', el => nav(el.dataset.r));
 act('menu-mais', () => {
-  const itens = MENU.filter(([r]) => !['hoje','tarefas','habitos'].includes(r));
+  const itens = MENU.filter(([r]) => !['hoje','lista','backlog','projetos'].includes(r));
   modal('<div class="bx-h"><div class="h2">Mais</div></div><div class="fabmenu">'
-    + itens.map(([r,em,l]) => '<button data-act="nav-close" data-r="'+r+'"><span class="em">'+em+'</span>'+l+'</button>').join('')
-    + '</div>');
+    + itens.map(([r,em,l]) => '<button data-act="nav-close" data-r="'+r+'"><span class="em">'+iconeMenu(r)+'</span>'+l+'</button>').join('')
+    + '<button data-act="fab"><span class="em">+</span>Adicionar</button></div>');
 });
 act('nav-close', el => { closeModal(); nav(el.dataset.r); });
 
