@@ -196,7 +196,7 @@ function linhaTarefa(t, o) {
   const sil = silenciadoAte(t);
   const subs = (t.subtarefas || []);
   const direita = [
-    chipTipo(t), pontoUrg(t), chipPrio(t), vencChip(t),
+    chipTipo(t), pontoUrg(t), o.semPrio ? '' : chipPrio(t), vencChip(t),
     duracaoMin(t) ? '<span class="dur">' + ICO.clock + fmtHoras(duracaoMin(t)) + '</span>' : '',
     temLink(t) ? '<span class="lk" title="Tem link">' + ICO.link + '<span class="vh">Tem link</span></span>' : '',
     ehDuet(t) ? seloDuet() : ''
@@ -209,8 +209,12 @@ function linhaTarefa(t, o) {
       + (ctx.length ? '<span>' + ctx.join(' › ') + '</span>' : '')
       + (subs.length ? '<span>' + subs.filter(s => s.feito).length + '/' + subs.length + ' passos</span>' : '')
       + (sil ? '<span class="sil">silenciado até ' + fmtDM(sil) + '</span>' : '') + '</div>' : '')
+    + (o.links && temLink(t) ? '<div class="tr-l">' + linksDe(t).slice(0, 3).map(l => '<a class="bk-link" href="' + esc(l.url) + '" target="_blank" rel="noopener noreferrer">' + ICO.link
+      + '<span>' + esc(hostDe(l.url)) + '</span></a>').join('') + '</div>' : '')
     + '</div><div class="tr-d">' + direita + '</div></div>';
 }
+/* link dentro da linha abre a página, sem abrir a gaveta */
+document.addEventListener('click', e => { if (e.target.closest && e.target.closest('a.bk-link')) e.stopPropagation(); }, true);
 act('tt-abrir', el => abrirGaveta(el.dataset.id));
 document.addEventListener('keydown', e => {
   if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('.tr[data-act=tt-abrir],.card-tr[data-act]')) { e.preventDefault(); e.target.click(); }

@@ -6464,7 +6464,10 @@ function boot() {
   }
 }
 
-if (document.readyState === 'loading') {
+/* Scripts com defer rodam com readyState 'interactive' e ANTES do DOMContentLoaded:
+   só inicia imediatamente se a página já terminou de carregar, para que as telas
+   registradas nos scripts seguintes (telas-*.js) existam no primeiro render. */
+if (document.readyState !== 'complete') {
   document.addEventListener('DOMContentLoaded', boot, { once: true });
 } else {
   boot();
