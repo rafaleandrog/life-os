@@ -5,7 +5,7 @@
    o activate apaga caches antigos e assume o controle sem travar. */
 'use strict';
 
-const VERSION = 'lifeos-v5.2.0';
+const VERSION = 'lifeos-v5.2.1';
 const CORE = [
   './',
   './index.html',
@@ -45,7 +45,7 @@ const CDN_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com', 'cdn.jsdelivr.ne
 self.addEventListener('install', (e) => {
   e.waitUntil(
     caches.open(VERSION)
-      .then((c) => c.addAll(CORE))
+      .then((c) => Promise.all(CORE.map((u) => fetch(new Request(u, { cache: 'reload' })).then((r) => (r.ok ? c.put(u, r) : null)))))
       .then(() => self.skipWaiting())
   );
 });
@@ -87,7 +87,7 @@ self.addEventListener('fetch', (e) => {
   // Estáticos e CDNs: cache primeiro + atualização em segundo plano (stale-while-revalidate)
   e.respondWith(
     caches.match(req).then((hit) => {
-      const net = fetch(req)
+      const net = fetch(sameOrigin ? new Request(req, { cache: 'no-cache' }) : req)
         .then((res) => {
           if (res && (res.ok || res.type === 'opaque')) {
             const copy = res.clone();

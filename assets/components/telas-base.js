@@ -289,7 +289,7 @@ function abrirGaveta(id) {
     + propHTML('Vencimento', t.vencimento ? relData(t.vencimento) + ' · ' + fmtDM(t.vencimento) + '/' + t.vencimento.slice(0, 4) : '')
     + propHTML('Hora', t.hora ? fmtHora(t.hora) : '')
     + propHTML('Duração', duracaoMin(t) ? fmtHoras(duracaoMin(t)) : '')
-    + propHTML('Etiquetas', etiquetasVisiveis(t).map(e => '<span class="etq">' + esc(e) + '</span>').join(' '))
+    + propHTML('Etiquetas', etiquetasVisiveis(t).map(e => '<span class="etq" style="color:' + etiquetaCor(e) + ';border-color:' + etiquetaCor(e) + '66">' + esc(e) + '</span>').join(' '))
     + propHTML('Silenciada', sil ? 'até ' + fmtDM(sil) : '')
     + propHTML('Origem', t.origem ? esc(t.origem) : '')
     + propHTML('Ordem', t.ordem != null ? String(t.ordem) : '')

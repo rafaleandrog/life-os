@@ -1714,7 +1714,14 @@ function criarTarefaParseada(p, ctx) {
 }
 
 /* ---- item de tarefa ---- */
-const etiquetaCor = nome => (T('etiquetas').find(e => e.nome === nome) || {}).cor || '#9AA0B0';
+const ETQ_PALETA = ['#3DDC97', '#5CC8FC', '#FB923C', '#A3E635', '#F472B6', '#A78BFA', '#FACC15', '#2DD4BF'];
+const etiquetaCor = nome => {
+  const n = String(nome || '').toLowerCase();
+  const e = T('etiquetas').find(x => String(x.nome).toLowerCase() === n);
+  if (e && e.cor) return e.cor;
+  let h = 0; for (const c of n) h = (h * 31 + c.charCodeAt(0)) >>> 0;   // sem cadastro: cor estável pelo nome
+  return ETQ_PALETA[h % ETQ_PALETA.length];
+};
 function vencHTML(t) {
   if (!t.vencimento) return '';
   const atras = !t.concluida && t.vencimento < hoje();
@@ -1976,7 +1983,7 @@ function tarAsideHTML(vista) {
   }
   const tagsUsadas = ordenar(T('etiquetas'), e => e.nome);
   if (tagsUsadas.length) {
-    html += '<div class="sec-head">Etiquetas</div>' + tagsUsadas.map(e => li('etiqueta/'+encodeURIComponent(e.nome),'<i class="fa-solid fa-tag" aria-hidden="true"></i>','@'+esc(e.nome), c.etiqueta(e.nome))).join('');
+    html += '<div class="sec-head">Etiquetas</div>' + tagsUsadas.map(e => li('etiqueta/'+encodeURIComponent(e.nome),'<i class="fa-solid fa-tag" style="color:'+(e.cor||'var(--txt3)')+'" aria-hidden="true"></i>','@'+esc(e.nome), c.etiqueta(e.nome))).join('');
   }
   return html;
 }
