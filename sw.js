@@ -5,13 +5,18 @@
    o activate apaga caches antigos e assume o controle sem travar. */
 'use strict';
 
-const VERSION = 'lifeos-v5.1.0';
+const VERSION = 'lifeos-v5.2.0';
 const CORE = [
   './',
   './index.html',
   './manifest.webmanifest',
   './assets/styles/main.css',
   './assets/styles/telas.css',
+  './assets/vendor/fontawesome/css/all.min.css',
+  './assets/vendor/fontawesome/webfonts/fa-solid-900.woff2',
+  './assets/vendor/fontawesome/webfonts/fa-regular-400.woff2',
+  './assets/vendor/fontawesome/webfonts/fa-brands-400.woff2',
+  './assets/components/fa-icones.js',
   './assets/services/supabase.js',
   './assets/services/auth.js',
   './assets/state/store.js',

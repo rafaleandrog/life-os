@@ -99,7 +99,7 @@ FAB_ITENS.forEach(([a,,l]) => { if (!Actions[a]) act(a, () => { closeModal(); to
 MENU.forEach(([r, em, l]) => {
   reg(r, {
     titulo: l,
-    render: () => '<div class="h1">'+em+' '+l+'</div><div class="card"><div class="empty"><span class="em">🚧</span>'
+    render: () => '<div class="h1">'+em+' '+l+'</div><div class="card"><div class="empty"><span class="em"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i></span>'
       + 'O módulo <b>'+l+'</b> será entregue em uma próxima etapa do roteiro (seção 8 do spec).<br><span class="small muted">Etapa atual: 1 — base do app.</span></div></div>'
   });
 });

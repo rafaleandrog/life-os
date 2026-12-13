@@ -386,3 +386,37 @@
 .sm-v{padding:8px;font-size:12.5px;color:var(--txt3)}
 @media (max-width:899px){.sm-d{grid-template-columns:1fr;gap:6px}.sm-h{flex-direction:row;align-items:center;justify-content:space-between}.sm-c{flex:1;max-width:60%}}
 @media (max-width:899px){.hj-grid{grid-template-columns:minmax(0,1fr)!important}}
+
+/* ===== Celular: alvo de toque >=44px, sem zoom automático do iOS, sem rolagem lateral ===== */
+@media (max-width:899px), (pointer:coarse){
+  html,body{overflow-x:hidden}
+  button:not(.check),.btn,.chip,.seg button,.seg-b,.ag-lg,.sm-dn,summary,select,[role=tab],.gbtn,.auth-button,.tb{min-height:44px}
+  .btn.small,.btn.ghost.small,.btn-sm{min-height:44px;padding-left:14px;padding-right:14px}
+  .seg button,.seg-b{min-width:44px;padding-left:14px;padding-right:14px}
+  .chip{display:inline-flex;align-items:center;min-height:44px}
+  summary{display:flex;align-items:center}
+  input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]),select,textarea{font-size:16px!important;min-height:44px}
+  textarea{min-height:88px}
+  .flt-s,.flt-i{min-height:44px}
+  /* checkbox/círculo de tarefa: bolinha visual pequena, área de toque grande */
+  .check{position:relative}
+  .check::before{content:"";position:absolute;inset:-13px}
+  input[type=checkbox],input[type=radio]{width:22px;height:22px}
+  .row,.tr{min-height:48px}
+  /* ações fixas fora do caminho do conteúdo */
+  #app main,.pg{padding-bottom:calc(var(--tabbar-h,56px) + 90px + env(safe-area-inset-bottom))}
+  .fab,#feedback-fab{min-width:44px;min-height:44px;width:44px;height:44px}
+  .auth-button{top:calc(8px + env(safe-area-inset-top));right:12px}
+}
+@media (max-width:899px){ .seg{max-width:100%;overflow-x:auto;scrollbar-width:none}.seg::-webkit-scrollbar{display:none} .flt{overflow-x:auto;flex-wrap:nowrap;-webkit-overflow-scrolling:touch} }
+
+/* Font Awesome: ícones inline herdam cor e acompanham o texto */
+i.ic,.fa-solid,.fa-regular{line-height:1}
+i.ic{width:1.15em;height:auto;font-size:15px;text-align:center;vertical-align:-1px;flex:none}
+#tabbar .tb i.ic{font-size:18px;width:auto;height:auto}
+.chip-t .ic,.dur .ic,.tg-r .ic,.bk-link .ic,.lk .ic,.pt-ic .ic{font-size:12.5px;width:1.1em;height:auto}
+.hj-para .ic{font-size:13px;width:1.1em;height:auto}
+.fa-solid:not(.ic),.fa-regular:not(.ic){margin-right:.4em}
+button>.fa-solid:only-child,.iconbtn>.fa-solid,.tb .fa-solid{margin-right:0}
+.hj-mais summary{min-height:44px}
+@media (max-width:899px),(pointer:coarse){.chip,.btn{min-width:44px}.x{display:inline-flex;align-items:center;min-height:44px;min-width:44px}}
