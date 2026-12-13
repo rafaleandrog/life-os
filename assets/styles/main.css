@@ -324,7 +324,7 @@ hr.sep{border:none;border-top:1px solid var(--line-strong);margin:12px 0}
 .tok button{border:none;background:none;color:inherit;cursor:pointer;padding:0;font-size:11px;opacity:.7}
 .qa-inwrap{position:relative}
 .qa-ac{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:55;background:var(--elev);
-  border:1px solid var(--border);border-radius:10px;box-shadow:0 10px 28px rgba(0,0,0,.45);overflow:hidden auto;max-height:260px}
+  border:1px solid var(--border);border-radius:10px;box-shadow:0 8px 18px rgba(0,0,0,.4);overflow:hidden auto;max-height:260px}
 .qa-ac-item{display:flex;align-items:center;gap:8px;padding:9px 12px;cursor:pointer;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .qa-ac-item.on,.qa-ac-item:hover{background:rgba(47,181,160,.18)}
 .escrita-cards{display:flex;gap:12px;overflow-x:auto;padding:4px 2px 12px;-webkit-overflow-scrolling:touch}
@@ -345,7 +345,7 @@ hr.sep{border:none;border-top:1px solid var(--line-strong);margin:12px 0}
 .sb-x{margin-left:auto;background:none;border:none;color:var(--txt2);font-size:18px;line-height:1;cursor:pointer;padding:2px 7px;border-radius:6px}
 .sb-x:hover{background:rgba(255,255,255,.06);color:var(--txt)}
 #sb-show{display:none}
-#install-pwa{position:fixed;left:50%;transform:translateX(-50%);bottom:84px;z-index:47;background:var(--acc);color:var(--acc-on);border:none;border-radius:999px;padding:10px 18px;font-weight:700;font-size:13px;cursor:pointer;box-shadow:0 6px 20px rgba(47,181,160,.5)}
+#install-pwa{position:fixed;left:50%;transform:translateX(-50%);bottom:84px;z-index:47;background:var(--acc);color:var(--acc-on);border:none;border-radius:999px;padding:10px 18px;font-weight:700;font-size:13px;cursor:pointer;box-shadow:0 6px 16px rgba(0,0,0,.4)}
 #install-pwa[hidden]{display:none}
 #install-pwa:active{transform:translateX(-50%) scale(.96)}
 @media(min-width:900px){#install-pwa{display:none!important}}

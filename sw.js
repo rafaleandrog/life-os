@@ -5,12 +5,13 @@
    o activate apaga caches antigos e assume o controle sem travar. */
 'use strict';
 
-const VERSION = 'lifeos-v4.27.0';
+const VERSION = 'lifeos-v5.0.0';
 const CORE = [
   './',
   './index.html',
   './manifest.webmanifest',
   './assets/styles/main.css',
+  './assets/styles/telas.css',
   './assets/services/supabase.js',
   './assets/services/auth.js',
   './assets/state/store.js',
@@ -18,6 +19,14 @@ const CORE = [
   './assets/components/router.js',
   './assets/state/movimentacoes.js',
   './assets/components/app.js',
+  './assets/components/telas-base.js',
+  './assets/components/tela-lista.js',
+  './assets/components/tela-backlog.js',
+  './assets/components/tela-projetos.js',
+  './assets/components/tela-hoje.js',
+  './assets/components/tela-agenda.js',
+  './assets/components/tela-revisao.js',
+  './assets/components/tela-triagem.js',
   './assets/icons/icon-192.png',
   './assets/icons/icon-512.png',
   './assets/icons/icon-192-maskable.png',
