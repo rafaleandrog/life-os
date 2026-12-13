@@ -407,7 +407,7 @@ function notificarFalhaSync(e, it) {
   else if (e.tipo === 'auth') { msg = 'Sincronização pausada: ' + e.msg; dica = ' Entre de novo com o Google em Config.'; }
   else if (e.tipo === 'tabela') { msg = 'Sincronização pausada: ' + e.msg; dica = ' Rode o SQL na Saúde do Sistema.'; }
   else { msg = 'Sem conexão com o Supabase agora.'; dica = ' Vou tentar de novo automaticamente.'; }
-  toast(msg + dica, { icone:'⚠️', ms:7000 });
+  toast(msg + dica, { icone:'<i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>', ms:7000 });
 }
 
 async function flush(forcar) {
@@ -541,7 +541,7 @@ async function pullAll(silencioso) {
   const mudou = JSON.stringify(novo) !== JSON.stringify(S.data);
   if (!mudou) { atualizarSyncUI(); return 'igual'; } // nuvem == local → não re-renderiza (sem piscar)
   S.data = novo; saveLocal();
-  if (!silencioso) toast('Sincronizado ✓', { icone:'🔄' });
+  if (!silencioso) toast('Sincronizado', { icone:'<i class="fa-solid fa-rotate" aria-hidden="true"></i>' });
   atualizarSyncUI();
   return true;
 }
@@ -598,7 +598,7 @@ function dedupRemoto() {
 /* Reset seguro: descarta TODO o estado local (fila + cache + erros), relê o banco
    limpo e reconstrói o cache a partir dele. Para quando o estado local corromper. */
 async function reconstruirDoBanco() {
-  if (!CFG.url || !CFG.key || !usuarioAutenticado()) { toast('Entre com o Google primeiro.', {icone:'🔐'}); return; }
+  if (!CFG.url || !CFG.key || !usuarioAutenticado()) { toast('Entre com o Google primeiro.', {icone:'<i class="fa-solid fa-lock" aria-hidden="true"></i>'}); return; }
   S.queue = []; S.deadQueue = []; saveQueue(); saveDead();
   S.syncErr = null; S.syncPausado = false; S.retry = 0;
   if (S.retryTimer) { clearTimeout(S.retryTimer); S.retryTimer = null; }
@@ -675,13 +675,13 @@ async function sincronizarNuvemInicial(silencioso) {
     let precisaRender = (ok === true); // só re-renderiza quando os dados realmente mudaram (anti-piscar)
     if (ok === 'vazio') { // nuvem vazia para esta conta e há dados locais → envia tudo (idempotente)
       await fullPush();
-      if (!S.queue.length && !silencioso) toast('Seus dados deste dispositivo foram enviados para a sua conta ✓', { icone:'☁️', ms:5500 });
+      if (!S.queue.length && !silencioso) toast('Seus dados deste dispositivo foram enviados para a sua conta', { icone:'<i class="fa-solid fa-cloud" aria-hidden="true"></i>', ms:5500 });
     } else if ((ok === true || ok === 'igual') && !FLAGS.seeded && !T('areas').length) {
       seedData(); // só semeia se a nuvem estiver realmente vazia e nunca semeado antes
       await flush();
       precisaRender = true;
     }
-    if (!silencioso && ok === true) toast('Sincronizado ✓', { icone:'🔄' });
+    if (!silencioso && ok === true) toast('Sincronizado', { icone:'<i class="fa-solid fa-rotate" aria-hidden="true"></i>' });
     // re-render de background: preserva o scroll e não "pisca" (sem fade)
     if (precisaRender) render({ manterScroll: true, semFade: true }); else atualizarSyncUI();
     return ok;
@@ -693,7 +693,7 @@ window.LifeOSAfterAuthChange = state => {
   if (state && state.user) sincronizarNuvemInicial(true).catch(e => { S.syncErr = e.msg || String(e); atualizarSyncUI(); });
 };
 window.addEventListener('online', () => {
-  toast('Internet de volta — sincronizando…', {icone:'🌐'});
+  toast('Internet de volta — sincronizando…', {icone:'<i class="fa-solid fa-globe" aria-hidden="true"></i>'});
   sincronizarNuvemInicial(true).catch(() => {});
 });
 
@@ -738,7 +738,7 @@ const pwaInstalado = () => matchMedia('(display-mode: standalone)').matches || w
 const pwaPodeInstalar = () => !pwaInstalado() && matchMedia('(max-width:899px)').matches; // só mobile; desktop não
 function mostrarBotaoInstalar(v) { const b = document.getElementById('install-pwa'); if (b) b.hidden = !v; }
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); _pwaPrompt = e; if (pwaPodeInstalar()) mostrarBotaoInstalar(true); });
-window.addEventListener('appinstalled', () => { _pwaPrompt = null; mostrarBotaoInstalar(false); if (window.toast) toast('App instalado ✓', {icone:'📲'}); });
+window.addEventListener('appinstalled', () => { _pwaPrompt = null; mostrarBotaoInstalar(false); if (window.toast) toast('App instalado', {icone:'<i class="fa-solid fa-mobile-screen" aria-hidden="true"></i>'}); });
 act('pwa-instalar', async () => {
   if (!_pwaPrompt) { mostrarBotaoInstalar(false); return; }
   _pwaPrompt.prompt();
@@ -829,7 +829,7 @@ function projLabelHTML(p) { return p ? projIconeHTML(p)+' '+esc(p.nome) : ''; }
 async function copiarTexto(t, msg) {
   try { await navigator.clipboard.writeText(t); }
   catch (_) { const ta = document.createElement('textarea'); ta.value = t; document.body.appendChild(ta); ta.select(); try{document.execCommand('copy');}catch(__){} ta.remove(); }
-  toast(msg || 'Copiado para a área de transferência ✓', { icone:'📋' });
+  toast(msg || 'Copiado para a área de transferência', { icone:'<i class="fa-solid fa-clipboard-list" aria-hidden="true"></i>' });
 }
 act('copiar-sql', () => copiarTexto(sqlSetup(), 'SQL copiado! Cole no SQL Editor do Supabase e clique em Run.'));
 
@@ -921,7 +921,7 @@ function showOnboarding() {
     if (acao === 'pular') finalizar();
     if (acao === 'pin') {
       const p = pg.querySelector('#ob-pin').value.trim();
-      if (!/^\d{4,6}$/.test(p)) { toast('PIN deve ter de 4 a 6 dígitos.', {icone:'🔒'}); return; }
+      if (!/^\d{4,6}$/.test(p)) { toast('PIN deve ter de 4 a 6 dígitos.', {icone:'<i class="fa-solid fa-lock" aria-hidden="true"></i>'}); return; }
       FLAGS.pinHash = await hashPin(p); FLAGS.pinLen = p.length; saveFlags();
       finalizar();
     }
@@ -930,7 +930,7 @@ function showOnboarding() {
     FLAGS.onboarded = true; saveFlags();
     pg.remove();
     render();
-    toast('Bem-vindo ao Life OS! 🎉 Entre com Google para sincronizar.', {ms:5200});
+    toast('Bem-vindo ao Life OS! Entre com Google para sincronizar.', {ms:5200});
   }
   draw();
 }
@@ -1022,10 +1022,10 @@ function modalMigracao(chk) {
 }
 act('auth-verificar', async () => {
   closeModal();
-  toast('Verificando o banco…', { icone:'🩺' });
+  toast('Verificando o banco…', { icone:'<i class="fa-solid fa-stethoscope" aria-hidden="true"></i>' });
   await sincronizarNuvemInicial(false).catch(() => {});
   const chk = await verificarTabelas().catch(() => null);
-  if (chk && !chk.faltando.length && !chk.precisaMigrar) toast('Banco atualizado e sincronização ativa ✓', { icone:'✅', ms:5000 });
+  if (chk && !chk.faltando.length && !chk.precisaMigrar) toast('Banco atualizado e sincronização ativa', { icone:'<i class="fa-solid fa-circle-check" aria-hidden="true"></i>', ms:5000 });
 });
 
 /* ---- Tela de bloqueio (PIN) ---- */
@@ -1037,12 +1037,12 @@ function showLock() {
   const draw = () => {
     pg.innerHTML = '<div class="inner center"><div style="font-size:44px"><i class="fa-solid fa-bolt" aria-hidden="true"></i></div><div class="h2" style="margin-top:8px">Digite seu PIN</div>'
       + '<div class="pindots">'+Array.from({length: FLAGS.pinLen||4}, (_,i) => '<i class="'+(i<dig.length?'on':'')+'"></i>').join('')+'</div>'
-      + '<div class="pinpad">'+[1,2,3,4,5,6,7,8,9,'',0,'DEL'].map(n => n===''?'<span></span>':'<button data-pin="'+(n==='DEL'?'⌫':n)+'" aria-label="'+(n==='DEL'?'Apagar':n)+'">'+(n==='DEL'?'<i class="fa-solid fa-delete-left" aria-hidden="true"></i>':n)+'</button>').join('')+'</div></div>';
+      + '<div class="pinpad">'+[1,2,3,4,5,6,7,8,9,'',0,'DEL'].map(n => n===''?'<span></span>':'<button data-pin="'+(n==='DEL'?'DEL':n)+'" aria-label="'+(n==='DEL'?'Apagar':n)+'">'+(n==='DEL'?'<i class="fa-solid fa-delete-left" aria-hidden="true"></i>':n)+'</button>').join('')+'</div></div>';
   };
   pg.addEventListener('click', async e => {
     const b = e.target.closest('[data-pin]'); if (!b) return;
     const v = b.dataset.pin;
-    if (v === '⌫') dig = dig.slice(0, -1);
+    if (v === 'DEL') dig = dig.slice(0, -1);
     else if (dig.length < (FLAGS.pinLen||6)) dig += v;
     draw();
     if (dig.length === (FLAGS.pinLen||4)) {
@@ -1142,28 +1142,28 @@ async function rodarSaude() {
 act('login-google', () => { if (window.LifeOSAuth) window.LifeOSAuth.loginGoogle(); });
 act('sync-agora', async () => {
   await sincronizarNuvemInicial(false);
-  if (!usuarioAutenticado()) toast('Entre com Google para sincronizar.', {icone:'🔐'});
-  else if (!S.queue.length) toast('Tudo sincronizado ✓', {icone:'✅'});
-  else toast(S.syncErr || 'Ainda há pendências.', {icone:'⚠️'});
+  if (!usuarioAutenticado()) toast('Entre com Google para sincronizar.', {icone:'<i class="fa-solid fa-lock" aria-hidden="true"></i>'});
+  else if (!S.queue.length) toast('Tudo sincronizado', {icone:'<i class="fa-solid fa-circle-check" aria-hidden="true"></i>'});
+  else toast(S.syncErr || 'Ainda há pendências.', {icone:'<i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>'});
   rodarSaude();
 });
 act('sync-tentar', async () => {       // retomar após pausa do backoff
   S.syncPausado = false; S.retry = 0; S.syncErr = null;
   await sincronizarNuvemInicial(false);
-  if (S.syncPausado) toast(S.syncErr || 'Ainda não consegui sincronizar.', {icone:'⚠️'});
-  else if (!S.queue.length && !S.deadQueue.length) toast('Tudo sincronizado ✓', {icone:'✅'});
+  if (S.syncPausado) toast(S.syncErr || 'Ainda não consegui sincronizar.', {icone:'<i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>'});
+  else if (!S.queue.length && !S.deadQueue.length) toast('Tudo sincronizado', {icone:'<i class="fa-solid fa-circle-check" aria-hidden="true"></i>'});
   rodarSaude();
 });
 function reenfileirarMorto(d) {        // devolve um item da quarentena para a fila
   if (d.op === 'up' && d.rows) enqueue('up', d.t, d.rows);
   else if (d.op === 'del') enqueue('del', d.t, d.id);
 }
-act('dead-descartar', el => { const i = +el.dataset.i; S.deadQueue.splice(i, 1); saveDead(); atualizarSyncUI(); rodarSaude(); toast('Item descartado.', {icone:'🗑️'}); });
+act('dead-descartar', el => { const i = +el.dataset.i; S.deadQueue.splice(i, 1); saveDead(); atualizarSyncUI(); rodarSaude(); toast('Item descartado.', {icone:'<i class="fa-solid fa-trash" aria-hidden="true"></i>'}); });
 act('dead-descartar-todos', () => confirmBox('Descartar todos os ' + S.deadQueue.length + ' registros recusados? Eles serão removidos da fila e não voltarão.', () => {
-  S.deadQueue = []; saveDead(); atualizarSyncUI(); rodarSaude(); toast('Fila de erros limpa.', {icone:'🗑️'}); }, {perigo:1, sim:'Descartar'}));
+  S.deadQueue = []; saveDead(); atualizarSyncUI(); rodarSaude(); toast('Fila de erros limpa.', {icone:'<i class="fa-solid fa-trash" aria-hidden="true"></i>'}); }, {perigo:1, sim:'Descartar'}));
 act('dead-requeue', async el => { const i = +el.dataset.i; const [d] = S.deadQueue.splice(i, 1); saveDead(); if (d) reenfileirarMorto(d); await flush(true); rodarSaude(); });
 act('dead-requeue-todos', async () => { const itens = S.deadQueue.slice(); S.deadQueue = []; saveDead(); itens.forEach(reenfileirarMorto); await flush(true); rodarSaude();
-  toast(S.deadQueue.length ? 'Alguns ainda foram recusados — veja os detalhes.' : 'Reenviados ✓', {icone: S.deadQueue.length ? '⚠️' : '✅'}); });
+  toast(S.deadQueue.length ? 'Alguns ainda foram recusados — veja os detalhes.' : 'Reenviados', {icone: S.deadQueue.length ? '<i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>' : '<i class="fa-solid fa-circle-check" aria-hidden="true"></i>'}); });
 
 /* ---- CONFIG ---- */
 reg('config', {
@@ -1202,11 +1202,11 @@ reg('config', {
     + '<div class="card"><div class="card-h"><div class="h2"><i class="fa-solid fa-sliders" aria-hidden="true"></i> Preferências</div></div><div id="cfg-prefs">'
       + formHTML(prefsFields(), prefsVals()) + '</div>'
       + '<button class="btn primary" data-act="cfg-prefs-save">Salvar preferências</button></div>'
-    + '<div class="card"><div class="card-h"><div class="h2"><i class="fa-solid fa-folder-open" aria-hidden="true"></i> Áreas da vida</div><button class="btn small" data-act="area-add">+ Área</button></div>'
+    + '<div class="card"><div class="card-h"><div class="h2"><i class="fa-solid fa-folder-open" aria-hidden="true"></i> Áreas da vida</div><button class="btn small" data-act="area-add"><i class="fa-solid fa-plus" aria-hidden="true"></i> Área</button></div>'
       + '<div class="row wrap">' + ordenar(T('areas'), a => a.ordem||0).map(a =>
         '<span class="chip" data-act="area-edit" data-id="'+a.id+'" style="border-color:'+a.cor+'55"><span class="dot" style="background:'+a.cor+'"></span>'+a.icone+' '+esc(a.nome)+'</span>').join('')
       + (T('areas').length ? '' : '<span class="muted small">Nenhuma área ainda.</span>') + '</div></div>'
-    + '<div class="card"><div class="card-h"><div class="h2"><i class="fa-solid fa-tag" aria-hidden="true"></i> Etiquetas</div><button class="btn small" data-act="etq-add">+ Etiqueta</button></div>'
+    + '<div class="card"><div class="card-h"><div class="h2"><i class="fa-solid fa-tag" aria-hidden="true"></i> Etiquetas</div><button class="btn small" data-act="etq-add"><i class="fa-solid fa-plus" aria-hidden="true"></i> Etiqueta</button></div>'
       + '<div class="row wrap">' + ordenar(T('etiquetas'), e2 => e2.nome).map(e2 =>
         '<span class="chip" data-act="etq-edit" data-id="'+e2.id+'" style="border-color:'+(e2.cor||'#9AA0B0')+'66;color:'+(e2.cor||'var(--txt)')+'">@'+esc(e2.nome)+'</span>').join('')
       + (T('etiquetas').length ? '' : '<span class="muted small">Nenhuma etiqueta.</span>') + '</div></div>'
@@ -1241,7 +1241,7 @@ act('cfg-prefs-save', () => {
   const v = lerForm($('#cfg-prefs'), prefsFields()); if (!v) return;
   setCfg('nome', v.nome||''); setCfg('janela_util', v.janela_util||8); setCfg('reps_padrao', v.reps_padrao||10);
   setCfg('pomo_foco', v.pomo_foco||25); setCfg('pomo_pausa', v.pomo_pausa||5); setCfg('editor_serif', !!v.editor_serif);
-  toast('Preferências salvas ✓', {icone:'✅'});
+  toast('Preferências salvas', {icone:'<i class="fa-solid fa-circle-check" aria-hidden="true"></i>'});
 });
 act('cfg-conectar', () => {
   closeModal();
@@ -1251,15 +1251,15 @@ act('cfg-conectar', () => {
     + '<div class="bx-foot"><button class="btn primary" data-act="m-close">Entendi</button></div>');
 });
 act('cfg-pull', () => confirmBox('Recarregar tudo da nuvem? Alterações locais já sincronizadas são mantidas; pendências na fila são preservadas.', async () => {
-  if (!usuarioAutenticado()) { toast('Entre com Google para recarregar da nuvem.', {icone:'🔐'}); return; }
-  try { const ok = await pullAll(); if (ok) render(); else toast('Há pendências na fila — envie antes (Saúde do Sistema).', {icone:'⚠️'}); }
-  catch (e) { toast(e.msg || String(e), {icone:'❌'}); }
+  if (!usuarioAutenticado()) { toast('Entre com Google para recarregar da nuvem.', {icone:'<i class="fa-solid fa-lock" aria-hidden="true"></i>'}); return; }
+  try { const ok = await pullAll(); if (ok) render(); else toast('Há pendências na fila — envie antes (Saúde do Sistema).', {icone:'<i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>'}); }
+  catch (e) { toast(e.msg || String(e), {icone:'<i class="fa-solid fa-xmark" aria-hidden="true"></i>'}); }
 }));
 act('cfg-rebuild', () => confirmBox('Reconstruir do banco? Isto APAGA o estado local deste dispositivo (fila + cache) e relê tudo da sua conta no Supabase, consolidando duplicatas. Use quando algo ficar inconsistente. Seus dados na nuvem são preservados.', async () => {
   try {
     const limpos = await reconstruirDoBanco();
-    toast(limpos ? ('Reconstruído ✓ ' + limpos + ' duplicata(s) consolidada(s).') : 'Reconstruído do banco ✓', {icone:'🛠️', ms:5000});
-  } catch (e) { toast('Falha ao reconstruir: ' + (e.msg || String(e)), {icone:'❌'}); }
+    toast(limpos ? ('Reconstruído ' + limpos + ' duplicata(s) consolidada(s).') : 'Reconstruído do banco', {icone:'<i class="fa-solid fa-screwdriver-wrench" aria-hidden="true"></i>', ms:5000});
+  } catch (e) { toast('Falha ao reconstruir: ' + (e.msg || String(e)), {icone:'<i class="fa-solid fa-xmark" aria-hidden="true"></i>'}); }
 }, {sim:'Reconstruir'}));
 
 /* ============ BUGS E SUGESTÕES (coleta + export CSV) ============ */
@@ -1293,7 +1293,7 @@ act('feedback-open', () => editModal({
     {k:'solucao', t:'ta', l:'(ii) Qual solução você sugere?', rows:3, ph:'Como deveria funcionar'}
   ],
   onSave: v => { dbUpsert('feedback', { titulo:v.titulo, tipo:v.tipo||'bug', assunto:v.assunto||'geral', problema:v.problema||'', solucao:v.solucao||'', status:'aberto' });
-    toast('Registrado ✓ Obrigado!', {icone:'🐛'}); render(); }
+    toast('Registrado Obrigado!', {icone:'<i class="fa-solid fa-bug" aria-hidden="true"></i>'}); render(); }
 }));
 function feedbackCardHTML() {
   const todos = ordenar(T('feedback'), f => Number(f.numero) || 0, true); // maior número (mais recente) primeiro
@@ -1334,20 +1334,20 @@ function feedbackCardHTML() {
 }
 act('feedback-filtro', el => { window._fbFiltro = el.value; render(); });
 act('feedback-status', el => { setStatusFeedback(el.dataset.id, el.dataset.s); render(); });
-act('feedback-del', el => confirmBox('Excluir este registro de bug/sugestão?', () => { dbDelete('feedback', el.dataset.id); render(); toast('Removido.', {icone:'🗑️'}); }, {perigo:1, sim:'Excluir'}));
+act('feedback-del', el => confirmBox('Excluir este registro de bug/sugestão?', () => { dbDelete('feedback', el.dataset.id); render(); toast('Removido.', {icone:'<i class="fa-solid fa-trash" aria-hidden="true"></i>'}); }, {perigo:1, sim:'Excluir'}));
 act('feedback-lote', () => {
   const inp = $('#fb-lote'); const nums = ((inp && inp.value) || '').match(/\d+/g) || [];
-  if (!nums.length) { toast('Cole os números (ex.: 1, 3, 5).', {icone:'✍️'}); return; }
+  if (!nums.length) { toast('Cole os números (ex.: 1, 3, 5).', {icone:'<i class="fa-solid fa-pen-nib" aria-hidden="true"></i>'}); return; }
   const alvo = new Set(nums.map(Number)); let n = 0;
   for (const f of T('feedback')) if (alvo.has(Number(f.numero)) && f.status !== 'implementado') { setStatusFeedback(f.id, 'implementado'); n++; }
   render();
-  toast(n ? (n + ' item(ns) marcados como implementados ✓') : 'Nenhum nº correspondente (já sincronizou para ter número?).', {icone: n ? '✅' : '⚠️', ms:5000});
+  toast(n ? (n + ' item(ns) marcados como implementados') : 'Nenhum nº correspondente (já sincronizou para ter número?).', {icone: n ? '<i class="fa-solid fa-circle-check" aria-hidden="true"></i>' : '<i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>', ms:5000});
 });
 act('feedback-export', el => {
   const fmt = el.dataset.fmt, escopo = el.dataset.escopo;
   let itens = ordenar(T('feedback'), f => Number(f.numero) || 0, false); // por número crescente
   if (escopo === 'pend') itens = itens.filter(f => f.status === 'aberto' || f.status === 'em_progresso');
-  if (!itens.length) { toast('Nada para exportar neste escopo.', {icone:'📭'}); return; }
+  if (!itens.length) { toast('Nada para exportar neste escopo.', {icone:'<i class="fa-solid fa-inbox" aria-hidden="true"></i>'}); return; }
   const nome = 'lifeos-feedback-' + (escopo === 'pend' ? 'pendentes-' : '') + hoje();
   if (fmt === 'json') {
     const dados = itens.map(f => ({ numero:f.numero, titulo:f.titulo, tipo:f.tipo, assunto:f.assunto, problema:f.problema, solucao:f.solucao, status:f.status, criado_em:f.criado_em, implementado_em:f.implementado_em || null }));
@@ -1360,7 +1360,7 @@ act('feedback-export', el => {
     const csv = '﻿' + cols.map(c => cel(c[1])).join(';') + '\r\n' + itens.map(f => cols.map(c => cel(val(f, c[0]))).join(';')).join('\r\n');
     baixarArquivo(nome + '.csv', csv, 'text/csv;charset=utf-8');
   }
-  toast('Exportado ✓ (' + itens.length + ' item(ns))', {icone:'📄'});
+  toast('Exportado (' + itens.length + ' item(ns))', {icone:'<i class="fa-solid fa-file-lines" aria-hidden="true"></i>'});
 });
 act('pin-set', () => {
   modal('<div class="bx-h"><div class="h2">Definir PIN</div></div>'
@@ -1369,11 +1369,11 @@ act('pin-set', () => {
 });
 act('pin-save', async () => {
   const p = $('#pin-novo').value.trim();
-  if (!/^\d{4,6}$/.test(p)) { toast('PIN deve ter de 4 a 6 dígitos.', {icone:'🔒'}); return; }
+  if (!/^\d{4,6}$/.test(p)) { toast('PIN deve ter de 4 a 6 dígitos.', {icone:'<i class="fa-solid fa-lock" aria-hidden="true"></i>'}); return; }
   FLAGS.pinHash = await hashPin(p); FLAGS.pinLen = p.length; saveFlags();
-  closeModal(); render(); toast('PIN definido ✓', {icone:'🔒'});
+  closeModal(); render(); toast('PIN definido', {icone:'<i class="fa-solid fa-lock" aria-hidden="true"></i>'});
 });
-act('pin-rm', () => confirmBox('Remover o PIN deste dispositivo?', () => { delete FLAGS.pinHash; delete FLAGS.pinLen; saveFlags(); render(); toast('PIN removido.', {icone:'🔓'}); }));
+act('pin-rm', () => confirmBox('Remover o PIN deste dispositivo?', () => { delete FLAGS.pinHash; delete FLAGS.pinLen; saveFlags(); render(); toast('PIN removido.', {icone:'<i class="fa-solid fa-lock-open" aria-hidden="true"></i>'}); }));
 
 /* áreas / etiquetas CRUD */
 const areaFields = [
@@ -1393,12 +1393,12 @@ act('area-edit', el => {
 const etqFields = [ {k:'nome', l:'Nome (sem espaços)', req:1, foco:1}, {k:'cor', t:'cor', l:'Cor'} ];
 function criarOuAtualizarEtiqueta(nomeRaw, cor) {
   const nome = String(nomeRaw || '').replace(/\s+/g, '-').toLowerCase();
-  if (!nome) { toast('Dê um nome à etiqueta.', { icone:'✍️' }); return null; }
+  if (!nome) { toast('Dê um nome à etiqueta.', { icone:'<i class="fa-solid fa-pen-nib" aria-hidden="true"></i>' }); return null; }
   const existente = T('etiquetas').find(e => norm(e.nome) === norm(nome));
   if (existente) { if (cor && cor !== existente.cor) dbPatch('etiquetas', existente.id, { cor }); return existente; }
   return dbUpsert('etiquetas', { nome, cor: cor || '#9AA0B0' });
 }
-act('etq-add', () => editModal({ titulo:'Nova etiqueta', fields:etqFields, onSave: v => { if (criarOuAtualizarEtiqueta(v.nome, v.cor)) { toast('Etiqueta salva ✓', {icone:'🏷️'}); render(); } } }));
+act('etq-add', () => editModal({ titulo:'Nova etiqueta', fields:etqFields, onSave: v => { if (criarOuAtualizarEtiqueta(v.nome, v.cor)) { toast('Etiqueta salva', {icone:'<i class="fa-solid fa-tag" aria-hidden="true"></i>'}); render(); } } }));
 act('etq-edit', el => {
   const t = byId('etiquetas', el.dataset.id);
   editModal({ titulo:'Editar etiqueta', fields:etqFields, vals:t,
@@ -1415,7 +1415,7 @@ act('exportar', () => {
   a.download = 'lifeos-backup-' + hoje() + '.json';
   a.click(); URL.revokeObjectURL(a.href);
   FLAGS.ultimoExport = nowISO(); saveFlags();
-  toast('Backup exportado ✓', {icone:'💾'});
+  toast('Backup exportado', {icone:'<i class="fa-solid fa-floppy-disk" aria-hidden="true"></i>'});
 });
 act('importar', () => {
   const inp = document.createElement('input');
@@ -1432,9 +1432,9 @@ act('importar', () => {
             for (const t of Object.keys(TABLES)) S.data[t] = Array.isArray(j.dados[t]) ? j.dados[t] : [];
             saveLocal();
             if (CFG.url) { await fullPush(); }
-            render(); toast('Backup importado ✓', {icone:'✅'});
+            render(); toast('Backup importado', {icone:'<i class="fa-solid fa-circle-check" aria-hidden="true"></i>'});
           }, {perigo:1, sim:'Importar'});
-      } catch (_) { toast('Arquivo inválido — esperado um backup do Life OS.', {icone:'❌'}); }
+      } catch (_) { toast('Arquivo inválido — esperado um backup do Life OS.', {icone:'<i class="fa-solid fa-xmark" aria-hidden="true"></i>'}); }
     };
     rd.readAsText(f);
   };
@@ -1619,7 +1619,7 @@ act('qa-sub', el => {
   const box = qaBox(el) || qaAtiva(); const inp = qaInp(box);
   if (!inp) return;
   const p = parseNL(inp.value);
-  if (!p.titulo) { toast('Escreva o título da tarefa.', {icone:'✍️'}); return; }
+  if (!p.titulo) { toast('Escreva o título da tarefa.', {icone:'<i class="fa-solid fa-pen-nib" aria-hidden="true"></i>'}); return; }
   acFechar();
   const ctx = qaCtx(box);
   const concluir = () => { criarTarefaParseada(p, ctx); window._qaRefoco = true; render(); };
@@ -1709,7 +1709,7 @@ function criarTarefaParseada(p, ctx) {
     comentarios: [], links: p.links || [], ordem: Date.now() % 100000, origem: ctx.origem || null,
     abandonada: false, concluida: false, concluida_em: null, bloco_id: bloco_id || null
   });
-  toast('Tarefa criada ✓', {icone:'✅', undo: () => { dbDelete('tarefas', t.id); render(); }});
+  toast('Tarefa criada', {icone:'<i class="fa-solid fa-circle-check" aria-hidden="true"></i>', undo: () => { dbDelete('tarefas', t.id); render(); }});
   return t;
 }
 
@@ -1773,7 +1773,7 @@ function concluirTarefa(id) {
       subtarefas: (t.subtarefas||[]).map(s => ({...s, feito:false}))});
   }
   if (window.aoConcluirTarefa) aoConcluirTarefa(t);
-  toast(t.recorrencia ? 'Feita! Próxima: '+fmtData(prox.vencimento)+' 🔁' : 'Tarefa concluída ✓', {
+  toast(t.recorrencia ? 'Feita! Próxima: '+fmtData(prox.vencimento)+'' : 'Tarefa concluída', {
     icone:'🎉',
     undo: () => { dbPatch('tarefas', id, {concluida:false, concluida_em:null}); if (prox) dbDelete('tarefas', prox.id); render(); }
   });
@@ -1801,7 +1801,7 @@ function abrirRollover(id, aoDecidir) {
         if (acao === 'reagendar') dbPatch('tarefas', id, {vencimento: ov.querySelector('#rv-data').value || addDias(hoje(),1)});
         if (acao === 'inbox') dbPatch('tarefas', id, {vencimento:null, projeto_id:null, secao_id:null});
         if (acao === 'abandonar') { dbPatch('tarefas', id, {abandonada:true});
-          toast('Abandonar também é decidir. 🕊️', {undo: () => { dbPatch('tarefas', id, {abandonada:false}); render(); }}); }
+          toast('Abandonar também é decidir.', {undo: () => { dbPatch('tarefas', id, {abandonada:false}); render(); }}); }
         closeModal();
         if (aoDecidir) aoDecidir(); else render();
       }) });
@@ -1902,7 +1902,7 @@ act('td-com-add', () => { const t = tdT(); const v = $('#td-com-inp').value.trim
   $('#td-coms').innerHTML = comentariosHTML(tdT()); $('#td-com-inp').value=''; });
 act('td-com-rm', el => { const t = tdT(); const cs = [...t.comentarios]; cs.splice(el.dataset.i,1); dbPatch('tarefas', t.id, {comentarios:cs}); $('#td-coms').innerHTML = comentariosHTML(tdT()); });
 act('td-abandonar', () => { const t = tdT(); dbPatch('tarefas', t.id, {abandonada:true}); closeModal(); render();
-  toast('Abandonar também é decidir. 🕊️', {undo: () => { dbPatch('tarefas', t.id, {abandonada:false}); render(); }}); });
+  toast('Abandonar também é decidir.', {undo: () => { dbPatch('tarefas', t.id, {abandonada:false}); render(); }}); });
 act('td-retomar', () => { const t = tdT(); dbPatch('tarefas', t.id, {abandonada:false}); closeModal(); render(); });
 act('td-del', () => { const t = {...tdT()};
   confirmBox('Excluir a tarefa "'+esc(t.titulo)+'"?', () => { dbDelete('tarefas', t.id); closeModal(); render();
@@ -1928,7 +1928,7 @@ act('td-save', () => {
     recorrencia: rec,
     etiquetas: $$('#td-tags .chip.sel').map(c => c.dataset.n)
   });
-  closeModal(); render(); toast('Salvo ✓');
+  closeModal(); render(); toast('Salvo');
 });
 
 /* ---- página TAREFAS ---- */
@@ -1996,13 +1996,13 @@ function tarVistasMobileHTML(vista) {
 }
 act('tar-projetos-sheet', () => {
   const c = contagensTarefas();
-  modal('<div class="bx-h"><div class="h2">Projetos</div><button class="btn small" data-act="proj-add">+ Novo</button></div><div class="list">'
+  modal('<div class="bx-h"><div class="h2">Projetos</div><button class="btn small" data-act="proj-add"><i class="fa-solid fa-plus" aria-hidden="true"></i> Novo</button></div><div class="list">'
     + T('projetos').filter(p => p.status !== 'arquivado').map(p => '<div class="item" data-act="nav-close" data-r="tarefas/projeto/'+p.id+'"><span>'+projIconeHTML(p)+'</span><div class="grow"><div class="ttl">'+esc(p.nome)+'</div><div class="sub">'+(areaDe(p.area_id)?areaChipHTML(p.area_id):'')+'</div></div><span class="badge">'+c.projeto(p.id)+'</span></div>').join('')
     + '</div>');
 });
 act('tar-mais-sheet', () => {
   const c = contagensTarefas();
-  modal('<div class="bx-h"><div class="h2">Etiquetas e filtros</div><button class="btn small" data-act="filtro-add">+ Filtro</button></div>'
+  modal('<div class="bx-h"><div class="h2">Etiquetas e filtros</div><button class="btn small" data-act="filtro-add"><i class="fa-solid fa-plus" aria-hidden="true"></i> Filtro</button></div>'
     + '<div class="h3">Filtros</div><div class="row wrap">'+ (ordenar(T('filtros'), f => f.ordem||0).map(f => '<span class="chip" data-act="nav-close" data-r="tarefas/filtro/'+f.id+'">'+iconeFiltro(f)+' '+esc(f.nome)+cntHTML(c.filtro(f))+'</span>').join('') || '<span class="muted small">nenhum</span>') +'</div><hr class="sep">'
     + '<div class="h3">Etiquetas</div><div class="row wrap">'+ (T('etiquetas').map(e => '<span class="chip" data-act="nav-close" data-r="tarefas/etiqueta/'+encodeURIComponent(e.nome)+'">@'+esc(e.nome)+cntHTML(c.etiqueta(e.nome))+'</span>').join('') || '<span class="muted small">nenhuma</span>') +'</div>');
 });
@@ -2264,7 +2264,7 @@ function soltarTarefa(antesDeId, secBody) {
     dbPatch('tarefas', tid, patch);
   });
   _dragTaskId = null;
-  if (mudouData) toast('“'+esc(arrastada.titulo)+'” → '+g.icone+' '+g.nome+(novaData?' ('+fmtData(novaData)+')':''), {icone:'📅'});
+  if (mudouData) toast('“'+esc(arrastada.titulo)+'” '+g.icone+' '+g.nome+(novaData?' ('+fmtData(novaData)+')':''), {icone:'<i class="fa-solid fa-calendar" aria-hidden="true"></i>'});
   render();
 }
 
@@ -2282,7 +2282,7 @@ act('qa-sub-modal', el => {
   const box = (el.closest('.box') && el.closest('.box').querySelector('.qa-box')) || qaAtiva();
   const inp = qaInp(box); if (!inp) return;
   const p = parseNL(inp.value);
-  if (!p.titulo) { toast('Escreva o título da tarefa.', {icone:'✍️'}); return; }
+  if (!p.titulo) { toast('Escreva o título da tarefa.', {icone:'<i class="fa-solid fa-pen-nib" aria-hidden="true"></i>'}); return; }
   acFechar();
   const ctx = qaCtx(box);
   const concluir = () => { criarTarefaParseada(p, ctx); closeModal(); render(); };
@@ -2340,17 +2340,17 @@ function habitoStreak(h) { return h.tipo === 'semanal' ? streakSemanal(h) : stre
 /* marcar / desmarcar (manual) — regra 3: fonte_auto nunca manual */
 function marcarHabito(h, delta, data) {
   data = data || hoje();
-  if (h.fonte_auto) { toast('Este hábito é automático — registre '+({treino:'um treino 🏋️',corrida:'uma corrida 🏃',leitura:'páginas lidas 📖'}[h.fonte_auto]||'no módulo')+' e ele marca sozinho.', {icone:'🔗'}); return false; }
+  if (h.fonte_auto) { toast('Este hábito é automático — registre '+({treino:'um treino',corrida:'uma corrida',leitura:'páginas lidas'}[h.fonte_auto]||'no módulo')+' e ele marca sozinho.', {icone:'<i class="fa-solid fa-link" aria-hidden="true"></i>'}); return false; }
   const reg = regDoDia(h, data);
   if (h.tipo === 'quantidade') {
     const novo = Math.max(0, (reg ? Number(reg.valor) : 0) + (delta === undefined ? 1 : delta));
     if (reg) dbPatch('habito_registros', reg.id, { valor: novo });
     else dbUpsert('habito_registros', { habito_id: h.id, data, valor: novo });
-    if (novo >= Number(h.meta_quantidade || 1)) toast(h.icone + ' ' + esc(h.nome) + ': meta do dia batida! 🔥', {icone:'🎯'});
+    if (novo >= Number(h.meta_quantidade || 1)) toast(h.icone + ' ' + esc(h.nome) + ': meta do dia batida!', {icone:'<i class="fa-solid fa-bullseye" aria-hidden="true"></i>'});
   } else {
     if (reg) dbDelete('habito_registros', reg.id);
     else { dbUpsert('habito_registros', { habito_id: h.id, data, valor: 1 });
-      const s = habitoStreak(h); if (s.atual >= 2) toast('🔥 ' + s.atual + (h.tipo==='semanal'?' semanas':' dias') + ' seguidos de ' + esc(h.nome) + '!'); }
+      const s = habitoStreak(h); if (s.atual >= 2) toast(' ' + s.atual + (h.tipo==='semanal'?' semanas':' dias') + ' seguidos de ' + esc(h.nome) + '!'); }
   }
   if (window.checkConquistas) checkConquistas('habito');
   return true;
@@ -2415,7 +2415,7 @@ reg('habitos', {
   render: () => {
     const hs = habitosAtivos();
     const arquivados = T('habitos').filter(h => h.ativo === false);
-    let html = '<div class="row" style="margin-bottom:10px"><div class="h1" style="flex:1"><i class="fa-solid fa-repeat" aria-hidden="true"></i> Hábitos</div><button class="btn primary small" data-act="hab-add">+ Hábito</button></div>';
+    let html = '<div class="row" style="margin-bottom:10px"><div class="h1" style="flex:1"><i class="fa-solid fa-repeat" aria-hidden="true"></i> Hábitos</div><button class="btn primary small" data-act="hab-add"><i class="fa-solid fa-plus" aria-hidden="true"></i> Hábito</button></div>';
     html += '<div class="card"><div class="h3">Hoje</div>' + (habitoChipsHTML() || '<span class="muted small">Nenhum hábito para hoje.</span>') + '</div>';
     html += hs.map(h => {
       const s = habitoStreak(h);
@@ -2471,7 +2471,7 @@ act('hab-arq', el => { const h = byId('habitos', el.dataset.id); dbPatch('habito
 /* FAB: hábito */
 act('qa-habito', () => {
   closeModal();
-  modal('<div class="bx-h"><div class="h2"><i class="fa-solid fa-repeat" aria-hidden="true"></i> Marcar hábito</div><button class="btn small" data-act="hab-add-close">+ Novo</button></div>'
+  modal('<div class="bx-h"><div class="h2"><i class="fa-solid fa-repeat" aria-hidden="true"></i> Marcar hábito</div><button class="btn small" data-act="hab-add-close"><i class="fa-solid fa-plus" aria-hidden="true"></i> Novo</button></div>'
     + (habitoChipsHTML() || '<div class="empty"><span class="em"><i class="fa-solid fa-repeat" aria-hidden="true"></i></span>Nenhum hábito ainda.</div>'));
 });
 act('hab-add-close', () => { closeModal(); Actions['hab-add'](); });
@@ -2667,7 +2667,7 @@ act('bloco-resumo', el => {
     + '<div class="list">'+(ts.length ? ts.map(t => taskItemHTML(t, {blocoMenu:true})).join('') : '<div class="tiny muted" style="padding:8px">Sem tarefas.</div>')+'</div>'
     + '<div class="bx-foot"><button class="btn danger" data-act="bloco-apagar" data-id="'+b.id+'"><i class="fa-solid fa-trash" aria-hidden="true"></i> Apagar bloco</button><span class="sp"></span><button class="btn" data-act="m-close">Fechar</button></div>');
 });
-act('bloco-apagar', el => confirmBox('Apagar este bloco? As tarefas voltam a ficar soltas (não são apagadas).', () => { apagarBloco(el.dataset.id); closeModal(true); render(); toast('Bloco apagado; tarefas soltas.', {icone:'🗑️'}); }, {perigo:1, sim:'Apagar'}));
+act('bloco-apagar', el => confirmBox('Apagar este bloco? As tarefas voltam a ficar soltas (não são apagadas).', () => { apagarBloco(el.dataset.id); closeModal(true); render(); toast('Bloco apagado; tarefas soltas.', {icone:'<i class="fa-solid fa-trash" aria-hidden="true"></i>'}); }, {perigo:1, sim:'Apagar'}));
 act('task-bloco-menu', el => {
   const t = byId('tarefas', el.dataset.id); if (!t) return;
   const outros = blocosPlano(hoje()).filter(b => b.id !== t.bloco_id && (b.area_id || null) === (t.area_id || null));
@@ -2678,7 +2678,7 @@ act('task-bloco-menu', el => {
     + '</div>');
 });
 act('task-mover-bloco', el => { dbPatch('tarefas', el.dataset.id, { bloco_id: el.dataset.b }); closeModal(); render(); });
-act('task-tirar-dia', el => { dbPatch('tarefas', el.dataset.id, { bloco_id: null }); closeModal(); render(); toast('Tarefa tirada do dia.', {icone:'📤'}); });
+act('task-tirar-dia', el => { dbPatch('tarefas', el.dataset.id, { bloco_id: null }); closeModal(); render(); toast('Tarefa tirada do dia.', {icone:'<i class="fa-solid fa-arrow-up-from-bracket" aria-hidden="true"></i>'}); });
 
 /* ---- agenda do dia (05h–24h) ---- */
 const H_INI = 5, H_FIM = 24, PXH = 52;
@@ -2730,7 +2730,7 @@ act('task-to-bloco', el => {
   const ini = isoLocal(t.vencimento, t.hora);
   const b = dbUpsert('blocos', { titulo: t.titulo, area_id: t.area_id, projeto_id: t.projeto_id, tarefa_id: t.id,
     inicio: ini, fim: new Date(new Date(ini).getTime() + dur*60000).toISOString(), foco: false });
-  toast('Bloco criado na agenda ✓', {icone:'📅', undo: () => { dbDelete('blocos', b.id); render(); }});
+  toast('Bloco criado na agenda', {icone:'<i class="fa-solid fa-calendar" aria-hidden="true"></i>', undo: () => { dbDelete('blocos', b.id); render(); }});
   render();
 });
 function blocoModal(b, defs) {
@@ -2804,7 +2804,7 @@ function timerParar(salvar) {
     dbUpsert('blocos', { titulo: t.rotulo, area_id: t.area_id || (tarefa ? tarefa.area_id : null),
       projeto_id: tarefa ? tarefa.projeto_id : null, tarefa_id: t.tarefa_id,
       inicio: ini.toISOString(), fim: fim.toISOString(), tempo_real_min: min, foco: t.modo === 'foco' });
-    toast('⏱️ ' + fmtMin(min) + ' registrados' + (t.modo==='foco' ? ' em foco 🎯' : '') + '.');
+    toast(' ' + fmtMin(min) + ' registrados' + (t.modo==='foco' ? ' em foco' : '') + '.');
     if (tarefa && !tarefa.concluida) {
       modal('<div class="bx-h"><div class="h2">Bloco encerrado</div></div>'
         + '<p>Concluir a tarefa <b>'+esc(tarefa.titulo)+'</b>?</p>'
@@ -2877,8 +2877,8 @@ setInterval(() => {
     const alvo = (TIMER.fase==='foco' ? TIMER.alvoFoco : TIMER.alvoPausa) * 60;
     if ((Date.now() - TIMER.inicioFase)/1000 >= alvo) {
       beep();
-      if (TIMER.fase === 'foco') { TIMER.acumFoco = (TIMER.acumFoco||0) + TIMER.alvoFoco; TIMER.fase = 'pausa'; toast('🍅 Ciclo completo! Pausa de '+TIMER.alvoPausa+' min ☕'); }
-      else { TIMER.fase = 'foco'; toast('🍅 De volta ao foco!'); }
+      if (TIMER.fase === 'foco') { TIMER.acumFoco = (TIMER.acumFoco||0) + TIMER.alvoFoco; TIMER.fase = 'pausa'; toast(' Ciclo completo! Pausa de '+TIMER.alvoPausa+' min'); }
+      else { TIMER.fase = 'foco'; toast(' De volta ao foco!'); }
       TIMER.inicioFase = Date.now(); timerSalvar(); renderTimerPill();
     }
   }
@@ -3083,7 +3083,7 @@ act('plan-concluir', () => {
   dbUpsert('dias', { data: hoje(), ...(diaRow()||{}), planejado: true });
   closeModal(true); render();
   const foraN = tarefas.length - cut;
-  toast('Dia planejado — '+ordem.length+' no plano'+(foraN?' · '+foraN+' fora':'')+(repro?' · '+repro+' atrasada'+(repro===1?'':'s')+' para hoje':'')+' ✓', {icone:'☀️', ms:4000});
+  toast('Dia planejado — '+ordem.length+' no plano'+(foraN?' · '+foraN+' fora':'')+(repro?' · '+repro+' atrasada'+(repro===1?'':'s')+' para hoje':'')+'', {icone:'<i class="fa-solid fa-sun" aria-hidden="true"></i>', ms:4000});
 });
 /* enviar uma tarefa (de hoje-fora-do-plano, atrasada ou da semana) ao plano do dia — nunca bloqueia, só avisa se estourar 8h */
 act('plan-add', el => {
@@ -3097,8 +3097,8 @@ act('plan-add', el => {
   salvarPlanoDia(projs, ordem);
   dbUpsert('dias', { data: hoje(), ...(diaRow()||{}), planejado: true });
   const cap = capacidadeDia();
-  if (cap.pct > 1) toast('“'+esc(t.titulo)+'” no plano — dia acima de '+fmtMin(cap.janela)+' ('+fmtMin(cap.min)+') ⚠️', {icone:'⚠️', ms:3800});
-  else toast('“'+esc(t.titulo)+'” no plano ✓', {icone:'📌'});
+  if (cap.pct > 1) toast('“'+esc(t.titulo)+'” no plano — dia acima de '+fmtMin(cap.janela)+' ('+fmtMin(cap.min)+')', {icone:'<i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>', ms:3800});
+  else toast('“'+esc(t.titulo)+'” no plano', {icone:'<i class="fa-solid fa-thumbtack" aria-hidden="true"></i>'});
   render();
 });
 /* tirar do plano — a tarefa continua de hoje (some para "Hoje, fora do plano") */
@@ -3178,13 +3178,13 @@ act('rit-bloco', el => {
   const ini = el.dataset.slot, dur = Number(t.estimativa_min) || 60;
   dbUpsert('blocos', { titulo: t.titulo, area_id: t.area_id, projeto_id: t.projeto_id, tarefa_id: t.id,
     inicio: ini, fim: new Date(new Date(ini).getTime() + dur*60000).toISOString(), foco: false });
-  toast('Bloco criado ✓', {icone:'📅'});
+  toast('Bloco criado', {icone:'<i class="fa-solid fa-calendar" aria-hidden="true"></i>'});
   ritDraw();
 });
 act('rit-fim', () => {
   dbUpsert('dias', { data: hoje(), ...(diaRow()||{}), planejado: true });
   closeModal(true); render();
-  toast('Dia planejado. Agora é executar — um passo de cada vez. 💪', {ms:4500});
+  toast('Dia planejado. Agora é executar — um passo de cada vez.', {ms:4500});
 });
 /* ---- Encerrar (noite, ~30 s) ---- */
 act('ritual-encerrar', () => {
@@ -3242,7 +3242,7 @@ function maxCargaHistorica(exNome, ateSessaoId) {
 act('qa-treino', () => {
   closeModal();
   const pls = ordenar(T('treino_planilhas').filter(p => p.ativo !== false), p => p.ordem||0);
-  if (!pls.length) { toast('Crie uma planilha primeiro (página Treino).', {icone:'🏋️'}); nav('treino'); return; }
+  if (!pls.length) { toast('Crie uma planilha primeiro (página Treino).', {icone:'<i class="fa-solid fa-dumbbell" aria-hidden="true"></i>'}); nav('treino'); return; }
   modal('<div class="bx-h"><div class="h2"><i class="fa-solid fa-dumbbell" aria-hidden="true"></i> Qual treino você fez?</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div><div class="col">'
     + pls.map(p => { const ult = ultimaSessao(p.id);
       return '<button class="btn big" data-act="treino-form" data-id="'+p.id+'" style="justify-content:space-between">'
@@ -3280,7 +3280,7 @@ act('treino-salvar', el => {
     series_feitas: div.querySelector('[data-series]').value === '' ? null : Number(div.querySelector('[data-series]').value),
     observacao: div.querySelector('[data-obs]').value.trim() || null
   })).filter(l => l.carga_max != null || l.series_feitas != null);
-  if (!linhas.length) { toast('Preencha pelo menos um exercício.', {icone:'🏋️'}); return; }
+  if (!linhas.length) { toast('Preencha pelo menos um exercício.', {icone:'<i class="fa-solid fa-dumbbell" aria-hidden="true"></i>'}); return; }
   const sessao = dbUpsert('treino_sessoes', { planilha_id: el.dataset.pl, data, nota: ov.querySelector('#tr-nota').value.trim() || null });
   const prs = [];
   for (const l of linhas) {
@@ -3289,11 +3289,11 @@ act('treino-salvar', el => {
   }
   autoHabito('treino', 1);
   closeModal(true);
-  toast('Treino registrado ✓ ('+linhas.length+' exercícios)', {icone:'🏋️', undo: () => {
+  toast('Treino registrado ('+linhas.length+' exercícios)', {icone:'<i class="fa-solid fa-dumbbell" aria-hidden="true"></i>', undo: () => {
     regsDaSessao(sessao.id).forEach(r => dbDelete('treino_registros', r.id));
     dbDelete('treino_sessoes', sessao.id); render();
   }});
-  if (prs.length) setTimeout(() => toast('🏆 PR! ' + prs.join(' · '), {ms:6000}), 700);
+  if (prs.length) setTimeout(() => toast(' PR! ' + prs.join(' · '), {ms:6000}), 700);
   if (window.checkConquistas) checkConquistas('treino');
   render();
 });
@@ -3346,7 +3346,7 @@ act('nutri-metas-save', () => {
   const p = nutricaoPerfil(), me = usuarioAtual();
   const id = p ? p.id : (me ? detUUID('nutri-perfil:' + me.id) : uid()); // 1 perfil por usuário (id estável)
   dbUpsert('nutricao_perfil', { id, ...v });
-  toast('Perfil e metas salvos ✓', {icone:'🍎'}); render();
+  toast('Perfil e metas salvos', {icone:'<i class="fa-solid fa-apple-whole" aria-hidden="true"></i>'}); render();
 });
 
 /* ---- Banco de alimentos (CRUD) ---- */
@@ -3378,13 +3378,13 @@ function alimentosListaHTML() {
       + (a.base==='unidade' && a.gramas_unidade ? ' ('+fmtNum(a.gramas_unidade)+'g)' : '')+' · '+m+'</div></div></div>';
   };
   return '<div class="card pad0"><div class="card-h" style="padding:12px 14px 4px"><div class="h2"><i class="fa-solid fa-bowl-food" aria-hidden="true"></i> Banco de alimentos</div>'
-    + '<button class="btn small primary" data-act="alim-add">+ Alimento</button></div>'
+    + '<button class="btn small primary" data-act="alim-add"><i class="fa-solid fa-plus" aria-hidden="true"></i> Alimento</button></div>'
     + (as.length ? '<div class="list" style="padding:0 10px 8px">'+as.map(item).join('')+'</div>'
         : '<div class="empty" style="padding:18px"><span class="em"><i class="fa-solid fa-bowl-food" aria-hidden="true"></i></span>Nenhum alimento ainda. Cadastre os que você mais come — os favoritos aparecem no topo.</div>')
     + '</div>';
 }
 act('alim-add', () => editModal({ titulo:'Novo alimento', fields: alimFields(), vals:{ base:'100g' },
-  onSave: v => { dbUpsert('alimentos', normAlim(v)); render(); toast('Alimento salvo ✓', {icone:'🥗'}); } }));
+  onSave: v => { dbUpsert('alimentos', normAlim(v)); render(); toast('Alimento salvo', {icone:'<i class="fa-solid fa-bowl-food" aria-hidden="true"></i>'}); } }));
 act('alim-edit', el => { const a = byId('alimentos', el.dataset.id); if (!a) return;
   editModal({ titulo:'Editar alimento', fields: alimFields(), vals: a,
     onSave: v => { dbPatch('alimentos', a.id, normAlim(v)); render(); },
@@ -3410,7 +3410,7 @@ function nutriDiaHTML() {
   const p = nutricaoPerfil() || {};
   const regs = registrosDoDia(hoje());
   const t = somaMacros(regs);
-  let html = '<div class="card"><div class="card-h"><div class="h2"><i class="fa-solid fa-chart-column" aria-hidden="true"></i> Hoje</div><button class="btn small primary" data-act="nutri-add">+ Registrar alimento</button></div>'
+  let html = '<div class="card"><div class="card-h"><div class="h2"><i class="fa-solid fa-chart-column" aria-hidden="true"></i> Hoje</div><button class="btn small primary" data-act="nutri-add"><i class="fa-solid fa-plus" aria-hidden="true"></i> Registrar alimento</button></div>'
     + barraNutri('Calorias', t.cal, p.meta_cal, ' kcal')
     + barraNutri('Proteína', t.prot, p.meta_prot, ' g')
     + barraNutri('Carboidrato', t.carb, p.meta_carb, ' g')
@@ -3465,11 +3465,11 @@ act('nutri-add-confirm', el => {
   const item = { nome:a.nome, alimento_id:a.id, qtd, unidade: a.base==='unidade'?'un':'g', cal:Math.round(m.cal), prot:round1(m.prot), carb:round1(m.carb), gord:round1(m.gord) };
   if (_foodTarget === 'refeicao' && window._refed) { window._refed.itens.push(item); closeModal(true); abrirRefeicao(); return; } // volta ao editor da refeição
   registrarNutri(item);
-  closeModal(true); render(); toast('Adicionado ✓', {icone:'🍽️'});
+  closeModal(true); render(); toast('Adicionado', {icone:'<i class="fa-solid fa-utensils" aria-hidden="true"></i>'});
 });
 act('nutri-min', () => { closeModal(true); editModal({ titulo:'Modo mínimo', salvar:'Adicionar',
   fields:[ {k:'nome', l:'Descrição (opcional)', ph:'ex.: refeição fora'}, {k:'cal', t:'num', l:'Calorias (kcal)', meia:1, foco:1}, {k:'prot', t:'num', l:'Proteína (g)', meia:1} ],
-  onSave: v => { registrarNutri({ nome:(v.nome||'avulso'), cal:Math.round(v.cal||0), prot:round1(v.prot||0) }); render(); toast('Adicionado ✓', {icone:'⚡'}); } }); });
+  onSave: v => { registrarNutri({ nome:(v.nome||'avulso'), cal:Math.round(v.cal||0), prot:round1(v.prot||0) }); render(); toast('Adicionado', {icone:'<i class="fa-solid fa-bolt" aria-hidden="true"></i>'}); } }); });
 
 /* ---- Checklist de aderência + streak (Etapa 4) ---- */
 const nutricaoDiaRow = data => byId('nutricao_dia', data || hoje());
@@ -3506,15 +3506,15 @@ function refeicoesListaHTML() {
     return '<div class="item"><button class="iconbtn" data-act="refeicao-fav" data-id="'+r.id+'" title="favorita">'+(r.favorito?'<i class="fa-solid fa-star" aria-hidden="true"></i>':'<i class="fa-solid fa-star" aria-hidden="true"></i>')+'</button>'
       + '<div class="grow" data-act="refeicao-edit" data-id="'+r.id+'"><div class="ttl">'+esc(r.nome)+' <span class="muted small">'+refTipoLabel(r.tipo)+(r.horario?' · '+esc(r.horario):'')+'</span></div>'
       + '<div class="sub">'+(r.itens||[]).length+' itens · <i class="fa-solid fa-bolt" aria-hidden="true"></i>'+Math.round(tot.cal)+' kcal · P'+round1(tot.prot)+' C'+round1(tot.carb)+' G'+round1(tot.gord)+'</div></div>'
-      + '<button class="btn small primary" data-act="refeicao-log" data-id="'+r.id+'">+ hoje</button></div>'; };
-  return '<div class="card pad0"><div class="card-h" style="padding:12px 14px 4px"><div class="h2"><i class="fa-solid fa-bowl-rice" aria-hidden="true"></i> Minhas refeições</div><button class="btn small primary" data-act="refeicao-nova">+ Refeição</button></div>'
+      + '<button class="btn small primary" data-act="refeicao-log" data-id="'+r.id+'"><i class="fa-solid fa-plus" aria-hidden="true"></i> hoje</button></div>'; };
+  return '<div class="card pad0"><div class="card-h" style="padding:12px 14px 4px"><div class="h2"><i class="fa-solid fa-bowl-rice" aria-hidden="true"></i> Minhas refeições</div><button class="btn small primary" data-act="refeicao-nova"><i class="fa-solid fa-plus" aria-hidden="true"></i> Refeição</button></div>'
     + (rs.length ? '<div class="list" style="padding:0 10px 8px">'+rs.map(linha).join('')+'</div>'
         : '<div class="empty" style="padding:18px"><span class="em"><i class="fa-solid fa-bowl-rice" aria-hidden="true"></i></span>Monte refeições prontas (ex.: "Café padrão") e registre o dia em 1 toque.</div>')
     + '</div>';
 }
 act('refeicao-log', el => { const r = byId('nutricao_refeicoes', el.dataset.id); if (!r) return;
   for (const it of (r.itens || [])) registrarNutri({ nome:it.nome, alimento_id:it.alimento_id||null, qtd:it.qtd, unidade:it.unidade, cal:it.cal, prot:it.prot, carb:it.carb, gord:it.gord });
-  render(); toast('Refeição registrada ✓ (' + (r.itens||[]).length + ' itens)', {icone:'🍱'}); });
+  render(); toast('Refeição registrada (' + (r.itens||[]).length + ' itens)', {icone:'<i class="fa-solid fa-bowl-rice" aria-hidden="true"></i>'}); });
 act('refeicao-fav', el => { const r = byId('nutricao_refeicoes', el.dataset.id); if (r) { dbPatch('nutricao_refeicoes', r.id, { favorito: !r.favorito }); render(); } });
 act('refeicao-nova', () => { window._refed = null; abrirRefeicao(); });
 act('refeicao-edit', el => abrirRefeicao(el.dataset.id));
@@ -3540,9 +3540,9 @@ function abrirRefeicao(id) {
 act('refed-add-food', () => { capturarRefed(); abrirPickerAlimento('refeicao'); });
 act('refed-rm', el => { capturarRefed(); window._refed.itens.splice(Number(el.dataset.i), 1); abrirRefeicao(); });
 act('refed-save', () => { capturarRefed(); const R = window._refed;
-  if (!(R.nome||'').trim()) { toast('Dê um nome à refeição.', {icone:'✍️'}); return; }
+  if (!(R.nome||'').trim()) { toast('Dê um nome à refeição.', {icone:'<i class="fa-solid fa-pen-nib" aria-hidden="true"></i>'}); return; }
   dbUpsert('nutricao_refeicoes', { id: R.id || undefined, nome:R.nome.trim(), tipo:R.tipo||'outro', horario:R.horario||null, favorito:!!R.favorito, itens:R.itens });
-  window._refed = null; closeModal(true); render(); toast('Refeição salva ✓', {icone:'🍱'}); });
+  window._refed = null; closeModal(true); render(); toast('Refeição salva', {icone:'<i class="fa-solid fa-bowl-rice" aria-hidden="true"></i>'}); });
 act('refed-del', el => confirmBox('Excluir esta refeição salva? (os registros já lançados no dia continuam)', () => {
   const bkp = byId('nutricao_refeicoes', el.dataset.id); dbDelete('nutricao_refeicoes', el.dataset.id); window._refed = null; closeModal(true); render();
   toast('Refeição excluída.', { undo: () => { if (bkp) dbUpsert('nutricao_refeicoes', bkp); render(); } }); }, {perigo:1, sim:'Excluir'}));
@@ -3570,7 +3570,7 @@ function comprasListaHTML() {
 }
 act('compras-gerar', () => {
   const rs = ordenar(T('nutricao_refeicoes'), r => (r.favorito?'0':'1') + norm(r.nome));
-  if (!rs.length) { toast('Crie refeições primeiro para gerar a lista.', {icone:'🍱'}); return; }
+  if (!rs.length) { toast('Crie refeições primeiro para gerar a lista.', {icone:'<i class="fa-solid fa-bowl-rice" aria-hidden="true"></i>'}); return; }
   const cur = comprasState();
   modal('<div class="bx-h"><div class="h2">Gerar lista de compras</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + '<div class="field"><label>Período</label><select class="select" id="compras-periodo">'+PERIODOS.map(([v,l]) => '<option value="'+v+'"'+(v===cur.periodo?' selected':'')+'>'+l+'</option>').join('')+'</select></div>'
@@ -3593,9 +3593,9 @@ act('compras-gerar-confirm', () => {
     }
   });
   const itens = Object.values(agg).map(i => ({ ...i, qtd: round1(i.qtd) }));
-  if (!itens.length) { toast('Marque ao menos 1 refeição com vezes > 0.', {icone:'✍️'}); return; }
+  if (!itens.length) { toast('Marque ao menos 1 refeição com vezes > 0.', {icone:'<i class="fa-solid fa-pen-nib" aria-hidden="true"></i>'}); return; }
   setCfg('nutri_compras', { periodo, itens, gerado_em: nowISO() });
-  closeModal(true); render(); toast('Lista gerada ✓ ('+itens.length+' itens)', {icone:'🛒'});
+  closeModal(true); render(); toast('Lista gerada ('+itens.length+' itens)', {icone:'<i class="fa-solid fa-cart-shopping" aria-hidden="true"></i>'});
 });
 act('compras-check', el => { const st = comprasState(), i = Number(el.dataset.i); if (st.itens && st.itens[i]) { st.itens[i].comprado = !st.itens[i].comprado; setCfg('nutri_compras', st); render(); } });
 act('compras-limpar', () => confirmBox('Limpar a lista de compras?', () => { setCfg('nutri_compras', { periodo: comprasState().periodo, itens: [] }); render(); }, {sim:'Limpar'}));
@@ -3637,7 +3637,7 @@ reg('treino', {
     const exNomes = [...new Set(T('treino_registros').filter(r => r.carga_max != null).map(r => r.exercicio_nome))].sort();
     const exSel = params[0] === 'ex' ? decodeURIComponent(params[1]) : (window._trEx || exNomes[0] || '');
     window._trEx = exSel;
-    let html = tabs + '<div class="row" style="margin-bottom:12px"><button class="btn primary" data-act="qa-treino">+ Registrar treino</button></div>';
+    let html = tabs + '<div class="row" style="margin-bottom:12px"><button class="btn primary" data-act="qa-treino"><i class="fa-solid fa-plus" aria-hidden="true"></i> Registrar treino</button></div>';
     // planilhas
     html += '<div class="grid2">' + ordenar(T('treino_planilhas').filter(p => p.ativo !== false), p => p.ordem||0).map(p => {
       const exs = exsDaPlanilha(p.id); const ult = ultimaSessao(p.id);
@@ -3647,7 +3647,7 @@ reg('treino', {
         + '<div class="tiny muted" style="margin-bottom:10px">'+exs.slice(0,5).map(e => esc(e.nome)).join(' · ')+(exs.length>5?' …':'')+'</div>'
         + '<button class="btn small primary" data-act="treino-form" data-id="'+p.id+'">Registrar este treino</button></div>';
     }).join('') + '</div>'
-    + '<button class="btn small" data-act="planilha-add" style="margin-bottom:14px">+ Nova planilha</button>';
+    + '<button class="btn small" data-act="planilha-add" style="margin-bottom:14px"><i class="fa-solid fa-plus" aria-hidden="true"></i> Nova planilha</button>';
     // análise por exercício
     if (exNomes.length) {
       const regs = T('treino_registros').filter(r => r.exercicio_nome === exSel && r.carga_max != null)
@@ -3725,7 +3725,7 @@ act('planilha-edit', el => {
       + '<button class="iconbtn" data-act="ex-move" data-id="'+ex.id+'" data-d="1"'+(i===exs.length-1?' disabled':'')+'><i class="fa-solid fa-arrow-down" aria-hidden="true"></i></button>'
       + '<button class="iconbtn" data-act="ex-edit" data-id="'+ex.id+'"><i class="fa-solid fa-pen" aria-hidden="true"></i></button></div>').join('')
     + (exs.length ? '' : '<span class="muted tiny">nenhum exercício</span>') + '</div></div>'
-    + '<button class="btn small" data-act="ex-add" data-pl="'+p.id+'">+ Exercício</button>'
+    + '<button class="btn small" data-act="ex-add" data-pl="'+p.id+'"><i class="fa-solid fa-plus" aria-hidden="true"></i> Exercício</button>'
     + '<div class="bx-foot"><button class="btn danger" data-act="planilha-del" data-id="'+p.id+'">Excluir</button><span class="sp"></span>'
     + '<button class="btn primary" data-act="planilha-save" data-id="'+p.id+'">Salvar</button></div>', { wide:true });
 });
@@ -3785,18 +3785,18 @@ act('cr-pace', () => {
 act('cr-perc-out', el => { $('#cr-perc-v').textContent = el.value; });
 act('corrida-salvar', () => {
   const km = Number($('#cr-km').value), seg = parseTempo($('#cr-tempo').value);
-  if (!(km > 0) || !(seg > 0)) { toast('Preencha distância e tempo.', {icone:'🏃'}); return; }
+  if (!(km > 0) || !(seg > 0)) { toast('Preencha distância e tempo.', {icone:'<i class="fa-solid fa-person-running" aria-hidden="true"></i>'}); return; }
   const antes = recordesCorrida();
   const c = dbUpsert('corridas', { data: $('#cr-data').value || hoje(), distancia_km: km, tempo_seg: seg,
     percepcao: Number($('#cr-perc').value) || null, tipo: $('#cr-tipo').value, nota: $('#cr-nota').value.trim() || null });
   autoHabito('corrida', km);
   closeModal();
-  toast('🏃 ' + fmtNum(km,2) + ' km @ ' + paceFmt(seg/km) + ' registrados ✓', { undo: () => { dbDelete('corridas', c.id); render(); } });
+  toast(' ' + fmtNum(km,2) + ' km @ ' + paceFmt(seg/km) + ' registrados', { undo: () => { dbDelete('corridas', c.id); render(); } });
   const dep = recordesCorrida();
   const novos = [];
   if (dep.maiorKm > antes.maiorKm) novos.push('maior distância: '+fmtNum(dep.maiorKm,2)+'km');
   if (antes.melhorPace && dep.melhorPace < antes.melhorPace) novos.push('melhor pace: '+paceFmt(dep.melhorPace));
-  if (novos.length) setTimeout(() => toast('🏆 Recorde! ' + novos.join(' · '), {ms:6000}), 700);
+  if (novos.length) setTimeout(() => toast(' Recorde! ' + novos.join(' · '), {ms:6000}), 700);
   if (window.checkConquistas) checkConquistas('corrida');
   render();
 });
@@ -3840,7 +3840,7 @@ act('corpo-salvar', () => {
   if (peso == null && !temMedida) { toast('Preencha pelo menos o peso ou uma medida.'); return; }
   const r = dbUpsert('corpo_registros', { data: $('#cp-data').value || hoje(), peso_kg: peso, medidas: temMedida ? medidas : null });
   closeModal();
-  toast('Registro corporal salvo ✓', {icone:'📏', undo: () => { dbDelete('corpo_registros', r.id); render(); }});
+  toast('Registro corporal salvo', {icone:'<i class="fa-solid fa-ruler" aria-hidden="true"></i>', undo: () => { dbDelete('corpo_registros', r.id); render(); }});
   render();
 });
 
@@ -3855,7 +3855,7 @@ function corridaTabHTML() {
   const rec = recordesCorrida();
   const anoAtual = new Date().getFullYear();
   const kmAno = sum(cs.filter(c => anoDe(c.data) === anoAtual).map(c => c.distancia_km));
-  let html = '<button class="btn primary" data-act="qa-corrida" style="margin-bottom:14px">+ Registrar corrida</button>';
+  let html = '<button class="btn primary" data-act="qa-corrida" style="margin-bottom:14px"><i class="fa-solid fa-plus" aria-hidden="true"></i> Registrar corrida</button>';
   html += '<div class="grid4">'
     + '<div class="kpi"><div class="l">km no ano</div><div class="v">'+fmtNum(kmAno,1)+'</div></div>'
     + '<div class="kpi"><div class="l"><i class="fa-solid fa-trophy" aria-hidden="true"></i> melhor pace</div><div class="v" style="font-size:18px">'+paceFmt(rec.melhorPace)+'</div><div class="d muted tiny">≥5km: '+paceFmt(rec.melhorPace5)+'</div></div>'
@@ -3905,7 +3905,7 @@ function corpoTabHTML() {
   const rs = ordenar(T('corpo_registros'), r => r.data);
   const comPeso = rs.filter(r => r.peso_kg != null);
   const ult = rs[rs.length-1];
-  let html = '<button class="btn primary" data-act="qa-peso" style="margin-bottom:14px">+ Registrar peso/medidas</button>';
+  let html = '<button class="btn primary" data-act="qa-peso" style="margin-bottom:14px"><i class="fa-solid fa-plus" aria-hidden="true"></i> Registrar peso/medidas</button>';
   if (comPeso.length) {
     const atual = comPeso[comPeso.length-1], primeiro = comPeso[0];
     html += '<div class="grid3">'
@@ -3962,7 +3962,7 @@ act('srs-lembrei', el => {
   const atual = Number(n.intervalo_dias) || 1;
   const prox = INTERVALOS_SRS.find(i => i > atual) || 120;
   dbPatch('leitura_notas', n.id, { intervalo_dias: prox, proxima_revisao: addDias(hoje(), prox) });
-  toast('💡 Volta em ' + prox + ' dias.');
+  toast(' Volta em ' + prox + ' dias.');
   render();
 });
 act('srs-arquivar', el => {
@@ -3985,7 +3985,7 @@ act('srs-editor', el => {
 act('qa-leitura', () => {
   closeModal();
   const lendo = T('livros').filter(l => l.status === 'lendo');
-  if (!lendo.length) { toast('Marque um livro como "lendo" primeiro.', {icone:'📖'}); nav('leitura'); return; }
+  if (!lendo.length) { toast('Marque um livro como "lendo" primeiro.', {icone:'<i class="fa-solid fa-book-open" aria-hidden="true"></i>'}); nav('leitura'); return; }
   modal('<div class="bx-h"><div class="h2"><i class="fa-solid fa-book-open" aria-hidden="true"></i> Registrar leitura</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + '<div class="field"><label>Livro</label><select class="select" id="lt-livro">'
     + lendo.map(l => '<option value="'+l.id+'">'+esc(l.titulo)+' ('+(l.pagina_atual||0)+'/'+(l.paginas_total||'?')+')</option>').join('') + '</select></div>'
@@ -3995,7 +3995,7 @@ act('qa-leitura', () => {
 act('leitura-salvar', () => {
   const livro = byId('livros', $('#lt-livro').value);
   const pgs = Number($('#lt-pgs').value);
-  if (!livro || !(pgs > 0)) { toast('Quantas páginas você leu?', {icone:'📖'}); return; }
+  if (!livro || !(pgs > 0)) { toast('Quantas páginas você leu?', {icone:'<i class="fa-solid fa-book-open" aria-hidden="true"></i>'}); return; }
   registrarPaginas(livro, pgs);
   closeModal();
 });
@@ -4004,7 +4004,7 @@ function registrarPaginas(livro, pgs) {
   const novaPag = Math.min((livro.pagina_atual || 0) + pgs, livro.paginas_total || 99999);
   dbPatch('livros', livro.id, { pagina_atual: novaPag });
   autoHabito('leitura', pgs);
-  toast('📖 +' + pgs + ' páginas em "' + esc(livro.titulo) + '"', { undo: () => {
+  toast(' +' + pgs + ' páginas em "' + esc(livro.titulo) + '"', { undo: () => {
     dbDelete('leitura_registros', reg.id); dbPatch('livros', livro.id, { pagina_atual: livro.pagina_atual || 0 }); render(); } });
   if (window.checkConquistas) checkConquistas('leitura');
   if (livro.paginas_total && novaPag >= livro.paginas_total && livro.status !== 'concluido') {
@@ -4018,7 +4018,7 @@ function registrarPaginas(livro, pgs) {
 act('livro-concluir', el => {
   dbPatch('livros', el.dataset.id, { status: 'concluido', fim: hoje() });
   closeModal(); render();
-  toast('Livro concluído! 🎉 Avalie-o quando quiser.', {icone:'📚'});
+  toast('Livro concluído! Avalie-o quando quiser.', {icone:'<i class="fa-solid fa-book" aria-hidden="true"></i>'});
   if (window.checkConquistas) checkConquistas('leitura');
 });
 
@@ -4042,12 +4042,12 @@ function livroCardHTML(l) {
     + '<span style="font-size:24px"><i class="fa-solid fa-book" aria-hidden="true"></i></span><div class="grow"><b>'+esc(l.titulo)+'</b>'
     + '<div class="tiny muted">'+esc(l.autor||'')+(l.avaliacao?' · '+'<i class="fa-solid fa-star" aria-hidden="true"></i>'.repeat(l.avaliacao):'')+(l.area_id?' · '+(areaDe(l.area_id)||{}).nome:'')+'</div>'
     + (l.status==='lendo' && l.paginas_total ? '<div class="row" style="margin-top:6px"><div class="bar" style="flex:1"><i style="width:'+pct+'%"></i></div><span class="tiny muted">'+(l.pagina_atual||0)+'/'+l.paginas_total+' ('+pct+'%)</span></div>' : '')
-    + '</div>'+(l.status==='lendo' ? '<button class="btn small primary" data-act="livro-pgs" data-id="'+l.id+'">+ págs</button>' : '')+'</div></div>';
+    + '</div>'+(l.status==='lendo' ? '<button class="btn small primary" data-act="livro-pgs" data-id="'+l.id+'"><i class="fa-solid fa-plus" aria-hidden="true"></i> págs</button>' : '')+'</div></div>';
 }
 function livrosTabHTML() {
   const ls = T('livros');
   const grupo = st => ls.filter(l => l.status === st);
-  let html = '<button class="btn primary" data-act="livro-add" style="margin-bottom:14px">+ Livro</button>';
+  let html = '<button class="btn primary" data-act="livro-add" style="margin-bottom:14px"><i class="fa-solid fa-plus" aria-hidden="true"></i> Livro</button>';
   const lendo = grupo('lendo'), querLer = grupo('quero_ler'), conc = ordenar(grupo('concluido'), l => l.fim||'', true), aband = grupo('abandonado');
   if (lendo.length) html += '<div class="sect"><div class="h2"><i class="fa-solid fa-book-open" aria-hidden="true"></i> Lendo agora</div></div>' + lendo.map(livroCardHTML).join('');
   if (querLer.length) html += '<div class="sect"><div class="h2"><i class="fa-solid fa-book" aria-hidden="true"></i> Quero ler</div></div>' + querLer.map(livroCardHTML).join('');
@@ -4140,7 +4140,7 @@ act('nota-add', el => {
     livro_id: el.dataset.rt === 'livro' ? el.dataset.rid : null,
     artigo_id: el.dataset.rt === 'artigo' ? el.dataset.rid : null });
   $('#nota-txt').value = ''; if (tags) tags.value = ''; if (pag) pag.value = '';
-  toast((tipo==='insight'?'💡 Insight salvo — entra na repetição espaçada.':'Nota salva ✓'));
+  toast((tipo==='insight'?' Insight salvo — entra na repetição espaçada.':'Nota salva'));
 });
 function criarNota(n) {
   const row = dbUpsert('leitura_notas', { ...n, proxima_revisao: addDias(hoje(), 1), intervalo_dias: 1, arquivada: false });
@@ -4158,7 +4158,7 @@ function artigosTabHTML() {
     + '<div class="ttl">'+esc(a.titulo)+'</div><div class="sub">'+esc(a.fonte||(a.url?new URL(a.url).hostname:''))
     + (a.conteudo_cache?' · <span class="ok">offline <i class="fa-solid fa-check" aria-hidden="true"></i></span>':'')+'</div></div>'
     + (a.status!=='lido'?'<button class="btn small" data-act="artigo-lido" data-id="'+a.id+'"><i class="fa-solid fa-check" aria-hidden="true"></i> lido</button>':'')+'</div>';
-  return '<button class="btn primary" data-act="artigo-add" style="margin-bottom:14px">+ Artigo (URL ou texto)</button>'
+  return '<button class="btn primary" data-act="artigo-add" style="margin-bottom:14px"><i class="fa-solid fa-plus" aria-hidden="true"></i> Artigo (URL ou texto)</button>'
     + '<div class="card pad0"><div class="sec-head" style="padding:12px 14px 4px">Para ler ('+paraLer.length+')</div><div class="list" style="padding:0 10px 8px">'
     + (paraLer.map(item).join('') || '<div class="empty small">nada na fila</div>') + '</div></div>'
     + (lidos.length ? '<details class="help"><summary><i class="fa-solid fa-circle-check" aria-hidden="true"></i> Lidos ('+lidos.length+')</summary><div class="list">'+lidos.map(item).join('')+'</div></details>' : '');
@@ -4219,7 +4219,7 @@ act('artigo-extrair', async el => {
     if (txt.length > 200000) txt = txt.slice(0, 200000) + '\n\n[texto truncado]';
     dbPatch('artigos', a.id, { conteudo_cache: txt });
     $('#art-corpo').innerHTML = artigoCorpoHTML(byId('artigos', a.id));
-    toast('Texto extraído e salvo para leitura offline ✓', {icone:'✨'});
+    toast('Texto extraído e salvo para leitura offline', {icone:'<i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i>'});
   } catch (e) {
     $('#art-leitor').innerHTML = '<div class="banner warn">A extração falhou (limite do serviço gratuito ou bloqueio do site). O fluxo não trava: use <b>Colar texto</b>.</div>';
   }
@@ -4233,7 +4233,7 @@ act('artigo-colar-save', el => {
   if (!txt) { toast('Cole o texto primeiro.'); return; }
   dbPatch('artigos', el.dataset.id, { conteudo_cache: txt });
   $('#art-corpo').innerHTML = artigoCorpoHTML(byId('artigos', el.dataset.id));
-  toast('Texto salvo (disponível offline) ✓');
+  toast('Texto salvo (disponível offline)');
 });
 act('artigo-limpar-cache', el => { dbPatch('artigos', el.dataset.id, { conteudo_cache: null });
   $('#art-corpo').innerHTML = artigoCorpoHTML(byId('artigos', el.dataset.id)); });
@@ -4326,7 +4326,7 @@ reg('escrita', {
       + (t.tags||[]).slice(0,3).map(tg => '<span class="tag" style="background:var(--elev);color:var(--txt2)">#'+esc(tg)+'</span>').join('')+'</div>'
       + '<div class="tiny muted">'+fmtNum(t.palavras||0)+' palavras · '+fmtData((t.atualizado_em||t.criado_em||'').slice(0,10))+'</div></div>'; };
     return '<div class="row" style="margin-bottom:10px"><div class="h1" style="flex:1"><i class="fa-solid fa-pen-nib" aria-hidden="true"></i> Escrita</div>'
-      + '<button class="btn primary" data-act="texto-novo">+ Novo texto</button></div>'
+      + '<button class="btn primary" data-act="texto-novo"><i class="fa-solid fa-plus" aria-hidden="true"></i> Novo texto</button></div>'
       + '<div class="grid2" style="margin-bottom:4px">'
       + '<div class="kpi"><div class="l"><i class="fa-solid fa-fire" aria-hidden="true"></i> streak do escritor</div><div class="v">'+stk+' dia'+(stk===1?'':'s')+'</div></div>'
       + '<div class="kpi"><div class="l">textos</div><div class="v">'+ts.length+'</div></div></div>'
@@ -4480,7 +4480,7 @@ act('ed-lt-extrair', async el => {
   const a = byId('artigos', el.dataset.id);
   try { const res = await fetch('https://r.jina.ai/' + a.url); if (!res.ok) throw 0;
     dbPatch('artigos', a.id, { conteudo_cache: (await res.text()).slice(0, 200000) }); edRefreshLeitura();
-  } catch (_) { toast('Extração falhou — cole o texto na aba 📋.', {icone:'⚠️'}); }
+  } catch (_) { toast('Extração falhou — cole o texto na aba.', {icone:'<i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>'}); }
 });
 act('ed-lt-url', () => { const url = $('#ed-lt-url-inp').value.trim(); if (!url) return; window._edFonte = { tipo:'url', url }; edRefreshLeitura(); });
 act('ed-lt-url-extrair', async () => {
@@ -4508,7 +4508,7 @@ function edInserir(txt) {
   const s = ta.selectionStart ?? ta.value.length;
   ta.value = ta.value.slice(0, s) + txt + ta.value.slice(ta.selectionEnd ?? s);
   Actions['ed-input']();
-  toast('Inserido no texto ✓');
+  toast('Inserido no texto');
 }
 /* captura por seleção (mouseup/touchend no painel de leitura) */
 ['mouseup','touchend'].forEach(ev => document.addEventListener(ev, () => {
@@ -4530,7 +4530,7 @@ act('cap-citar', () => {
 act('cap-insight', () => {
   const s = window._edSel; if (!s) return;
   criarNota({ tipo:'insight', conteudo: s.texto, artigo_id: s.artigo_id || null, tags: [] });
-  toast('💡 Insight salvo — entra na repetição espaçada.');
+  toast(' Insight salvo — entra na repetição espaçada.');
   $('#cap-bar').style.display = 'none';
 });
 /* ════════════════ ETAPA 11 — AGENDA SEMANAL + TEMPLATES + ROTINAS GUIADAS + RELATÓRIO ════════════════ */
@@ -4586,7 +4586,7 @@ reg('agenda', {
         + '<b class="small" style="flex:1;text-align:center">'+ucfirst(fmtData(d))+'</b>'
         + '<button class="btn small" data-act="nav" data-r="agenda/dia/'+hoje()+'">hoje</button>'
         + '<button class="btn small" data-act="nav" data-r="agenda/dia/'+addDias(d,1)+'"><i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button></div>'
-        + '<div class="row wrap" style="margin-bottom:10px"><button class="btn small primary" data-act="qa-bloco">+ Bloco</button>'
+        + '<div class="row wrap" style="margin-bottom:10px"><button class="btn small primary" data-act="qa-bloco"><i class="fa-solid fa-plus" aria-hidden="true"></i> Bloco</button>'
         + '<button class="btn small" data-act="modelo-salvar-dia" data-d="'+d+'"><i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> Salvar dia como modelo</button>'
         + '<button class="btn small" data-act="modelo-aplicar" data-d="'+d+'"><i class="fa-solid fa-clipboard-list" aria-hidden="true"></i> Aplicar modelo</button></div>'
         + '<div class="card">'+agendaDiaHTML(d)+'</div>';
@@ -4624,7 +4624,7 @@ act('modelo-salvar-dia', el => {
     onSave: v => {
       dbUpsert('rotina_modelos', { nome: v.nome, guiada: false,
         blocos: ordenar(bs, b => b.inicio).map(b => ({ titulo: b.titulo, inicio: horaDe(b.inicio), dur_min: Math.round(blocoMin(b)), area_id: b.area_id || null })) });
-      toast('Modelo salvo ✓ (aba Rotinas)', {icone:'💾'}); render();
+      toast('Modelo salvo (aba Rotinas)', {icone:'<i class="fa-solid fa-floppy-disk" aria-hidden="true"></i>'}); render();
     } });
 });
 act('modelo-aplicar', el => {
@@ -4646,7 +4646,7 @@ act('modelo-aplicar-ok', el => {
       inicio: ini, fim: new Date(new Date(ini).getTime() + (it.dur_min||60)*60000).toISOString(), foco: false, template: m.nome }));
   }
   closeModal(); render();
-  toast(criados.length + ' blocos criados a partir de "'+esc(m.nome)+'" ✓', { undo: () => { criados.forEach(b => dbDelete('blocos', b.id)); render(); } });
+  toast(criados.length + ' blocos criados a partir de "'+esc(m.nome)+'"', { undo: () => { criados.forEach(b => dbDelete('blocos', b.id)); render(); } });
 });
 act('modelo-aplicar-semana', el => {
   const m = byId('rotina_modelos', el.dataset.id); const iniSem = inicioSemana(el.dataset.d || hoje());
@@ -4661,7 +4661,7 @@ act('modelo-aplicar-semana', el => {
     }
   }
   closeModal(); render();
-  toast(criados.length + ' blocos criados na semana a partir de "'+esc(m.nome)+'" ✓', { undo: () => { criados.forEach(b => dbDelete('blocos', b.id)); render(); } });
+  toast(criados.length + ' blocos criados na semana a partir de "'+esc(m.nome)+'"', { undo: () => { criados.forEach(b => dbDelete('blocos', b.id)); render(); } });
 });
 function garantirModeloDiaTrabalho() {
   if (T('rotina_modelos').some(m => m.nome === 'Dia de trabalho')) return;
@@ -4688,7 +4688,7 @@ function rotinaBarHTML(m) {
 }
 function rotinasTabHTML() {
   const ms = T('rotina_modelos');
-  return '<button class="btn primary" data-act="modelo-novo" style="margin-bottom:14px">+ Novo modelo / rotina guiada</button>'
+  return '<button class="btn primary" data-act="modelo-novo" style="margin-bottom:14px"><i class="fa-solid fa-plus" aria-hidden="true"></i> Novo modelo / rotina guiada</button>'
     + (ms.map(m => '<div class="card"><div class="card-h"><div class="h2">'+(m.guiada?'<i class="fa-solid fa-compass" aria-hidden="true"></i> ':'<i class="fa-solid fa-clipboard-list" aria-hidden="true"></i> ')+esc(m.nome)+'</div>'
       + (m.guiada ? '<button class="btn small primary" data-act="rotina-exec" data-id="'+m.id+'"><i class="fa-solid fa-play" aria-hidden="true"></i> Executar</button>' : '')
       + '<button class="iconbtn" data-act="modelo-edit" data-id="'+m.id+'"><i class="fa-solid fa-pen" aria-hidden="true"></i></button></div>'
@@ -4709,7 +4709,7 @@ function modeloEditor(m) {
     + '<div class="field"><label>Nome *</label><input class="input" id="mod-nome" value="'+esc(m?m.nome:'')+'" autofocus></div>'
     + '<label class="checkline"><input type="checkbox" id="mod-guiada"'+(m&&m.guiada?' checked':'')+'> <i class="fa-solid fa-compass" aria-hidden="true"></i> Rotina guiada (executa passo a passo com timer)</label>'
     + '<div class="field" style="margin-top:8px"><label>Blocos / passos</label><div id="mod-blocos">'+blocos.map(linha).join('')+'</div>'
-    + '<button class="btn small" data-act="mod-add">+ passo</button></div>'
+    + '<button class="btn small" data-act="mod-add"><i class="fa-solid fa-plus" aria-hidden="true"></i> passo</button></div>'
     + '<div class="bx-foot">'+(m?'<button class="btn danger" data-act="mod-del" data-id="'+m.id+'">Excluir</button><span class="sp"></span>':'')
     + '<button class="btn primary" data-act="mod-save" data-id="'+(m?m.id:'')+'">Salvar</button></div>', { wide:true });
 }
@@ -4769,7 +4769,7 @@ function rotinaAvancar(registrar) {
   if (r.passo >= r.modelo.blocos.length) {
     const n = r.feitos.length;
     window._rotina = null; const f = $('#rotinafull'); if (f) f.remove();
-    toast('🧭 Rotina concluída! '+n+' de '+r.modelo.blocos.length+' passos registrados.', {ms:5000});
+    toast(' Rotina concluída! '+n+' de '+r.modelo.blocos.length+' passos registrados.', {ms:5000});
     render();
   } else { r.inicioPasso = Date.now(); desenharRotina(); }
 }
@@ -4892,7 +4892,7 @@ function metaCardHTML(m) {
     + (m.prazo ? '<span>· até '+fmtData(m.prazo)+'</span>' : m.ano ? '<span>· '+m.ano+'</span>' : '')
     + (p.ritmo != null && p.ritmo > 0 ? '<span>· precisa de <b style="color:var(--warn)">'+fmtNum(p.ritmo, 1)+' '+esc(m.unidade||'')+'/sem</b></span>' : '')
     + (areaDe(m.area_id) ? '<span>· '+areaChipHTML(m.area_id)+'</span>' : '') + '</div>'
-    + (!m.vinculo_tipo ? '<button class="btn small" data-act="meta-reg" data-id="'+m.id+'" style="margin-top:8px">+ Registrar progresso</button>' : '')
+    + (!m.vinculo_tipo ? '<button class="btn small" data-act="meta-reg" data-id="'+m.id+'" style="margin-top:8px"><i class="fa-solid fa-plus" aria-hidden="true"></i> Registrar progresso</button>' : '')
     + '</div>';
 }
 reg('metas', {
@@ -4902,7 +4902,7 @@ reg('metas', {
     let html = '<div class="row" style="margin-bottom:10px"><div class="h1" style="flex:1"><i class="fa-solid fa-bullseye" aria-hidden="true"></i> Metas</div>'
       + '<div class="seg"><button class="'+(aba==='ativas'?'on':'')+'" data-act="nav" data-r="metas">Ativas</button>'
       + '<button class="'+(aba==='ano'?'on':'')+'" data-act="nav" data-r="metas/ano">Visão anual</button></div>'
-      + '<button class="btn primary small" data-act="meta-add">+ Meta</button></div>';
+      + '<button class="btn primary small" data-act="meta-add"><i class="fa-solid fa-plus" aria-hidden="true"></i> Meta</button></div>';
     if (aba === 'ativas') {
       const ativas = T('metas').filter(m => !m.concluida);
       const concluidas = T('metas').filter(m => m.concluida);
@@ -4987,7 +4987,7 @@ act('meta-reg-save', el => {
   dbUpsert('meta_registros', { meta_id: el.dataset.id, data: $('#mr-data').value || hoje(), valor: v, nota: $('#mr-nota').value.trim() || null });
   closeModal(); render();
   const m = byId('metas', el.dataset.id), p = metaProgresso(m);
-  toast(p.atingida ? '🎉 Meta "'+esc(m.nome)+'" batida!' : 'Progresso registrado ✓ ('+Math.round(p.pct*100)+'%)');
+  toast(p.atingida ? ' Meta "'+esc(m.nome)+'" batida!' : 'Progresso registrado ('+Math.round(p.pct*100)+'%)');
 });
 /* ════════════════ ETAPA 13 — FINANÇAS · FLUXO (Painel A) ════════════════ */
 const lancDoMes = ym => T('lancamentos_financeiros').filter(l => mesDe(l.data) === ym);
@@ -5088,7 +5088,7 @@ function gerarRecorrenciasDoMes() {
       categoria_id: t.categoria_id, conta_id: t.conta_id, descricao: t.descricao, pago: false, recorrencia: null }); n++; }
   }
   setCfg('fin_mes_gerado', ym);
-  if (n) toast(n + ' lançamento'+(n>1?'s':'')+' recorrente'+(n>1?'s':'')+' do mês gerado'+(n>1?'s':'')+' 📆');
+  if (n) toast(n + ' lançamento'+(n>1?'s':'')+' recorrente'+(n>1?'s':'')+' do mês gerado'+(n>1?'s':'')+'');
 }
 BootHooks.push(() => { if (FLAGS.onboarded) gerarRecorrenciasDoMes(); });
 
@@ -5143,13 +5143,13 @@ act('lc-salvar', el => {
     categoria_id: catId, conta_id: $('#lc-conta').value || null,
     descricao: $('#lc-desc').value.trim() || null, pago: $('#lc-pago').checked, recorrencia: null });
   closeModal();
-  toast((tipo==='saida'?'💸 −':'💵 +') + fmtBRL(valor) + ' registrado ✓', { undo: () => { dbDelete('lancamentos_financeiros', l.id); render(); } });
+  toast((tipo==='saida'?' −':' +') + fmtBRL(valor) + ' registrado', { undo: () => { dbDelete('lancamentos_financeiros', l.id); render(); } });
   if (tipo === 'saida' && catId) {
     const c = catFin(catId);
     if (c && c.orcamento_mensal > 0) {
       const pct = gastoCategoriaMes(catId, mesDe(hoje())) / c.orcamento_mensal;
-      if (pct > 1) setTimeout(() => toast('🔴 ' + esc(c.nome) + ' estourou o orçamento (' + Math.round(pct*100) + '%)', {ms:5000}), 600);
-      else if (pct >= 0.8) setTimeout(() => toast('🟡 ' + esc(c.nome) + ' chegou a ' + Math.round(pct*100) + '% do orçamento', {ms:5000}), 600);
+      if (pct > 1) setTimeout(() => toast(' ' + esc(c.nome) + ' estourou o orçamento (' + Math.round(pct*100) + '%)', {ms:5000}), 600);
+      else if (pct >= 0.8) setTimeout(() => toast(' ' + esc(c.nome) + ' chegou a ' + Math.round(pct*100) + '% do orçamento', {ms:5000}), 600);
     }
   }
   if (window.checkConquistas) checkConquistas('financas');
@@ -5281,9 +5281,9 @@ function fluxoTabHTML(ym) {
     + '<div class="kpi"><div class="l">saldo do mês</div><div class="v '+(saldo>=0?'ok':'err')+'">'+fmtBRL(saldo)+'</div></div>'
     + '<div class="kpi" style="border-color:rgba(124,92,252,.5)"><div class="l acc"><i class="fa-solid fa-chart-line" aria-hidden="true"></i> investido no mês</div><div class="v acc">'+fmtBRL(aportadoNoMes(ym))+'</div><div class="d muted tiny">aporte não é despesa</div></div></div>'
     + '<div class="row wrap" style="margin:2px 0 14px">'
-    + '<button class="btn primary" data-act="qa-gasto">+ Gasto</button>'
-    + '<button class="btn" data-act="lc-nova-entrada">+ Entrada</button>'
-    + '<button class="btn" data-act="lc-completo">+ Conta a pagar / recorrente</button>'
+    + '<button class="btn primary" data-act="qa-gasto"><i class="fa-solid fa-plus" aria-hidden="true"></i> Gasto</button>'
+    + '<button class="btn" data-act="lc-nova-entrada"><i class="fa-solid fa-plus" aria-hidden="true"></i> Entrada</button>'
+    + '<button class="btn" data-act="lc-completo"><i class="fa-solid fa-plus" aria-hidden="true"></i> Conta a pagar / recorrente</button>'
     + '<button class="btn" data-act="fin-import"><i class="fa-solid fa-inbox" aria-hidden="true"></i> Importar CSV</button>'
     + '<button class="btn ghost" data-act="fin-cats"><i class="fa-solid fa-tag" aria-hidden="true"></i> Categorias</button>'
     + '<button class="btn ghost" data-act="fin-contas"><i class="fa-solid fa-building-columns" aria-hidden="true"></i> Contas</button></div>';
@@ -5388,7 +5388,7 @@ function limiteCategoriaCardHTML(ym, lancamentos) {
       + (estourou && perto ? ' · ' : '') + (perto ? '<i class="fa-solid fa-circle" aria-hidden="true"></i> ' + perto + ' perto do limite (≥80%)' : '') + '</div>'
     : '';
   return '<div class="card"><div class="card-h"><div class="h2" style="flex:1"><i class="fa-solid fa-bullseye" aria-hidden="true"></i> Limite por categoria</div>'
-    + (semLimite.length ? '<button class="btn small" data-act="fin-limite-add">+ Novo limite</button>' : '')+'</div>'
+    + (semLimite.length ? '<button class="btn small" data-act="fin-limite-add"><i class="fa-solid fa-plus" aria-hidden="true"></i> Novo limite</button>' : '')+'</div>'
     + resumo
     + (linhas || '<div class="empty small">Defina quanto pretende gastar por categoria este mês e acompanhe aqui.</div>')
     + '<div class="tiny muted" style="margin-top:10px">Comparado ao gasto real importado do banco (não conta aportes/resgates de investimento).</div></div>';
@@ -5401,7 +5401,7 @@ act('fin-limite-add', () => {
       {k:'nome', t:'sel', l:'Categoria', req:1, opts: semLimite.map(n => ({v:n, t:n}))},
       {k:'valor', t:'money', l:'Limite mensal (R$)', req:1}
     ],
-    onSave: v => { finSetLimiteCategoria(v.nome, v.valor); render(); toast('🎯 Limite de '+esc(v.nome)+' definido ✓'); }
+    onSave: v => { finSetLimiteCategoria(v.nome, v.valor); render(); toast(' Limite de '+esc(v.nome)+' definido'); }
   });
 });
 act('fin-limite-editar', el => {
@@ -5410,7 +5410,7 @@ act('fin-limite-editar', el => {
     fields: [ {k:'valor', t:'money', l:'Limite mensal (R$)', req:1} ],
     vals: { valor: atual },
     onDelete: atual ? () => { finSetLimiteCategoria(nome, null); render(); toast('Limite removido.'); } : undefined,
-    onSave: v => { finSetLimiteCategoria(nome, v.valor); render(); toast('🎯 Limite de '+esc(nome)+' atualizado ✓'); }
+    onSave: v => { finSetLimiteCategoria(nome, v.valor); render(); toast(' Limite de '+esc(nome)+' atualizado'); }
   });
 });
 function movCategoriaCardHTML(ym, lancamentos, tipo, titulo, cor) {
@@ -5648,7 +5648,7 @@ act('lc-nova-entrada', () => lancRapidoModal('entrada'));
 act('lc-pagar', el => {
   const l = byId('lancamentos_financeiros', el.dataset.id);
   dbPatch('lancamentos_financeiros', l.id, { pago: true });
-  toast('✓ ' + fmtBRL(l.valor) + ' marcado como ' + (l.tipo==='saida'?'pago':'recebido') + '.', { undo: () => { dbPatch('lancamentos_financeiros', l.id, {pago:false}); render(); } });
+  toast(' ' + fmtBRL(l.valor) + ' marcado como ' + (l.tipo==='saida'?'pago':'recebido') + '.', { undo: () => { dbPatch('lancamentos_financeiros', l.id, {pago:false}); render(); } });
   if (window.checkConquistas) checkConquistas('financas');
   render();
 });
@@ -5841,9 +5841,9 @@ act('csv-analisar', async () => {
   const inp = $('#csv-file'), ta = $('#csv-txt');
   let texto = (ta && ta.value.trim()) || '';
   if (!texto && inp && inp.files && inp.files[0]) texto = await inp.files[0].text();
-  if (!texto) { toast('Escolha um arquivo ou cole o conteúdo.', {icone:'📄'}); return; }
+  if (!texto) { toast('Escolha um arquivo ou cole o conteúdo.', {icone:'<i class="fa-solid fa-file-lines" aria-hidden="true"></i>'}); return; }
   const r = csvInterpretar(texto);
-  if (!r.linhas.length && r.erros.length) { toast(r.erros[0], {icone:'⚠️', ms:5000}); return; }
+  if (!r.linhas.length && r.erros.length) { toast(r.erros[0], {icone:'<i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>', ms:5000}); return; }
   r.linhas.forEach(l => { l.dup = csvDuplicado(l); });
   window._csv = r;
   csvDraw();
@@ -5864,7 +5864,7 @@ act('csv-confirmar', () => {
   closeModal(true);
   nav('financas/fluxo/' + mesDe(novas[0] ? novas[0].data : hoje()));
   render();
-  toast(criados.length + ' lançamento' + (criados.length===1?'':'s') + ' importado' + (criados.length===1?'':'s') + ' ✓', { icone:'📥', ms:5000,
+  toast(criados.length + ' lançamento' + (criados.length===1?'':'s') + ' importado' + (criados.length===1?'':'s') + '', { icone:'<i class="fa-solid fa-inbox" aria-hidden="true"></i>', ms:5000,
     undo: () => { criados.forEach(id => dbDelete('lancamentos_financeiros', id)); render(); toast('Importação desfeita.'); } });
 });
 
@@ -5876,7 +5876,7 @@ const catFinFields = [
   {k:'cor', t:'cor', l:'Cor'}
 ];
 act('fin-cats', () => {
-  modal('<div class="bx-h"><div class="h2"><i class="fa-solid fa-tag" aria-hidden="true"></i> Categorias</div><button class="btn small" data-act="cat-add">+ Nova</button></div><div class="list">'
+  modal('<div class="bx-h"><div class="h2"><i class="fa-solid fa-tag" aria-hidden="true"></i> Categorias</div><button class="btn small" data-act="cat-add"><i class="fa-solid fa-plus" aria-hidden="true"></i> Nova</button></div><div class="list">'
     + T('categorias_financeiras').map(c => '<div class="item" data-act="cat-edit" data-id="'+c.id+'"><span class="dot" style="background:'+(c.cor||'#5CC8FC')+'"></span>'
       + '<div class="grow"><div class="ttl">'+esc(c.nome)+'</div><div class="sub">'+(c.tipo==='entrada'?'entrada':'saída')+(c.orcamento_mensal?' · orçamento '+fmtBRL(c.orcamento_mensal):'')+'</div></div></div>').join('')+'</div>');
 });
@@ -5888,7 +5888,7 @@ act('cat-edit', el => { closeModal();
     onSave: v => { dbPatch('categorias_financeiras', c.id, v); render(); },
     onDelete: () => { dbDelete('categorias_financeiras', c.id); render(); toast('Categoria excluída (lançamentos preservados).'); } }); });
 act('fin-contas', () => {
-  modal('<div class="bx-h"><div class="h2"><i class="fa-solid fa-building-columns" aria-hidden="true"></i> Contas</div><button class="btn small" data-act="conta-add">+ Nova</button></div><div class="list">'
+  modal('<div class="bx-h"><div class="h2"><i class="fa-solid fa-building-columns" aria-hidden="true"></i> Contas</div><button class="btn small" data-act="conta-add"><i class="fa-solid fa-plus" aria-hidden="true"></i> Nova</button></div><div class="list">'
     + T('contas_financeiras').map(c => '<div class="item" data-act="conta-edit" data-id="'+c.id+'"><span><i class="fa-solid fa-building-columns" aria-hidden="true"></i></span><div class="grow"><div class="ttl">'+esc(c.nome)+'</div><div class="sub">'+esc(c.tipo||'conta')+'</div></div></div>').join('')+'</div>');
 });
 const contaFields = [ {k:'nome', l:'Nome', req:1, foco:1}, {k:'tipo', t:'sel', l:'Tipo', opts:['conta','dinheiro','cartão','poupança','outro']} ];
@@ -5948,7 +5948,7 @@ function serieMensalPatrimonio(n) {
 act('qa-aporte', () => {
   closeModal();
   const ativos = T('investimentos_ativos').filter(a => a.ativo !== false);
-  if (!ativos.length) { toast('Cadastre um ativo primeiro.', {icone:'📈'}); nav('financas/investimentos'); return; }
+  if (!ativos.length) { toast('Cadastre um ativo primeiro.', {icone:'<i class="fa-solid fa-chart-line" aria-hidden="true"></i>'}); nav('financas/investimentos'); return; }
   modal('<div class="bx-h"><div class="h2"><i class="fa-solid fa-chart-line" aria-hidden="true"></i> Aporte / resgate</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + '<div class="row" style="margin-bottom:12px" id="ap-tipo"><span class="chip sel" data-act="ap-tipo-sel" data-v="aporte" style="flex:1;justify-content:center"><i class="fa-solid fa-inbox" aria-hidden="true"></i> Aporte</span>'
     + '<span class="chip" data-act="ap-tipo-sel" data-v="resgate" style="flex:1;justify-content:center"><i class="fa-solid fa-arrow-up-from-bracket" aria-hidden="true"></i> Resgate</span></div>'
@@ -5968,7 +5968,7 @@ act('ap-salvar', () => {
   const mv = dbUpsert('investimentos_movimentos', { ativo_id: $('#ap-ativo').value, tipo, valor,
     data: $('#ap-data').value || hoje(), nota: $('#ap-nota').value.trim() || null });
   closeModal();
-  toast((tipo==='aporte' ? '📥 Aporte de ' : '📤 Resgate de ') + fmtBRL(valor) + ' registrado ✓',
+  toast((tipo==='aporte' ? ' Aporte de ' : ' Resgate de ') + fmtBRL(valor) + ' registrado',
     { undo: () => { dbDelete('investimentos_movimentos', mv.id); render(); } });
   if (window.checkConquistas) checkConquistas('investimento');
   render();
@@ -5986,8 +5986,8 @@ function investTabHTML() {
     + '<div class="kpi"><div class="l">investido no mês</div><div class="v">'+fmtBRL(aportadoNoMes(ymAtual))+'</div></div>'
     + '<div class="kpi"><div class="l">aportado no ano</div><div class="v">'+fmtBRL(aportadoAno)+'</div></div>'
     + '<div class="kpi"><div class="l">rentabilidade simples</div><div class="v '+(rg==null?'muted':rg>=0?'ok':'err')+'">'+(rg==null?'—':(rg>=0?'+':'')+fmtNum(rg*100,1)+'%')+'</div><div class="d muted tiny">saldo vs aportado</div></div></div>'
-    + '<div class="row wrap" style="margin:2px 0 14px"><button class="btn primary" data-act="qa-aporte">+ Aporte / resgate</button>'
-    + '<button class="btn" data-act="ativo-add">+ Ativo</button></div>';
+    + '<div class="row wrap" style="margin:2px 0 14px"><button class="btn primary" data-act="qa-aporte"><i class="fa-solid fa-plus" aria-hidden="true"></i> Aporte / resgate</button>'
+    + '<button class="btn" data-act="ativo-add"><i class="fa-solid fa-plus" aria-hidden="true"></i> Ativo</button></div>';
   // meta de patrimônio
   const metaPatr = T('metas').find(m => m.vinculo_tipo === 'patrimonio' && !m.concluida);
   if (metaPatr) {
@@ -6022,7 +6022,7 @@ function investTabHTML() {
       + '<div class="row wrap tiny muted" style="margin-bottom:10px"><span>aportado: <b>'+fmtBRL(aportado)+'</b></span>'
       + (rent != null ? '<span>· rentabilidade: <b class="'+(rent>=0?'ok':'err')+'">'+(rent>=0?'+':'')+fmtNum(rent*100,1)+'%</b></span>' : '') + '</div>'
       + '<div class="row wrap"><button class="btn small primary" data-act="saldo-atualizar" data-id="'+a.id+'"><i class="fa-solid fa-sack-dollar" aria-hidden="true"></i> Atualizar saldo</button>'
-      + '<button class="btn small" data-act="qa-aporte">+ aporte</button></div></div>';
+      + '<button class="btn small" data-act="qa-aporte"><i class="fa-solid fa-plus" aria-hidden="true"></i> aporte</button></div></div>';
   }).join('') || '<div class="card"><div class="empty"><span class="em"><i class="fa-solid fa-chart-line" aria-hidden="true"></i></span>Cadastre seus ativos (CDB, ações, FIIs, cripto…) e acompanhe o patrimônio crescer.</div></div>';
   // movimentos recentes
   const movs = ordenar(T('investimentos_movimentos'), m => m.data + (m.criado_em||''), true).slice(0, 20);
@@ -6076,7 +6076,7 @@ act('saldo-salvar', el => {
   if (existente) dbPatch('investimentos_saldos', existente.id, { saldo: valor });
   else dbUpsert('investimentos_saldos', { ativo_id: el.dataset.id, data, saldo: valor });
   closeModal();
-  toast('Patrimônio atualizado: ' + fmtBRL(patrimonioTotal()) + ' 🏛️');
+  toast('Patrimônio atualizado: ' + fmtBRL(patrimonioTotal()) + '');
   if (window.checkConquistas) checkConquistas('investimento');
   render();
 });
@@ -6192,7 +6192,7 @@ act('rev-concluir', () => {
     abandonada: false, concluida: false }));
   window._revPasso = 1; window._revResp = null;
   nav('hoje');
-  toast('🧭 Semana fechada! ' + ((resp.prioridades||[]).length ? (resp.prioridades.length + ' prioridades viraram tarefas P1 de segunda.') : 'Boa semana!'), {ms:5500});
+  toast(' Semana fechada! ' + ((resp.prioridades||[]).length ? (resp.prioridades.length + ' prioridades viraram tarefas P1 de segunda.') : 'Boa semana!'), {ms:5500});
   if (window.checkConquistas) checkConquistas('revisao');
 });
 function revisaoHistoricoHTML() {
@@ -6341,7 +6341,7 @@ function checkConquistas(origem) {
     try { if (c.check()) { dbUpsert('conquistas', { codigo: c.id, desbloqueada_em: nowISO() }); novas.push(c); } } catch (_) {}
   }
   if (novas.length === 1) toast('<i class="fa-solid fa-trophy" aria-hidden="true"></i> Conquista desbloqueada: <b>' + esc(novas[0].nome) + '</b>!', { ms: 5000 });
-  else if (novas.length > 1) toast('🏆 ' + novas.length + ' conquistas desbloqueadas! Veja no Dashboard.', { ms: 5000 });
+  else if (novas.length > 1) toast(' ' + novas.length + ' conquistas desbloqueadas! Veja no Dashboard.', { ms: 5000 });
 }
 window.checkConquistas = checkConquistas;
 BootHooks.push(() => { if (FLAGS.onboarded) { try { checkConquistas('boot'); } catch (_) {} } });
