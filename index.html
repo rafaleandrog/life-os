@@ -6,7 +6,7 @@
      de só deslocar o visual. Sem isso, com o app shell de altura fixa (100dvh) o campo
      em foco fica escondido atrás do teclado. -->
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-<meta name="theme-color" content="#0E0F13">
+<meta name="theme-color" content="#0F1311">
 <meta name="mobile-web-app-capable" content="yes">
 <title>Life OS</title>
 <link rel="manifest" href="manifest.webmanifest">
@@ -14,15 +14,24 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/styles/main.css">
+<link rel="stylesheet" href="assets/vendor/fontawesome/css/all.min.css">
+  <link rel="stylesheet" href="assets/styles/main.css">
+<link rel="stylesheet" href="assets/styles/telas.css">
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script defer src="assets/services/supabase.js"></script>
+<script defer src="assets/components/fa-icones.js"></script>
 <script defer src="assets/components/ui.js"></script>
 <script defer src="assets/state/store.js"></script>
 <script defer src="assets/components/router.js"></script>
 <script defer src="assets/services/auth.js"></script>
 <script defer src="assets/state/movimentacoes.js"></script>
 <script defer src="assets/components/app.js"></script>
+<script defer src="assets/components/telas-base.js"></script>
+<script defer src="assets/components/tela-geral.js"></script>
+<script defer src="assets/components/tela-hoje.js"></script>
+<script defer src="assets/components/tela-agenda.js"></script>
+<script defer src="assets/components/tela-revisao.js"></script>
+<script defer src="assets/components/tela-triagem.js"></script>
 </head>
 <body>
 <div id="app">
@@ -31,9 +40,9 @@
   <main id="main"></main>
   <nav id="tabbar"></nav>
   <button id="login-google" class="auth-button" type="button" hidden>Entrar com Google</button>
-  <button id="sb-show" type="button" data-act="sb-toggle" title="Mostrar menu" aria-label="Mostrar menu">☰</button>
-  <button id="feedback-fab" type="button" data-act="feedback-open" title="Reportar bug ou enviar sugestão" aria-label="Reportar bug ou sugestão">🐛</button>
-  <button id="install-pwa" type="button" data-act="pwa-instalar" hidden>⬇️ Instalar app</button>
+  <button id="sb-show" type="button" data-act="sb-toggle" title="Mostrar menu" aria-label="Mostrar menu"><i class="fa-solid fa-bars" aria-hidden="true"></i></button>
+  <button id="feedback-fab" type="button" data-act="feedback-open" title="Reportar bug ou enviar sugestão" aria-label="Reportar bug ou sugestão"><i class="fa-solid fa-bug" aria-hidden="true"></i></button>
+  <button id="install-pwa" type="button" data-act="pwa-instalar" hidden><i class="fa-solid fa-download" aria-hidden="true"></i> Instalar app</button>
   <div id="timerpill"></div>
   <div id="overlays"></div>
   <div id="toasts"></div>

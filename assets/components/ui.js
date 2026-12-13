@@ -215,7 +215,7 @@ function svgBarrasLinha(itens, o={}) { // [{x, barra, linha, estimado, dica?}]
     if (!it.barra) return;
     const estouro = it.linha > 0 && it.barra > it.linha;
     corpo += '<text x="'+cx(i)+'" y="'+(Y(it.barra)-4).toFixed(1)+'" font-size="8.5" fill="'+(estouro?'#FF5C7A':'#9AA0B0')+'" text-anchor="middle"'
-      + ' stroke="#16181F" stroke-width="3" paint-order="stroke">'+(estouro?'▲':'')+esc(fmt(it.barra))+'</text>';
+      + ' stroke="#16181F" stroke-width="3" paint-order="stroke">'+(estouro?'<i class="fa-solid fa-caret-up" aria-hidden="true"></i>':'')+esc(fmt(it.barra))+'</text>';
   });
   corpo += itens.map((it, i) => '<rect x="'+(P+i*larg)+'" y="0" width="'+larg+'" height="'+(H-PB)+'" fill="transparent"><title>'
     + esc(it.dica || (it.x+'\ngasto '+fmtBRL(it.barra)+'\nteto '+fmtBRL(it.linha)))+'</title></rect>').join('');

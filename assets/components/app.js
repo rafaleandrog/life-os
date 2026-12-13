@@ -385,6 +385,7 @@ function normalizar(t, row, userId) {
   const out = {};
   if (!cols) { Object.assign(out, row); }
   else for (const c of cols) { const v = row[c]; out[c] = (v === undefined ? null : v); }
+  if (t === 'projetos' && !out.tipo) out.tipo = 'frente'; // coluna NOT NULL no banco
   if (userId != null) out.user_id = userId;
   return out;
 }
@@ -546,6 +547,7 @@ async function pullAll(silencioso) {
 }
 async function fullPush() { // conectar depois: envia tudo que existe localmente
   for (const t of Object.keys(TABLES)) {
+    if (SOMENTE_LEITURA.has(t)) continue;
     const rows = T(t);
     for (let i = 0; i < rows.length; i += 200) enqueue('up', t, rows.slice(i, i + 200));
   }
@@ -650,7 +652,7 @@ function validadeLoginHTML() {
   if (dias === null) return '';
   const txt = dias >= 1 ? Math.floor(dias) + ' dia' + (Math.floor(dias) === 1 ? '' : 's')
             : dias > 0 ? 'menos de 1 dia' : 'agora';
-  return '<p class="tiny muted" style="margin:6px 0 0">🔐 Por segurança, o login vale '
+  return '<p class="tiny muted" style="margin:6px 0 0"><i class="fa-solid fa-lock" aria-hidden="true"></i> Por segurança, o login vale '
     + A.DIAS_ATE_REAUTENTICAR + ' dias. Próxima autenticação em <b>' + txt + '</b>.</p>';
 }
 act('auth-logout', () => confirmBox('Sair da conta Google? Os dados locais continuam neste dispositivo; a sincronização pausa até entrar de novo.', () => logout()));
@@ -715,7 +717,7 @@ function fldHTML(f, v) {
     case 'cor': return '<div class="field"><label>'+esc(f.l)+'</label><div class="row wrap" data-cor="'+f.k+'" data-val="'+esc(val||PALETA[0])+'">'
       + PALETA.map(c => '<span class="dot" data-act="fld-cor" data-c="'+c+'" style="width:26px;height:26px;cursor:pointer;background:'+c+';outline:'+(c===(val||PALETA[0])?'2px solid #fff':'none')+';outline-offset:2px"></span>').join('')+'</div></div>';
     case 'stars': return '<div class="field"><label>'+esc(f.l)+'</label><div class="stars" data-stars="'+f.k+'" data-val="'+(val||0)+'">'
-      + [1,2,3,4,5].map(n => '<span data-act="fld-star" data-v="'+n+'" class="'+(n<=(val||0)?'on':'')+'">★</span>').join('')+'</div></div>';
+      + [1,2,3,4,5].map(n => '<span data-act="fld-star" data-v="'+n+'" class="'+(n<=(val||0)?'on':'')+'"><i class="fa-solid fa-star" aria-hidden="true"></i></span>').join('')+'</div></div>';
     case 'range': inp = '<div class="row"><input type="range" name="'+f.k+'" min="'+(f.min||1)+'" max="'+(f.max||5)+'" value="'+(val||f.min||1)+'" style="flex:1;accent-color:var(--acc)" data-inp="fld-range"><b data-rangeval>'+(val||f.min||1)+'</b></div>'; break;
     case 'seg': { const def0 = f.opts && f.opts[0] && (f.opts[0].v !== undefined ? f.opts[0].v : f.opts[0]); const cur = val !== '' ? val : def0;
       return '<div class="field'+(f.meia?' meia':'')+'"><label>'+esc(f.l)+(f.req?' *':'')+'</label><div class="seg" data-seg="'+f.k+'" data-val="'+esc(cur)+'">'
@@ -797,7 +799,7 @@ function lerForm(box, fields) {
   return ok ? o : null;
 }
 function editModal(o) { // {titulo, fields, vals, onSave, onDelete, extra, salvar}
-  modal('<div class="bx-h"><div class="h2">'+esc(o.titulo)+'</div><button class="iconbtn" data-act="m-close">✕</button></div>'
+  modal('<div class="bx-h"><div class="h2">'+esc(o.titulo)+'</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + '<form data-sub="em-save">'+formHTML(o.fields, o.vals)+(o.extra||'')
     + '<div class="bx-foot">'
     + (o.onDelete ? '<button type="button" class="btn danger" data-act="em-del">Excluir</button><span class="sp"></span>' : '')
@@ -821,7 +823,7 @@ function areaChipHTML(id) {
 const optsAreas = (semVazio) => (semVazio ? [] : [{v:'',t:'— sem área —'}]).concat(ordenar(T('areas'), a => a.ordem||0).map(a => ({v:a.id, t:a.icone+' '+a.nome})));
 const optsProjetos = () => [{v:'',t:'— caixa de entrada —'}].concat(ordenar(T('projetos').filter(p=>p.status!=='arquivado'), p => p.nome).map(p => ({v:p.id, t:(p.icone||'📁')+' '+p.nome})));
 // emoji do projeto na COR da área a que ele pertence (vínculo visual claro)
-function projIconeHTML(p) { return p ? '<span style="color:'+corArea(p.area_id)+'">'+(p.icone||'📁')+'</span>' : ''; }
+function projIconeHTML(p) { return p ? '<span style="color:'+corArea(p.area_id)+'">'+(p.icone||'<i class="fa-solid fa-folder" aria-hidden="true"></i>')+'</span>' : ''; }
 function projLabelHTML(p) { return p ? projIconeHTML(p)+' '+esc(p.nome) : ''; }
 
 async function copiarTexto(t, msg) {
@@ -886,7 +888,7 @@ function seedData() {
 function instrucoesSupabaseHTML() {
   return '<details class="help"><summary>Supabase já está pronto</summary>'
     + '<p class="small muted">A configuração do projeto fica embutida no app. Para sincronizar, basta entrar com Google; não é necessário colar URL, chave pública ou qualquer código.</p>'
-    + '<button class="btn small" data-act="copiar-sql">📋 Copiar SQL de criação</button></details>';
+    + '<button class="btn small" data-act="copiar-sql"><i class="fa-solid fa-clipboard-list" aria-hidden="true"></i> Copiar SQL de criação</button></details>';
 }
 function showOnboarding() {
   const pg = document.createElement('div');
@@ -898,14 +900,14 @@ function showOnboarding() {
     const dots = '<div class="steps-dots">'+[0,1].map(i => '<i class="'+(i===passo?'on':'')+'"></i>').join('')+'</div>';
     if (passo === 0) {
       pg.innerHTML = '<div class="inner center">'
-        + '<div style="font-size:54px">⚡</div><div class="h1" style="font-size:28px">Life OS</div>'
+        + '<div style="font-size:54px"><i class="fa-solid fa-bolt" aria-hidden="true"></i></div><div class="h1" style="font-size:28px">Life OS</div>'
         + '<p class="muted">Tarefas, hábitos, tempo, metas, treino, corrida, leitura, escrita e finanças — tudo em um lugar, com Supabase já configurado.</p>'
         + '<div class="col" style="margin-top:22px">'
         + '<button class="btn primary big" data-ob="start">Começar agora</button>'
         + '<span class="tiny muted">Entre com Google quando quiser sincronizar seus dados entre dispositivos.</span></div>'+dots+'</div>';
     } else {
       pg.innerHTML = '<div class="inner center">'
-        + '<div style="font-size:48px">🔒</div><div class="h1">PIN local (opcional)</div>'
+        + '<div style="font-size:48px"><i class="fa-solid fa-lock" aria-hidden="true"></i></div><div class="h1">PIN local (opcional)</div>'
         + '<p class="muted small">Um PIN simples pedido ao abrir o app neste dispositivo. Você pode pular.</p>'
         + '<div class="row" style="justify-content:center"><input class="input" id="ob-pin" inputmode="numeric" maxlength="6" placeholder="4–6 dígitos" style="width:170px;text-align:center;font-size:20px;letter-spacing:6px"></div>'
         + '<div class="row" style="margin-top:18px;justify-content:center"><button class="btn ghost" data-ob="pular">Pular</button>'
@@ -968,6 +970,7 @@ function sqlSetup() {
     ? '-- Dados já existentes serão adotados pela conta ' + (email || uid) + '.\n'
     : '-- ATENÇÃO: gere este script com o login Google já feito no app, para os dados existentes serem adotados pela sua conta.\n';
   for (const t of Object.keys(TABLES)) {
+    if (SOMENTE_LEITURA.has(t)) continue;
     s += '\nalter table ' + t + ' add column if not exists user_id uuid default auth.uid();';
     if (uid) s += "\nupdate " + t + " set user_id = '" + uid + "' where user_id is null;";
     s += '\ncreate index if not exists ' + t + '_user_idx on ' + t + '(user_id);'
@@ -1004,7 +1007,7 @@ create unique index if not exists nutricao_dia_user_data on nutricao_dia(user_id
 function modalMigracao(chk) {
   const u = usuarioAtual();
   const ref = String(CFG.url || '').replace(/^https:\/\//, '').split('.')[0];
-  modal('<div class="bx-h"><div class="h2">🔁 Atualize o banco (1 minuto, uma única vez)</div><button class="iconbtn" data-act="m-close">✕</button></div>'
+  modal('<div class="bx-h"><div class="h2"><i class="fa-solid fa-repeat" aria-hidden="true"></i> Atualize o banco (1 minuto, uma única vez)</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + '<p class="small muted" style="margin-top:0">Para o login Google funcionar com seus dados protegidos por conta, o banco precisa de um script de atualização. Ele é <b>seguro</b>: não apaga nada e pode rodar mais de uma vez.</p>'
     + (chk.faltando && chk.faltando.length ? '<div class="banner warn tiny">Faltam tabelas: <b>' + esc(chk.faltando.slice(0, 5).join(', ')) + (chk.faltando.length > 5 ? '…' : '') + '</b></div>' : '')
     + (chk.precisaMigrar ? '<div class="banner acc tiny">As tabelas existem, mas ainda não têm a proteção por usuário (coluna user_id + RLS).</div>' : '')
@@ -1013,8 +1016,8 @@ function modalMigracao(chk) {
     + '<ol class="small muted" style="padding-left:18px;line-height:1.8"><li>Toque em <b>Copiar SQL</b> abaixo.</li>'
     + '<li>Abra o <b>SQL Editor</b> do seu projeto Supabase e cole (Ctrl/Cmd+V).</li>'
     + '<li>Clique em <b>Run</b> e volte aqui.</li></ol>'
-    + '<div class="bx-foot"><button class="btn" data-act="copiar-sql">📋 Copiar SQL</button>'
-    + (ref ? '<a class="btn" target="_blank" rel="noopener" href="https://supabase.com/dashboard/project/' + esc(ref) + '/sql/new">Abrir SQL Editor ↗</a>' : '')
+    + '<div class="bx-foot"><button class="btn" data-act="copiar-sql"><i class="fa-solid fa-clipboard-list" aria-hidden="true"></i> Copiar SQL</button>'
+    + (ref ? '<a class="btn" target="_blank" rel="noopener" href="https://supabase.com/dashboard/project/' + esc(ref) + '/sql/new">Abrir SQL Editor <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i></a>' : '')
     + '<span class="sp"></span><button class="btn primary" data-act="auth-verificar">Já rodei — verificar</button></div>');
 }
 act('auth-verificar', async () => {
@@ -1032,9 +1035,9 @@ function showLock() {
   const pg = document.createElement('div');
   pg.className = 'fullpage'; pg.style.zIndex = 95;
   const draw = () => {
-    pg.innerHTML = '<div class="inner center"><div style="font-size:44px">⚡</div><div class="h2" style="margin-top:8px">Digite seu PIN</div>'
+    pg.innerHTML = '<div class="inner center"><div style="font-size:44px"><i class="fa-solid fa-bolt" aria-hidden="true"></i></div><div class="h2" style="margin-top:8px">Digite seu PIN</div>'
       + '<div class="pindots">'+Array.from({length: FLAGS.pinLen||4}, (_,i) => '<i class="'+(i<dig.length?'on':'')+'"></i>').join('')+'</div>'
-      + '<div class="pinpad">'+[1,2,3,4,5,6,7,8,9,'',0,'⌫'].map(n => n===''?'<span></span>':'<button data-pin="'+n+'">'+n+'</button>').join('')+'</div></div>';
+      + '<div class="pinpad">'+[1,2,3,4,5,6,7,8,9,'',0,'DEL'].map(n => n===''?'<span></span>':'<button data-pin="'+(n==='DEL'?'⌫':n)+'" aria-label="'+(n==='DEL'?'Apagar':n)+'">'+(n==='DEL'?'<i class="fa-solid fa-delete-left" aria-hidden="true"></i>':n)+'</button>').join('')+'</div></div>';
   };
   pg.addEventListener('click', async e => {
     const b = e.target.closest('[data-pin]'); if (!b) return;
@@ -1054,18 +1057,18 @@ function showLock() {
 /* ---- SAÚDE DO SISTEMA (seção 2.1 — obrigatória) ---- */
 reg('saude', {
   titulo: 'Saúde do Sistema',
-  render: () => '<div class="h1">🩺 Saúde do Sistema</div>'
+  render: () => '<div class="h1"><i class="fa-solid fa-stethoscope" aria-hidden="true"></i> Saúde do Sistema</div>'
     + '<p class="muted small">Verifica conexão, tabelas e fila offline. Se algo faltar, a instrução aparece aqui — em português, com 1 clique.</p>'
-    + '<div id="saude-out"><div class="card"><div class="empty"><span class="em">⏳</span>Verificando…</div></div></div>'
-    + '<div class="row wrap"><button class="btn primary" data-act="saude-run">🔄 Verificar agora</button>'
-    + '<button class="btn" data-act="copiar-sql">📋 Copiar SQL de criação</button>'
-    + '<button class="btn" data-act="nav" data-r="config">⚙️ Config</button></div>',
+    + '<div id="saude-out"><div class="card"><div class="empty"><span class="em"><i class="fa-solid fa-hourglass-half" aria-hidden="true"></i></span>Verificando…</div></div></div>'
+    + '<div class="row wrap"><button class="btn primary" data-act="saude-run"><i class="fa-solid fa-rotate" aria-hidden="true"></i> Verificar agora</button>'
+    + '<button class="btn" data-act="copiar-sql"><i class="fa-solid fa-clipboard-list" aria-hidden="true"></i> Copiar SQL de criação</button>'
+    + '<button class="btn" data-act="nav" data-r="config"><i class="fa-solid fa-gear" aria-hidden="true"></i> Config</button></div>',
   mount: () => rodarSaude()
 });
 act('saude-run', () => rodarSaude());
 async function rodarSaude() {
   const out = $('#saude-out'); if (!out) return;
-  const linha = (ok, titulo, det, extra) => '<div class="item" style="cursor:default"><span style="font-size:17px">'+(ok==='ok'?'✅':ok==='warn'?'⚠️':'❌')+'</span>'
+  const linha = (ok, titulo, det, extra) => '<div class="item" style="cursor:default"><span style="font-size:17px">'+(ok==='ok'?'<i class="fa-solid fa-circle-check" aria-hidden="true"></i>':ok==='warn'?'<i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>':'<i class="fa-solid fa-xmark" aria-hidden="true"></i>')+'</span>'
     + '<div class="grow"><div class="ttl">'+titulo+'</div><div class="sub">'+det+'</div>'+(extra||'')+'</div></div>';
   let html = '';
   if (!CFG.url || !CFG.key) {
@@ -1097,13 +1100,13 @@ async function rodarSaude() {
     if (r.faltando.length) {
       html += linha('err', 'Faltam ' + r.faltando.length + ' tabelas no banco', '<b>' + r.faltando.join(', ') + '</b>',
         '<div class="small muted" style="margin:6px 0">Abra o <b>SQL Editor</b> no painel do Supabase, cole o script (botão abaixo) e clique em <b>Run</b>. O script é seguro: não apaga nada e pode rodar várias vezes.</div>'
-        + '<div class="row"><button class="btn small" data-act="copiar-sql">📋 Copiar SQL</button><button class="btn small primary" data-act="saude-run">Verificar de novo</button></div>');
+        + '<div class="row"><button class="btn small" data-act="copiar-sql"><i class="fa-solid fa-clipboard-list" aria-hidden="true"></i> Copiar SQL</button><button class="btn small primary" data-act="saude-run">Verificar de novo</button></div>');
     } else {
       html += linha('ok', 'Tabelas', 'Todas as ' + r.ok + ' tabelas do modelo de dados existem.');
     }
     if (r.precisaMigrar) {
       html += linha('err', 'Banco precisa do script de atualização (login Google)', 'As tabelas ainda não têm a proteção por usuário (user_id + RLS). Rode o SQL uma vez — ele adota seus dados atuais para a sua conta.',
-        '<div class="row" style="margin-top:8px"><button class="btn small" data-act="copiar-sql">📋 Copiar SQL</button><button class="btn small primary" data-act="saude-run">Verificar de novo</button></div>');
+        '<div class="row" style="margin-top:8px"><button class="btn small" data-act="copiar-sql"><i class="fa-solid fa-clipboard-list" aria-hidden="true"></i> Copiar SQL</button><button class="btn small primary" data-act="saude-run">Verificar de novo</button></div>');
     } else if (!r.faltando.length && usuarioAtual()) {
       html += linha('ok', 'Proteção por usuário (RLS)', 'Cada registro é gravado e lido apenas pela sua conta (' + esc(usuarioAtual().email||'') + ').');
     }
@@ -1167,13 +1170,13 @@ reg('config', {
   titulo: 'Config',
   render: () => {
     const st = syncStatus();
-    const stTxt = {ok:'<span class="ok">● Sincronizado</span>', pend:'<span class="warn">● Sincronizando ('+S.queue.length+' pendentes)</span>', err:'<span class="err">● '+S.deadQueue.length+' item(ns) recusado(s) — ver Saúde</span>', pausado:'<span class="err">● Sincronização pausada — ver Saúde</span>', auth:'<span class="warn">● Aguardando login Google</span>', off:'<span class="muted">● Supabase indisponível</span>'}[st];
+    const stTxt = {ok:'<span class="ok"><i class="fa-solid fa-circle" aria-hidden="true"></i> Sincronizado</span>', pend:'<span class="warn"><i class="fa-solid fa-circle" aria-hidden="true"></i> Sincronizando ('+S.queue.length+' pendentes)</span>', err:'<span class="err"><i class="fa-solid fa-circle" aria-hidden="true"></i> '+S.deadQueue.length+' item(ns) recusado(s) — ver Saúde</span>', pausado:'<span class="err"><i class="fa-solid fa-circle" aria-hidden="true"></i> Sincronização pausada — ver Saúde</span>', auth:'<span class="warn"><i class="fa-solid fa-circle" aria-hidden="true"></i> Aguardando login Google</span>', off:'<span class="muted"><i class="fa-solid fa-circle" aria-hidden="true"></i> Supabase indisponível</span>'}[st];
     const u = usuarioAtual();
     const appUrl = (() => { const x = new URL('.', location.href); x.hash=''; x.search=''; return x.href; })();
-    const contaCard = '<div class="card"><div class="card-h"><div class="h2">👤 Conta (login Google)</div></div>'
+    const contaCard = '<div class="card"><div class="card-h"><div class="h2"><i class="fa-solid fa-user" aria-hidden="true"></i> Conta (login Google)</div></div>'
       + (u
         ? '<div class="row" style="margin-bottom:10px">'
-          + (u.avatar ? '<img class="avatar" src="'+esc(u.avatar)+'" alt="" referrerpolicy="no-referrer">' : '<span class="avatar" style="display:inline-flex;align-items:center;justify-content:center">👤</span>')
+          + (u.avatar ? '<img class="avatar" src="'+esc(u.avatar)+'" alt="" referrerpolicy="no-referrer">' : '<span class="avatar" style="display:inline-flex;align-items:center;justify-content:center"><i class="fa-solid fa-user" aria-hidden="true"></i></span>')
           + '<div class="grow"><div style="font-weight:700">'+esc(u.nome || 'Conectado')+'</div><div class="small muted">'+esc(u.email||'')+'</div></div>'
           + '<button class="btn small" data-act="auth-logout">Sair</button></div>'
           + '<p class="tiny muted" style="margin:0">Seus dados são gravados na sua conta e protegidos por usuário (RLS). Cada alteração é salva no banco automaticamente.</p>'
@@ -1181,41 +1184,41 @@ reg('config', {
         : '<p class="small muted" style="margin:0 0 10px">Entre com o Google para sincronizar com a nuvem. Sem login, o app continua funcionando neste dispositivo e guarda tudo numa fila.</p>'
           + '<div class="row"><button class="gbtn" data-act="auth-login">'+G_ICON+' Entrar com Google</button></div>')
       + '<details class="help" style="margin-top:10px"><summary>Login não funciona? Confira as URLs no Supabase</summary>'
-        + '<p class="small muted">No painel do Supabase, em <b>Authentication → URL Configuration</b>:</p>'
+        + '<p class="small muted">No painel do Supabase, em <b>Authentication <i class="fa-solid fa-arrow-right" aria-hidden="true"></i> URL Configuration</b>:</p>'
         + '<ul class="small muted" style="padding-left:18px;line-height:1.8">'
         + '<li><b>Site URL</b>: <code>'+esc(appUrl)+'</code> <button class="btn small ghost" data-act="auth-copy-url">copiar</button></li>'
         + '<li><b>Redirect URLs</b>: adicione <code>'+esc(appUrl)+'</code> (e <code>'+esc(appUrl)+'*</code>)</li></ul>'
-        + '<p class="small muted">E em <b>Authentication → Providers → Google</b>, o provedor precisa estar ativado.</p></details>'
+        + '<p class="small muted">E em <b>Authentication <i class="fa-solid fa-arrow-right" aria-hidden="true"></i> Providers <i class="fa-solid fa-arrow-right" aria-hidden="true"></i> Google</b>, o provedor precisa estar ativado.</p></details>'
       + '</div>';
-    return '<div class="h1">⚙️ Config</div>'
+    return '<div class="h1"><i class="fa-solid fa-gear" aria-hidden="true"></i> Config</div>'
     + contaCard
-    + '<div class="card"><div class="card-h"><div class="h2">☁️ Supabase (sincronização)</div></div>'
+    + '<div class="card"><div class="card-h"><div class="h2"><i class="fa-solid fa-cloud" aria-hidden="true"></i> Supabase (sincronização)</div></div>'
       + '<p class="small" style="margin:0 0 10px">'+stTxt+(FLAGS.lastSync?' <span class="muted">· última sinc.: '+esc(fmtDataHoraBR(FLAGS.lastSync))+'</span>':'')+'</p>'
       + '<p class="small muted" style="margin:0 0 10px">Projeto Supabase já configurado: <b>'+esc((CFG.url||'').replace(/^https:\/\//,'').split('.')[0]||'Life OS')+'</b>. Não é necessário colar URL nem chave pública.</p>'
       + '<div class="row wrap">'
-      + '<button class="btn primary" data-act="nav" data-r="saude">🩺 Saúde do Sistema</button>'
-      + (CFG.url ? '<button class="btn" data-act="cfg-pull">⬇️ Recarregar da nuvem</button><button class="btn" data-act="sync-agora">⬆️ Sincronizar agora</button><button class="btn" data-act="cfg-rebuild">🛠️ Reconstruir do banco</button>' : '')
-      + '<button class="btn ghost" data-act="copiar-sql">📋 Copiar SQL</button></div></div>'
-    + '<div class="card"><div class="card-h"><div class="h2">🎛️ Preferências</div></div><div id="cfg-prefs">'
+      + '<button class="btn primary" data-act="nav" data-r="saude"><i class="fa-solid fa-stethoscope" aria-hidden="true"></i> Saúde do Sistema</button>'
+      + (CFG.url ? '<button class="btn" data-act="cfg-pull"><i class="fa-solid fa-download" aria-hidden="true"></i> Recarregar da nuvem</button><button class="btn" data-act="sync-agora"><i class="fa-solid fa-upload" aria-hidden="true"></i> Sincronizar agora</button><button class="btn" data-act="cfg-rebuild"><i class="fa-solid fa-screwdriver-wrench" aria-hidden="true"></i> Reconstruir do banco</button>' : '')
+      + '<button class="btn ghost" data-act="copiar-sql"><i class="fa-solid fa-clipboard-list" aria-hidden="true"></i> Copiar SQL</button></div></div>'
+    + '<div class="card"><div class="card-h"><div class="h2"><i class="fa-solid fa-sliders" aria-hidden="true"></i> Preferências</div></div><div id="cfg-prefs">'
       + formHTML(prefsFields(), prefsVals()) + '</div>'
       + '<button class="btn primary" data-act="cfg-prefs-save">Salvar preferências</button></div>'
-    + '<div class="card"><div class="card-h"><div class="h2">🗂️ Áreas da vida</div><button class="btn small" data-act="area-add">+ Área</button></div>'
+    + '<div class="card"><div class="card-h"><div class="h2"><i class="fa-solid fa-folder-open" aria-hidden="true"></i> Áreas da vida</div><button class="btn small" data-act="area-add">+ Área</button></div>'
       + '<div class="row wrap">' + ordenar(T('areas'), a => a.ordem||0).map(a =>
         '<span class="chip" data-act="area-edit" data-id="'+a.id+'" style="border-color:'+a.cor+'55"><span class="dot" style="background:'+a.cor+'"></span>'+a.icone+' '+esc(a.nome)+'</span>').join('')
       + (T('areas').length ? '' : '<span class="muted small">Nenhuma área ainda.</span>') + '</div></div>'
-    + '<div class="card"><div class="card-h"><div class="h2">🏷️ Etiquetas</div><button class="btn small" data-act="etq-add">+ Etiqueta</button></div>'
+    + '<div class="card"><div class="card-h"><div class="h2"><i class="fa-solid fa-tag" aria-hidden="true"></i> Etiquetas</div><button class="btn small" data-act="etq-add">+ Etiqueta</button></div>'
       + '<div class="row wrap">' + ordenar(T('etiquetas'), e2 => e2.nome).map(e2 =>
         '<span class="chip" data-act="etq-edit" data-id="'+e2.id+'" style="border-color:'+(e2.cor||'#9AA0B0')+'66;color:'+(e2.cor||'var(--txt)')+'">@'+esc(e2.nome)+'</span>').join('')
       + (T('etiquetas').length ? '' : '<span class="muted small">Nenhuma etiqueta.</span>') + '</div></div>'
-    + '<div class="card"><div class="card-h"><div class="h2">🔒 Segurança</div></div>'
+    + '<div class="card"><div class="card-h"><div class="h2"><i class="fa-solid fa-lock" aria-hidden="true"></i> Segurança</div></div>'
       + '<p class="small muted" style="margin:0 0 10px">'+(FLAGS.pinHash ? 'PIN ativo neste dispositivo.' : 'Sem PIN. O PIN vale só neste dispositivo.')+'</p>'
       + '<div class="row wrap"><button class="btn" data-act="pin-set">'+(FLAGS.pinHash?'Trocar PIN':'Definir PIN')+'</button>'
       + (FLAGS.pinHash ? '<button class="btn danger" data-act="pin-rm">Remover PIN</button>' : '') + '</div></div>'
-    + '<div class="card"><div class="card-h"><div class="h2">💾 Dados e backup</div></div>'
+    + '<div class="card"><div class="card-h"><div class="h2"><i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> Dados e backup</div></div>'
       + '<p class="small muted" style="margin:0 0 10px">Backup recomendado: 1×/mês. Último: <b>'+(FLAGS.ultimoExport ? fmtData(FLAGS.ultimoExport.slice(0,10)) : 'nunca')+'</b></p>'
-      + '<div class="row wrap"><button class="btn primary" data-act="exportar">⬇️ Exportar JSON</button>'
-      + '<button class="btn" data-act="importar">⬆️ Importar JSON</button>'
-      + '<button class="btn danger" data-act="apagar-local">🗑️ Apagar dados locais</button></div></div>'
+      + '<div class="row wrap"><button class="btn primary" data-act="exportar"><i class="fa-solid fa-download" aria-hidden="true"></i> Exportar JSON</button>'
+      + '<button class="btn" data-act="importar"><i class="fa-solid fa-upload" aria-hidden="true"></i> Importar JSON</button>'
+      + '<button class="btn danger" data-act="apagar-local"><i class="fa-solid fa-trash" aria-hidden="true"></i> Apagar dados locais</button></div></div>'
     + feedbackCardHTML()
     + '<div class="card"><div class="h3">Sobre</div><p class="small muted" style="margin:0">Life OS Pessoal v4.2 (login Google + dados por usuário) · estrutura modular · custo R$ 0,00 · seus dados, suas regras.</p></div>';
   }
@@ -1242,7 +1245,7 @@ act('cfg-prefs-save', () => {
 });
 act('cfg-conectar', () => {
   closeModal();
-  modal('<div class="bx-h"><div class="h2">☁️ Supabase já configurado</div><button class="iconbtn" data-act="m-close">✕</button></div>'
+  modal('<div class="bx-h"><div class="h2"><i class="fa-solid fa-cloud" aria-hidden="true"></i> Supabase já configurado</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + '<div class="banner ok">As credenciais públicas do projeto já estão embutidas no app. Você não precisa informar nenhum código.</div>'
     + '<p class="small muted">Para acessar seus dados, use o botão <b>Entrar com Google</b>. A sincronização começa automaticamente após a sessão ser restaurada.</p>'
     + '<div class="bx-foot"><button class="btn primary" data-act="m-close">Entendi</button></div>');
@@ -1271,7 +1274,7 @@ const statusFeedback = v => FEEDBACK_STATUS[v] ? v : 'aberto';
 function setStatusFeedback(id, novo) { dbPatch('feedback', id, { status: novo, implementado_em: novo === 'implementado' ? nowISO() : null }); }
 const FEEDBACK_TIPOS = [{v:'bug', t:'🐞 Bug'}, {v:'sugestao', t:'💡 Sugestão'}];
 // telas para o assunto: "Geral" + as telas do menu (mesma fonte da navegação)
-const telasFeedback = () => [{v:'geral', t:'🧭 Geral'}].concat((typeof MENU !== 'undefined' ? MENU : []).map(([r, em, l]) => ({ v:r, t:em+' '+l })));
+const telasFeedback = () => [{v:'geral', t:'🧭 Geral'}].concat((typeof MENU !== 'undefined' ? MENU : []).map(([r, em, l]) => ({ v:r, t:l })));
 const tipoLabel = v => (FEEDBACK_TIPOS.find(o => o.v === v) || {}).t || '🐞 Bug';
 const telaLabel = v => (telasFeedback().find(o => o.v === v) || {}).t || (v || '🧭 Geral');
 function baixarArquivo(nome, conteudo, mime) {
@@ -1307,25 +1310,25 @@ function feedbackCardHTML() {
       + '<span class="tag" style="background:'+corTipo(f)+'22;color:'+corTipo(f)+'">'+esc(tipoLabel(f.tipo))+'</span>'
       + '<span class="tag" style="background:var(--elev);color:var(--txt2)">'+esc(telaLabel(f.assunto))+'</span>'
       + '<span class="tag" style="background:'+st.c+'22;color:'+st.c+'">'+st.l+'</span>'
-      + (f.implementado_em ? '<span class="tag" style="background:var(--ok-soft);color:var(--ok)">✓ '+esc(fmtDataHoraBR(f.implementado_em))+'</span>' : '')
+      + (f.implementado_em ? '<span class="tag" style="background:var(--ok-soft);color:var(--ok)"><i class="fa-solid fa-check" aria-hidden="true"></i> '+esc(fmtDataHoraBR(f.implementado_em))+'</span>' : '')
       + '</div>'
       + (f.problema ? '<div class="sub"><b>Problema:</b> '+esc(f.problema)+'</div>' : '')
       + (f.solucao ? '<div class="sub"><b>Sugestão:</b> '+esc(f.solucao)+'</div>' : '')
       + '<div class="row wrap" style="margin-top:6px;gap:4px;align-items:center">'
       + FEEDBACK_STATUS_ORD.map(s => '<span class="chip mini'+(statusFeedback(f.status)===s?' sel':'')+'" data-act="feedback-status" data-id="'+f.id+'" data-s="'+s+'">'+FEEDBACK_STATUS[s].l+'</span>').join('')
-      + '<span class="sp"></span><button class="btn small danger" data-act="feedback-del" data-id="'+f.id+'">🗑️</button>'
+      + '<span class="sp"></span><button class="btn small danger" data-act="feedback-del" data-id="'+f.id+'"><i class="fa-solid fa-trash" aria-hidden="true"></i></button>'
       + '</div></div></div>';
   };
   const filtroOpts = [['pendentes','Pendentes'],['todos','Todos'],['aberto','Aberto'],['em_progresso','Em progresso'],['implementado','Implementado'],['descartado','Descartado']];
-  return '<div class="card"><div class="card-h"><div class="h2">🐛 Bugs e sugestões</div>'
+  return '<div class="card"><div class="card-h"><div class="h2"><i class="fa-solid fa-bug" aria-hidden="true"></i> Bugs e sugestões</div>'
     + '<select class="select" data-chg="feedback-filtro" style="max-width:170px">'+filtroOpts.map(([v,l]) => '<option value="'+v+'"'+(v===filtro?' selected':'')+'>'+l+'</option>').join('')+'</select></div>'
-    + '<div class="row wrap" style="gap:6px;margin-bottom:8px"><input class="input" id="fb-lote" placeholder="nº já resolvidos (ex.: 1, 3, 5)" style="flex:1;min-width:150px"><button class="btn small primary" data-act="feedback-lote">✅ Marcar como implementados</button></div>'
+    + '<div class="row wrap" style="gap:6px;margin-bottom:8px"><input class="input" id="fb-lote" placeholder="nº já resolvidos (ex.: 1, 3, 5)" style="flex:1;min-width:150px"><button class="btn small primary" data-act="feedback-lote"><i class="fa-solid fa-circle-check" aria-hidden="true"></i> Marcar como implementados</button></div>'
     + '<div class="row wrap" style="gap:6px;margin-bottom:10px"><span class="tiny muted" style="align-self:center">Exportar:</span>'
     + '<button class="btn small" data-act="feedback-export" data-fmt="csv" data-escopo="pend">CSV pendentes</button>'
     + '<button class="btn small" data-act="feedback-export" data-fmt="csv" data-escopo="all">CSV tudo</button>'
     + '<button class="btn small" data-act="feedback-export" data-fmt="json" data-escopo="pend">JSON pendentes</button>'
     + '<button class="btn small" data-act="feedback-export" data-fmt="json" data-escopo="all">JSON tudo</button></div>'
-    + (mostra.length ? '<div class="list">'+mostra.map(linha).join('')+'</div>' : '<div class="empty"><span class="em">🐛</span>Nada neste filtro.</div>')
+    + (mostra.length ? '<div class="list">'+mostra.map(linha).join('')+'</div>' : '<div class="empty"><span class="em"><i class="fa-solid fa-bug" aria-hidden="true"></i></span>Nada neste filtro.</div>')
     + (filtro === 'pendentes' && resolvidos.length ? '<details class="help" style="margin-top:8px"><summary>Implementados / descartados ('+resolvidos.length+')</summary><div class="list">'+resolvidos.map(linha).join('')+'</div></details>' : '')
     + '</div>';
 }
@@ -1540,7 +1543,7 @@ function parseNL(txt) {
   });
   // hora
   const setHora = (h, mi, raw) => { h = Number(h); mi = Number(mi||0);
-    if (h >= 0 && h <= 23 && mi <= 59) { out.hora = pad2(h)+':'+pad2(mi); toks.push({tipo:'hora', label:'⏰ '+pad2(h)+':'+pad2(mi), raw}); } };
+    if (h >= 0 && h <= 23 && mi <= 59) { out.hora = pad2(h)+':'+pad2(mi); toks.push({tipo:'hora', label:' '+pad2(h)+':'+pad2(mi), raw}); } };
   eat(/\b(\d{1,2}):(\d{2})\b/, m => setHora(m[1], m[2], m[0])) ||
   eat(/\b(\d{1,2})h(\d{2})?\b/i, m => setHora(m[1], m[2], m[0])) ||
   eat(/\b[àa]s (\d{1,2})\b/i, m => setHora(m[1], 0, m[0]));
@@ -1607,7 +1610,7 @@ act('qa-parse', el => {
   const p = parseNL(el.value);
   const cls = {data:'dt', hora:'hr', dur:'dur', rec:'rec', proj:'proj', tag:'tag', pri:'pri', link:'tag'};
   box.querySelector('.qa-tokens').innerHTML = p.tokens.map(t =>
-    '<span class="tok '+(cls[t.tipo]||'')+'">'+esc(t.label)+(t.raw?'<button type="button" data-act="qa-tok-rm" data-raw="'+esc(t.raw)+'">✕</button>':'')+'</span>').join('');
+    '<span class="tok '+(cls[t.tipo]||'')+'">'+esc(t.label)+(t.raw?'<button type="button" data-act="qa-tok-rm" data-raw="'+esc(t.raw)+'"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>':'')+'</span>').join('');
   acAtualizar(el);
 });
 act('qa-tok-rm', el => { const inp = qaInp(qaBox(el)); if (!inp) return;
@@ -1715,28 +1718,28 @@ const etiquetaCor = nome => (T('etiquetas').find(e => e.nome === nome) || {}).co
 function vencHTML(t) {
   if (!t.vencimento) return '';
   const atras = !t.concluida && t.vencimento < hoje();
-  return '<span class="'+(atras?'err':t.vencimento===hoje()?'ok':'')+'">📅 '+fmtData(t.vencimento)+(t.hora?' ⏰'+fmtHora(t.hora):'')+'</span>';
+  return '<span class="'+(atras?'err':t.vencimento===hoje()?'ok':'')+'"><i class="fa-solid fa-calendar" aria-hidden="true"></i> '+fmtData(t.vencimento)+(t.hora?' <i class="fa-solid fa-alarm-clock" aria-hidden="true"></i>'+fmtHora(t.hora):'')+'</span>';
 }
 function taskItemHTML(t, o={}) {
   const proj = byId('projetos', t.projeto_id);
   const sub = [
     vencHTML(t),
-    t.recorrencia ? '<span class="acc">🔁 '+esc(recLabel(t.recorrencia))+'</span>' : '',
+    t.recorrencia ? '<span class="acc"><i class="fa-solid fa-repeat" aria-hidden="true"></i> '+esc(recLabel(t.recorrencia))+'</span>' : '',
     (!o.semProjeto && proj) ? '<span>'+projLabelHTML(proj)+'</span>' : '',
     (t.etiquetas||[]).map(e => '<span class="tag" style="background:'+etiquetaCor(e)+'22;color:'+etiquetaCor(e)+'">@'+esc(e)+'</span>').join(''),
-    (t.subtarefas||[]).length ? '<span>☑ '+(t.subtarefas.filter(s=>s.feito).length)+'/'+t.subtarefas.length+'</span>' : '',
-    (t.comentarios||[]).length ? '<span>💬 '+t.comentarios.length+'</span>' : '',
-    (t.links||[]).length ? '<span>🔗 '+t.links.length+'</span>' : '',
-    '<span>⏳ '+fmtMin(estMin(t))+'</span>'
+    (t.subtarefas||[]).length ? '<span><i class="fa-solid fa-square-check" aria-hidden="true"></i> '+(t.subtarefas.filter(s=>s.feito).length)+'/'+t.subtarefas.length+'</span>' : '',
+    (t.comentarios||[]).length ? '<span><i class="fa-solid fa-comment" aria-hidden="true"></i> '+t.comentarios.length+'</span>' : '',
+    (t.links||[]).length ? '<span><i class="fa-solid fa-link" aria-hidden="true"></i> '+t.links.length+'</span>' : '',
+    '<span><i class="fa-solid fa-hourglass-half" aria-hidden="true"></i> '+fmtMin(estMin(t))+'</span>'
   ].filter(Boolean).join(' ');
   const salvando = estaPendente('tarefas', t.id) ? '<span class="saving" title="salvando…">⟳</span>' : '';
   return '<div class="item task'+(t.concluida?' done':'')+'" data-tid="'+t.id+'" '+(o.drag?'draggable="true"':'')+'>'
-    + '<button class="check p'+(t.prioridade||4)+(t.concluida?' ck':'')+'" data-act="task-toggle" data-id="'+t.id+'"></button>'
+    + '<button class="check p'+(t.prioridade||4)+(t.concluida?' ck':'')+'" data-act="task-toggle" data-id="'+t.id+'" aria-label="Concluir tarefa"></button>'
     + '<div class="grow" data-act="task-open" data-id="'+t.id+'"><div class="ttl">'+esc(t.titulo)+salvando+'</div>'
     + (sub ? '<div class="sub">'+sub+'</div>' : '') + '</div>'
     + (o.rollover ? '<button class="btn small danger" data-act="rollover-menu" data-id="'+t.id+'">decidir</button>' : '')
-    + (o.planAdd ? '<button class="btn small primary" data-act="plan-add" data-id="'+t.id+'" title="enviar ao plano do dia">➕ plano</button>' : '')
-    + (o.planRemove ? '<button class="iconbtn" data-act="plan-remove" data-id="'+t.id+'" title="tirar do plano do dia">➖</button>' : '')
+    + (o.planAdd ? '<button class="btn small primary" data-act="plan-add" data-id="'+t.id+'" title="enviar ao plano do dia"><i class="fa-solid fa-plus" aria-hidden="true"></i> plano</button>' : '')
+    + (o.planRemove ? '<button class="iconbtn" data-act="plan-remove" data-id="'+t.id+'" title="tirar do plano do dia"><i class="fa-solid fa-minus" aria-hidden="true"></i></button>' : '')
     + (o.blocoMenu ? '<button class="btn small" data-act="task-bloco-menu" data-id="'+t.id+'" title="mover/tirar do dia">⋯</button>' : '')
     + '</div>';
 }
@@ -1775,14 +1778,14 @@ function concluirTarefa(id) {
 act('rollover-menu', el => abrirRollover(el.dataset.id));
 function abrirRollover(id, aoDecidir) {
   const t = byId('tarefas', id); if (!t) return;
-  modal('<div class="bx-h"><div class="h2">Tarefa vencida</div><button class="iconbtn" data-act="m-close">✕</button></div>'
+  modal('<div class="bx-h"><div class="h2">Tarefa vencida</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + '<p style="margin:0 0 4px;font-weight:700">'+esc(t.titulo)+'</p>'
     + '<p class="muted small" style="margin:0 0 14px">venceu '+fmtData(t.vencimento)+'. O que fazer com ela? (decidir é o que importa — abandonar também vale)</p>'
     + '<div class="col">'
-    + '<button class="btn big" data-rv="hoje">☀️ Fazer hoje</button>'
-    + '<div class="row"><input type="date" class="input" id="rv-data" value="'+addDias(hoje(),1)+'" style="flex:1"><button class="btn" data-rv="reagendar">📅 Reagendar</button></div>'
-    + '<button class="btn big" data-rv="inbox">📥 Caixa de entrada (sem data)</button>'
-    + '<button class="btn big" data-rv="abandonar">🕊️ Abandonar (sai da lista, fica no histórico)</button>'
+    + '<button class="btn big" data-rv="hoje"><i class="fa-solid fa-sun" aria-hidden="true"></i> Fazer hoje</button>'
+    + '<div class="row"><input type="date" class="input" id="rv-data" value="'+addDias(hoje(),1)+'" style="flex:1"><button class="btn" data-rv="reagendar"><i class="fa-solid fa-calendar" aria-hidden="true"></i> Reagendar</button></div>'
+    + '<button class="btn big" data-rv="inbox"><i class="fa-solid fa-inbox" aria-hidden="true"></i> Caixa de entrada (sem data)</button>'
+    + '<button class="btn big" data-rv="abandonar"><i class="fa-solid fa-dove" aria-hidden="true"></i> Abandonar (sai da lista, fica no histórico)</button>'
     + '</div>',
     { onMount: ov => ov.addEventListener('click', e => {
         const b = e.target.closest('[data-rv]'); if (!b) return;
@@ -1802,8 +1805,8 @@ act('task-open', el => abrirTarefa(el.dataset.id));
 function abrirTarefa(id) {
   const t = byId('tarefas', id); if (!t) return;
   const recT = (t.recorrencia||{}).tipo || '';
-  const html = '<div class="bx-h"><span class="check p'+(t.prioridade||4)+(t.concluida?' ck':'')+'" data-act="task-toggle" data-id="'+t.id+'"></span>'
-    + '<div class="h2" style="flex:1">Tarefa</div><button class="iconbtn" data-act="m-close">✕</button></div>'
+  const html = '<div class="bx-h"><span class="check p'+(t.prioridade||4)+(t.concluida?' ck':'')+'" data-act="task-toggle" data-id="'+t.id+'" aria-label="Concluir tarefa"></span>'
+    + '<div class="h2" style="flex:1">Tarefa</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + '<div class="field"><input class="input" id="td-titulo" value="'+esc(t.titulo)+'" style="font-weight:700;font-size:16px"></div>'
     + '<div class="field"><textarea class="textarea" id="td-desc" rows="2" placeholder="Descrição…">'+esc(t.descricao||'')+'</textarea></div>'
     + '<div class="frow"><div class="field"><label>Projeto</label><select class="select" id="td-proj" data-chg="td-proj-chg">'
@@ -1830,7 +1833,7 @@ function abrirTarefa(id) {
     + '<div class="field"><label>Comentários</label><div id="td-coms">'+comentariosHTML(t)+'</div>'
     + '<form data-sub="td-com-add" class="row"><input class="input" id="td-com-inp" placeholder="+ comentário"><button class="btn small" type="submit">Add</button></form></div>'
     + '<div class="bx-foot"><button class="btn danger" data-act="td-del">Excluir</button>'
-    + (!t.concluida && !t.abandonada ? '<button class="btn ghost" data-act="td-abandonar">🕊️ Abandonar</button>' : '')
+    + (!t.concluida && !t.abandonada ? '<button class="btn ghost" data-act="td-abandonar"><i class="fa-solid fa-dove" aria-hidden="true"></i> Abandonar</button>' : '')
     + (t.abandonada ? '<button class="btn ghost" data-act="td-retomar">Retomar</button>' : '')
     + '<span class="sp"></span><button class="btn primary" data-act="td-save">Salvar</button></div>';
   modal(html, { wide:true });
@@ -1864,17 +1867,17 @@ document.addEventListener('change', e => {
 act('td-rec-dia', el => el.classList.toggle('sel'));
 act('td-tag', el => el.classList.toggle('sel'));
 function subtarefasHTML(t) {
-  return (t.subtarefas||[]).map((s,i) => '<div class="subtask-line"><button class="check p4'+(s.feito?' ck':'')+'" data-act="td-sub-tg" data-i="'+i+'" style="width:17px;height:17px"></button>'
+  return (t.subtarefas||[]).map((s,i) => '<div class="subtask-line"><button class="check p4'+(s.feito?' ck':'')+'" data-act="td-sub-tg" data-i="'+i+'" aria-label="Marcar passo" style="width:17px;height:17px"></button>'
     + '<span style="flex:1;'+(s.feito?'text-decoration:line-through;color:var(--txt2)':'')+'">'+esc(s.texto)+'</span>'
-    + '<button class="iconbtn" data-act="td-sub-rm" data-i="'+i+'">✕</button></div>').join('') || '<span class="muted tiny">nenhuma</span>';
+    + '<button class="iconbtn" data-act="td-sub-rm" data-i="'+i+'"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>').join('') || '<span class="muted tiny">nenhuma</span>';
 }
 function linksHTML(t) {
-  return (t.links||[]).map((l,i) => '<div class="subtask-line">🔗 <a href="'+esc(l.url)+'" target="_blank" rel="noopener" style="flex:1">'+esc(l.titulo||l.url)+'</a>'
-    + '<button class="iconbtn" data-act="td-link-rm" data-i="'+i+'">✕</button></div>').join('') || '<span class="muted tiny">nenhum</span>';
+  return (t.links||[]).map((l,i) => '<div class="subtask-line"><i class="fa-solid fa-link" aria-hidden="true"></i> <a href="'+esc(l.url)+'" target="_blank" rel="noopener" style="flex:1">'+esc(l.titulo||l.url)+'</a>'
+    + '<button class="iconbtn" data-act="td-link-rm" data-i="'+i+'"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>').join('') || '<span class="muted tiny">nenhum</span>';
 }
 function comentariosHTML(t) {
   return (t.comentarios||[]).map((c,i) => '<div class="subtask-line" style="align-items:flex-start"><div style="flex:1"><div class="tiny muted">'+fmtData((c.criado_em||'').slice(0,10))+' '+(c.criado_em||'').slice(11,16)+'</div>'+esc(c.texto)+'</div>'
-    + '<button class="iconbtn" data-act="td-com-rm" data-i="'+i+'">✕</button></div>').join('') || '<span class="muted tiny">nenhum</span>';
+    + '<button class="iconbtn" data-act="td-com-rm" data-i="'+i+'"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>').join('') || '<span class="muted tiny">nenhum</span>';
 }
 const tdT = () => byId('tarefas', window._tdId);
 act('td-sub-add', () => { const t = tdT(); const v = $('#td-sub-inp').value.trim(); if (!v) return;
@@ -1973,7 +1976,7 @@ function tarAsideHTML(vista) {
   }
   const tagsUsadas = ordenar(T('etiquetas'), e => e.nome);
   if (tagsUsadas.length) {
-    html += '<div class="sec-head">Etiquetas</div>' + tagsUsadas.map(e => li('etiqueta/'+encodeURIComponent(e.nome),'🏷️','@'+esc(e.nome), c.etiqueta(e.nome))).join('');
+    html += '<div class="sec-head">Etiquetas</div>' + tagsUsadas.map(e => li('etiqueta/'+encodeURIComponent(e.nome),'<i class="fa-solid fa-tag" aria-hidden="true"></i>','@'+esc(e.nome), c.etiqueta(e.nome))).join('');
   }
   return html;
 }
@@ -1981,8 +1984,8 @@ const cntHTML = n => n ? ' <span class="badge">'+n+'</span>' : '';
 function tarVistasMobileHTML(vista) {
   const c = contagensTarefas();
   const chip = (rota, l, n) => '<span class="chip'+(vista===rota?' sel':'')+'" data-act="nav" data-r="tarefas/'+rota+'">'+l+cntHTML(n)+'</span>';
-  return '<div class="tar-vistas">'+chip('v/inbox','📥 Inbox',c.inbox)+chip('v/hoje','☀️ Hoje',c.hoje)+chip('v/semana','📆 7 dias',c.semana)
-    + '<span class="chip" data-act="tar-projetos-sheet">📁 Projetos</span><span class="chip" data-act="tar-mais-sheet">⋯</span>'+chip('v/feitas','✔️ Feitas',c.feitas)+'</div>';
+  return '<div class="tar-vistas">'+chip('v/inbox','<i class="fa-solid fa-inbox" aria-hidden="true"></i> Inbox',c.inbox)+chip('v/hoje','<i class="fa-solid fa-sun" aria-hidden="true"></i> Hoje',c.hoje)+chip('v/semana','<i class="fa-solid fa-calendar-days" aria-hidden="true"></i> 7 dias',c.semana)
+    + '<span class="chip" data-act="tar-projetos-sheet"><i class="fa-solid fa-folder" aria-hidden="true"></i> Projetos</span><span class="chip" data-act="tar-mais-sheet">⋯</span>'+chip('v/feitas','<i class="fa-solid fa-check" aria-hidden="true"></i> Feitas',c.feitas)+'</div>';
 }
 act('tar-projetos-sheet', () => {
   const c = contagensTarefas();
@@ -2015,23 +2018,23 @@ function vistaHojeHTML() {
   const deHoje = ordenar(pend.filter(gHoje.teste), ordTarefa);
   const backlog = ordenar(pend.filter(gBack.teste), t => t.ordem||0);
   const feitasHoje = T('tarefas').filter(t => t.concluida && (t.concluida_em||'').slice(0,10) === hoje());
-  let html = '<div class="h1">☀️ Hoje <span class="muted" style="font-weight:400;font-size:14px">'+fmtData(hoje(),{semHoje:1})+'</span></div>';
+  let html = '<div class="h1"><i class="fa-solid fa-sun" aria-hidden="true"></i> Hoje <span class="muted" style="font-weight:400;font-size:14px">'+fmtData(hoje(),{semHoje:1})+'</span></div>';
   html += '<div class="card">'+quickAddHTML({def_venc: hoje()})+'</div>';
   if (atrasadas.length) html += '<div class="card pad0"><div class="sec-head" style="padding:12px 14px 4px"><span class="'+gAtr.cls+'">'+gAtr.icone+' '+gAtr.nome+' ('+atrasadas.length+')</span></div><div class="list" style="padding:0 10px 8px">'
     + atrasadas.map(t => taskItemHTML(t, {rollover:true})).join('') + '</div></div>';
   html += '<div class="card pad0"><div class="sec-head" style="padding:12px 14px 4px"><span class="'+gHoje.cls+'">'+gHoje.icone+' '+gHoje.nome+' ('+deHoje.length+')</span></div><div class="list" style="padding:0 10px 8px">'
-    + (deHoje.map(t => taskItemHTML(t)).join('') || '<div class="empty"><span class="em">🌤️</span>Nada para hoje. Adicione acima ou puxe do Backlog.</div>') + '</div></div>';
+    + (deHoje.map(t => taskItemHTML(t)).join('') || '<div class="empty"><span class="em"><i class="fa-solid fa-cloud-sun" aria-hidden="true"></i></span>Nada para hoje. Adicione acima ou puxe do Backlog.</div>') + '</div></div>';
   // Backlog visível aqui também: dar data é o que tira a tarefa de lá (#26)
   if (backlog.length) html += '<details class="help"><summary>'+gBack.icone+' '+gBack.nome+' ('+backlog.length+') <span class="tiny muted">— '+gBack.regra+'</span></summary>'
     + '<div class="list">'+backlog.slice(0, 30).map(t => taskItemHTML(t)).join('')+'</div></details>';
-  if (feitasHoje.length) html += '<details class="help"><summary>✔️ Concluídas hoje ('+feitasHoje.length+')</summary><div class="list">'+feitasHoje.map(t => taskItemHTML(t)).join('')+'</div></details>';
+  if (feitasHoje.length) html += '<details class="help"><summary><i class="fa-solid fa-check" aria-hidden="true"></i> Concluídas hoje ('+feitasHoje.length+')</summary><div class="list">'+feitasHoje.map(t => taskItemHTML(t)).join('')+'</div></details>';
   return html;
 }
 function vistaSemanaHTML() {
-  let html = '<div class="h1">📆 Próximos 7 dias</div><div class="card">'+quickAddHTML({})+'</div><div class="card pad0" style="padding:4px 12px 10px">';
+  let html = '<div class="h1"><i class="fa-solid fa-calendar-days" aria-hidden="true"></i> Próximos 7 dias</div><div class="card">'+quickAddHTML({})+'</div><div class="card pad0" style="padding:4px 12px 10px">';
   const pend = tarefasPendentes();
   const atrasadas = pend.filter(t => t.vencimento && t.vencimento < hoje());
-  if (atrasadas.length) html += '<div class="day-head err">⏰ atrasadas</div><div class="list">'+ordenar(atrasadas, t=>t.vencimento).map(t => taskItemHTML(t, {rollover:true})).join('')+'</div>';
+  if (atrasadas.length) html += '<div class="day-head err"><i class="fa-solid fa-alarm-clock" aria-hidden="true"></i> atrasadas</div><div class="list">'+ordenar(atrasadas, t=>t.vencimento).map(t => taskItemHTML(t, {rollover:true})).join('')+'</div>';
   for (let i = 0; i < 7; i++) {
     const d = addDias(hoje(), i);
     const ts = ordenar(pend.filter(t => t.vencimento === d), ordTarefa);
@@ -2042,23 +2045,23 @@ function vistaSemanaHTML() {
 }
 function vistaInboxHTML() {
   const ts = ordenar(tarefasPendentes().filter(t => !t.projeto_id), t => -(new Date(t.criado_em||0)).getTime());
-  return '<div class="h1">📥 Caixa de entrada</div><div class="card">'+quickAddHTML({})+'</div>'
+  return '<div class="h1"><i class="fa-solid fa-inbox" aria-hidden="true"></i> Caixa de entrada</div><div class="card">'+quickAddHTML({})+'</div>'
     + '<div class="card pad0"><div class="list" style="padding:4px 10px">'
-    + (ts.map(t => taskItemHTML(t)).join('') || '<div class="empty"><span class="em">📭</span>Inbox zerada. Que paz.</div>') + '</div></div>';
+    + (ts.map(t => taskItemHTML(t)).join('') || '<div class="empty"><span class="em"><i class="fa-solid fa-inbox" aria-hidden="true"></i></span>Inbox zerada. Que paz.</div>') + '</div></div>';
 }
 function vistaFeitasHTML() {
   const feitas = ordenar(T('tarefas').filter(t => t.concluida), t => t.concluida_em||'', true).slice(0, 120);
   const aband = T('tarefas').filter(t => t.abandonada && !t.concluida);
-  let html = '<div class="h1">✔️ Concluídas</div><div class="card pad0" style="padding:4px 12px 10px">';
+  let html = '<div class="h1"><i class="fa-solid fa-check" aria-hidden="true"></i> Concluídas</div><div class="card pad0" style="padding:4px 12px 10px">';
   let dia = null;
   for (const t of feitas) {
     const d = (t.concluida_em||'').slice(0,10);
     if (d !== dia) { dia = d; html += '<div class="day-head">'+fmtData(d)+'</div>'; }
     html += taskItemHTML(t);
   }
-  if (!feitas.length) html += '<div class="empty"><span class="em">🏁</span>Nenhuma concluída ainda.</div>';
+  if (!feitas.length) html += '<div class="empty"><span class="em"><i class="fa-solid fa-flag-checkered" aria-hidden="true"></i></span>Nenhuma concluída ainda.</div>';
   html += '</div>';
-  if (aband.length) html += '<details class="help"><summary>🕊️ Abandonadas ('+aband.length+') — decisões legítimas, não falhas</summary><div class="list">'+aband.map(t => taskItemHTML(t)).join('')+'</div></details>';
+  if (aband.length) html += '<details class="help"><summary><i class="fa-solid fa-dove" aria-hidden="true"></i> Abandonadas ('+aband.length+') — decisões legítimas, não falhas</summary><div class="list">'+aband.map(t => taskItemHTML(t)).join('')+'</div></details>';
   return html;
 }
 /* ---- seções padrão do projeto (#24 + #26) ----
@@ -2087,7 +2090,7 @@ function regrasSecoesHTML() {
     + '<div class="list">' + SECOES_PADRAO.map(s => '<div class="item" style="cursor:default">'
       + '<span>'+s.icone+'</span><div class="grow"><div class="ttl '+s.cls+'">'+s.nome+'</div>'
       + '<div class="sub">'+s.regra+'</div></div></div>').join('') + '</div>'
-    + '<p class="tiny muted" style="margin:8px 0 2px">Toda tarefa nova sem data começa no <b>📥 Backlog</b>. '
+    + '<p class="tiny muted" style="margin:8px 0 2px">Toda tarefa nova sem data começa no <b><i class="fa-solid fa-inbox" aria-hidden="true"></i> Backlog</b>. '
     + 'Dar uma data é o que a tira de lá.</p></details>';
 }
 const secaoPadrao = id => SECOES_PADRAO.find(s => s.id === id);
@@ -2099,7 +2102,7 @@ function vistaProjetoHTML(pid) {
   const feitas = todas.filter(t => t.concluida).length;
   const pct = todas.length ? Math.round(feitas/todas.length*100) : 0;
   let html = '<div class="row" style="margin-bottom:6px"><div class="h1" style="flex:1">'+projLabelHTML(p)+'</div>'
-    + '<button class="btn small" data-act="proj-edit" data-id="'+pid+'">✏️</button></div>'
+    + '<button class="btn small" data-act="proj-edit" data-id="'+pid+'"><i class="fa-solid fa-pen" aria-hidden="true"></i></button></div>'
     + '<div class="row" style="margin-bottom:10px">'+areaChipHTML(p.area_id)
     + '<span class="badge'+(p.status==='ativo'?' ok':'')+'">'+esc(p.status||'ativo')+'</span>'
     + (p.prazo?'<span class="badge">até '+fmtData(p.prazo)+'</span>':'')
@@ -2109,7 +2112,7 @@ function vistaProjetoHTML(pid) {
   const pendentes = todas.filter(t => !t.concluida);
   for (const g of SECOES_PADRAO) {
     const ts = ordenar(pendentes.filter(g.teste), t => t.ordem||0);
-    html += '<div class="sec-head collap" data-act="sec-collap"><span class="arr">▼</span> '
+    html += '<div class="sec-head collap" data-act="sec-collap"><span class="arr"><i class="fa-solid fa-caret-down" aria-hidden="true"></i></span> '
       + '<span class="'+g.cls+'">'+g.icone+' '+g.nome+'</span> <span class="badge">'+ts.length+'</span>'
       + '<span class="sp"></span><span class="tiny muted">'+g.regra+'</span></div>'
       + '<div class="card pad0 sec-body" data-secp="'+g.id+'" data-proj="'+pid+'"><div class="list" style="padding:2px 10px;min-height:14px">'
@@ -2117,14 +2120,14 @@ function vistaProjetoHTML(pid) {
          || '<div class="tiny muted" style="padding:9px 6px">nenhuma tarefa aqui</div>') + '</div></div>';
   }
   const conc = todas.filter(t => t.concluida);
-  if (conc.length) html += '<details class="help"><summary>✔️ Concluídas ('+conc.length+')</summary><div class="list">'+conc.slice(0,40).map(t => taskItemHTML(t,{semProjeto:true})).join('')+'</div></details>';
+  if (conc.length) html += '<details class="help"><summary><i class="fa-solid fa-check" aria-hidden="true"></i> Concluídas ('+conc.length+')</summary><div class="list">'+conc.slice(0,40).map(t => taskItemHTML(t,{semProjeto:true})).join('')+'</div></details>';
   return html;
 }
 act('sec-collap', el => { el.classList.toggle('closed'); const body = el.nextElementSibling; if (body) body.style.display = el.classList.contains('closed') ? 'none' : ''; });
 function vistaEtiquetaHTML(nome) {
   const ts = ordenar(tarefasPendentes().filter(t => (t.etiquetas||[]).includes(nome)), ordTarefa);
-  return '<div class="h1">🏷️ @'+esc(nome)+'</div><div class="card pad0"><div class="list" style="padding:4px 10px">'
-    + (ts.map(t => taskItemHTML(t)).join('') || '<div class="empty"><span class="em">🏷️</span>Nenhuma tarefa com esta etiqueta.</div>') + '</div></div>';
+  return '<div class="h1"><i class="fa-solid fa-tag" aria-hidden="true"></i> @'+esc(nome)+'</div><div class="card pad0"><div class="list" style="padding:4px 10px">'
+    + (ts.map(t => taskItemHTML(t)).join('') || '<div class="empty"><span class="em"><i class="fa-solid fa-tag" aria-hidden="true"></i></span>Nenhuma tarefa com esta etiqueta.</div>') + '</div></div>';
 }
 /* ---- filtros salvos ---- */
 function avaliarFiltro(c, t) {
@@ -2146,15 +2149,15 @@ function vistaFiltroHTML(fid) {
   const ts = ordenar(T('tarefas').filter(t => avaliarFiltro(f.criterios, t)), ordTarefa);
   return '<div class="row" style="margin-bottom:8px"><div class="h1" style="flex:1">'+iconeFiltro(f)+' '+esc(f.nome)
     + ' <span class="badge">'+ts.length+'</span></div>'
-    + '<button class="btn small" data-act="filtro-edit" data-id="'+fid+'">✏️ Editar</button></div>'
+    + '<button class="btn small" data-act="filtro-edit" data-id="'+fid+'"><i class="fa-solid fa-pen" aria-hidden="true"></i> Editar</button></div>'
     + '<div class="card pad0"><div class="list" style="padding:4px 10px">'
-    + (ts.map(t => taskItemHTML(t)).join('') || '<div class="empty"><span class="em">🔍</span>Nada bate com este filtro.</div>') + '</div></div>';
+    + (ts.map(t => taskItemHTML(t)).join('') || '<div class="empty"><span class="em"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i></span>Nada bate com este filtro.</div>') + '</div></div>';
 }
 function filtroModal(f) {
   const c = (f && f.criterios) || {};
   const chips = (lista, sels, attr) => lista.map(([v,l]) => '<span class="chip mini'+((sels||[]).includes(v)?' sel':'')+'" data-fl="'+attr+'" data-v="'+esc(v)+'">'+l+'</span>').join('');
   const ic = iconeFiltro(f);
-  modal('<div class="bx-h"><div class="h2">'+(f?'Editar':'Novo')+' filtro</div><button class="iconbtn" data-act="m-close">✕</button></div>'
+  modal('<div class="bx-h"><div class="h2">'+(f?'Editar':'Novo')+' filtro</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + '<div class="frow"><div class="field" style="flex:0 0 92px"><label>Emoji</label>'
     + '<input class="input center" id="fl-icone" value="'+esc(ic)+'" maxlength="4" style="font-size:20px"></div>'
     + '<div class="field" style="flex:1"><label>Nome *</label><input class="input" id="fl-nome" value="'+esc(f?f.nome:'')+'" placeholder="ex.: Urgente do trabalho esta semana" autofocus></div></div>'
@@ -2261,7 +2264,7 @@ function soltarTarefa(antesDeId, secBody) {
 /* ---- FAB: nova tarefa ---- */
 act('qa-tarefa', () => {
   closeModal();
-  modal('<div class="bx-h"><div class="h2">✅ Nova tarefa</div><button class="iconbtn" data-act="m-close">✕</button></div>'
+  modal('<div class="bx-h"><div class="h2"><i class="fa-solid fa-circle-check" aria-hidden="true"></i> Nova tarefa</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + quickAddHTML({ph:'ex.: Reunião sexta 14:30 #trabalho @urgente p1'})
     + '<p class="tiny muted" style="margin:10px 2px 0">Entendo: <kbd>amanhã</kbd> <kbd>sexta 14:30</kbd> <kbd>d30</kbd> (duração) <kbd>a cada 3 dias</kbd> <kbd>dia 15</kbd> <kbd>#projeto</kbd> <kbd>@etiqueta</kbd> <kbd>p1</kbd>–<kbd>p4</kbd></p>'
     + '<div class="bx-foot"><button class="btn primary" data-act="qa-sub-modal">Criar tarefa</button></div>',
@@ -2369,14 +2372,14 @@ function habitoChipsHTML() {
     let extra = '';
     if (h.tipo === 'quantidade') extra = ' ' + fmtNum(reg ? reg.valor : 0) + '/' + fmtNum(h.meta_quantidade||1);
     if (h.tipo === 'semanal') { const s = streakSemanal(h); extra = ' ' + s.estaSemana + '/' + (h.freq_semanal||1) + ' sem.'; }
-    return '<span class="chip'+(feito?' done':'')+'" data-act="hab-marcar" data-id="'+h.id+'">'+h.icone+' '+esc(h.nome)+extra+(h.fonte_auto?' 🔗':'')+'</span>';
+    return '<span class="chip'+(feito?' done':'')+'" data-act="hab-marcar" data-id="'+h.id+'">'+h.icone+' '+esc(h.nome)+extra+(h.fonte_auto?' <i class="fa-solid fa-link" aria-hidden="true"></i>':'')+'</span>';
   }).join('') + '</div>';
 }
 act('hab-marcar', el => {
   const h = byId('habitos', el.dataset.id); if (!h) return;
   if (h.tipo === 'quantidade' && Number(h.meta_quantidade) > 1 && !h.fonte_auto) {
     const reg = regDoDia(h);
-    modal('<div class="bx-h"><div class="h2">'+h.icone+' '+esc(h.nome)+'</div><button class="iconbtn" data-act="m-close">✕</button></div>'
+    modal('<div class="bx-h"><div class="h2">'+h.icone+' '+esc(h.nome)+'</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
       + '<p class="muted small" style="margin-top:0">Hoje: <b>'+fmtNum(reg?reg.valor:0)+'</b> / '+fmtNum(h.meta_quantidade)+' '+esc(h.unidade||'')+'</p>'
       + '<div class="row"><button class="btn big" data-act="hab-qtd" data-id="'+h.id+'" data-d="1">+1</button>'
       + '<button class="btn big" data-act="hab-qtd" data-id="'+h.id+'" data-d="-1">−1</button></div>'
@@ -2405,21 +2408,21 @@ reg('habitos', {
   render: () => {
     const hs = habitosAtivos();
     const arquivados = T('habitos').filter(h => h.ativo === false);
-    let html = '<div class="row" style="margin-bottom:10px"><div class="h1" style="flex:1">🔁 Hábitos</div><button class="btn primary small" data-act="hab-add">+ Hábito</button></div>';
+    let html = '<div class="row" style="margin-bottom:10px"><div class="h1" style="flex:1"><i class="fa-solid fa-repeat" aria-hidden="true"></i> Hábitos</div><button class="btn primary small" data-act="hab-add">+ Hábito</button></div>';
     html += '<div class="card"><div class="h3">Hoje</div>' + (habitoChipsHTML() || '<span class="muted small">Nenhum hábito para hoje.</span>') + '</div>';
     html += hs.map(h => {
       const s = habitoStreak(h);
       const tipoLabel = h.tipo === 'diario' ? 'diário' : h.tipo === 'semanal' ? (h.freq_semanal||1)+'×/semana' : fmtNum(h.meta_quantidade||1)+' '+esc(h.unidade||'')+'/dia';
       const recomeço = s.atual === 0 && s.recorde > 0;
       return '<div class="card"><div class="card-h"><span style="font-size:22px">'+h.icone+'</span>'
-        + '<div style="flex:1"><div class="h2" style="margin:0">'+esc(h.nome)+(h.fonte_auto?' <span class="badge acc">auto 🔗</span>':'')+'</div>'
-        + '<div class="tiny muted">'+tipoLabel+' · '+(areaDe(h.area_id)?areaDe(h.area_id).nome:'sem área')+(h.tolerancia_streak?' · tolerância ✓':'')+'</div></div>'
-        + '<div class="center"><div style="font-size:17px;font-weight:800">'+(s.atual>0?'<span class="fire">🔥</span> '+s.atual:'—')+'</div><div class="tiny muted">recorde '+s.recorde+'</div></div>'
-        + '<button class="iconbtn" data-act="hab-edit" data-id="'+h.id+'">✏️</button></div>'
-        + (recomeço ? '<div class="banner acc" style="margin:4px 0 10px">🌱 Recomeço faz parte. Seu recorde de <b>'+s.recorde+(h.tipo==='semanal'?' semanas':' dias')+'</b> continua seu.</div>' : '')
+        + '<div style="flex:1"><div class="h2" style="margin:0">'+esc(h.nome)+(h.fonte_auto?' <span class="badge acc">auto <i class="fa-solid fa-link" aria-hidden="true"></i></span>':'')+'</div>'
+        + '<div class="tiny muted">'+tipoLabel+' · '+(areaDe(h.area_id)?areaDe(h.area_id).nome:'sem área')+(h.tolerancia_streak?' · tolerância <i class="fa-solid fa-check" aria-hidden="true"></i>':'')+'</div></div>'
+        + '<div class="center"><div style="font-size:17px;font-weight:800">'+(s.atual>0?'<span class="fire"><i class="fa-solid fa-fire" aria-hidden="true"></i></span> '+s.atual:'—')+'</div><div class="tiny muted">recorde '+s.recorde+'</div></div>'
+        + '<button class="iconbtn" data-act="hab-edit" data-id="'+h.id+'"><i class="fa-solid fa-pen" aria-hidden="true"></i></button></div>'
+        + (recomeço ? '<div class="banner acc" style="margin:4px 0 10px"><i class="fa-solid fa-seedling" aria-hidden="true"></i> Recomeço faz parte. Seu recorde de <b>'+s.recorde+(h.tipo==='semanal'?' semanas':' dias')+'</b> continua seu.</div>' : '')
         + heatmapHabito(h) + '</div>';
-    }).join('') || '<div class="card"><div class="empty"><span class="em">🔁</span>Crie seu primeiro hábito — pequeno e fácil de manter.</div></div>';
-    if (arquivados.length) html += '<details class="help"><summary>📦 Arquivados ('+arquivados.length+')</summary><div class="row wrap" style="margin-top:8px">'
+    }).join('') || '<div class="card"><div class="empty"><span class="em"><i class="fa-solid fa-repeat" aria-hidden="true"></i></span>Crie seu primeiro hábito — pequeno e fácil de manter.</div></div>';
+    if (arquivados.length) html += '<details class="help"><summary><i class="fa-solid fa-box" aria-hidden="true"></i> Arquivados ('+arquivados.length+')</summary><div class="row wrap" style="margin-top:8px">'
       + arquivados.map(h => '<span class="chip" data-act="hab-edit" data-id="'+h.id+'">'+h.icone+' '+esc(h.nome)+'</span>').join('') + '</div></details>';
     return html;
   }
@@ -2445,7 +2448,7 @@ act('hab-add', () => editModal({ titulo:'Novo hábito', fields: habFields(), ext
 act('hab-edit', el => {
   const h = byId('habitos', el.dataset.id);
   editModal({ titulo:'Editar hábito', fields: habFields(), vals: h, extra: diasAtivosChips(h.dias_ativos)
-      + '<button type="button" class="btn small'+(h.ativo===false?' ok':'')+'" data-act="hab-arq" data-id="'+h.id+'" style="margin-bottom:10px">'+(h.ativo===false?'▶️ Reativar hábito':'📦 Arquivar hábito (pausa sem perder histórico)')+'</button>',
+      + '<button type="button" class="btn small'+(h.ativo===false?' ok':'')+'" data-act="hab-arq" data-id="'+h.id+'" style="margin-bottom:10px">'+(h.ativo===false?'<i class="fa-solid fa-play" aria-hidden="true"></i> Reativar hábito':'<i class="fa-solid fa-box" aria-hidden="true"></i> Arquivar hábito (pausa sem perder histórico)')+'</button>',
     onSave: v => { v.dias_ativos = $$('#hab-dias .chip.sel').map(c => Number(c.dataset.d)); if (!v.dias_ativos.length) v.dias_ativos = [0,1,2,3,4,5,6];
       v.fonte_auto = v.fonte_auto || null; dbPatch('habitos', h.id, v); render(); },
     onDelete: () => {
@@ -2461,8 +2464,8 @@ act('hab-arq', el => { const h = byId('habitos', el.dataset.id); dbPatch('habito
 /* FAB: hábito */
 act('qa-habito', () => {
   closeModal();
-  modal('<div class="bx-h"><div class="h2">🔁 Marcar hábito</div><button class="btn small" data-act="hab-add-close">+ Novo</button></div>'
-    + (habitoChipsHTML() || '<div class="empty"><span class="em">🔁</span>Nenhum hábito ainda.</div>'));
+  modal('<div class="bx-h"><div class="h2"><i class="fa-solid fa-repeat" aria-hidden="true"></i> Marcar hábito</div><button class="btn small" data-act="hab-add-close">+ Novo</button></div>'
+    + (habitoChipsHTML() || '<div class="empty"><span class="em"><i class="fa-solid fa-repeat" aria-hidden="true"></i></span>Nenhum hábito ainda.</div>'));
 });
 act('hab-add-close', () => { closeModal(); Actions['hab-add'](); });
 /* ════════════════ ETAPA 5 — TELA HOJE v1 (tarefas + hábitos + agenda + timer + capacidade) ════════════════ */
@@ -2490,7 +2493,7 @@ function capacidadeHTML(data) {
   const cls = c.pct > 1 ? 'err' : c.pct > 0.8 ? 'warn' : 'ok';
   return '<div class="card" style="padding:12px 16px"><div class="row" style="margin-bottom:6px">'
     + '<span class="small bold">Capacidade do dia</span><span class="sp"></span>'
-    + '<span class="small '+cls+'">'+fmtMin(c.min)+' de '+fmtMin(c.janela)+(c.pct>1?' — acima do realista ⚠️':'')+'</span></div>'
+    + '<span class="small '+cls+'">'+fmtMin(c.min)+' de '+fmtMin(c.janela)+(c.pct>1?' — acima do realista <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>':'')+'</span></div>'
     + '<div class="bar thick"><i class="'+cls+'" style="width:'+clamp(c.pct*100,2,100)+'%"></i></div>'
     + (c.pct > 1 ? '<div class="tiny warn" style="margin-top:6px">Planejar demais é o caminho do abandono — considere reagendar algo.</div>' : '')
     + '</div>';
@@ -2573,19 +2576,19 @@ const idsNoPlano = () => new Set((planoDia() || {}).ordem || []);
 function hojePlanoHTML() {
   const janela = Math.max(1, Number(getCfg('janela_util', 8))) * 60;
   const p = planoDia();
-  if (!p) return '<div class="card pad0"><div class="sec-head" style="padding:10px 14px 2px">🗓️ Plano do dia</div>'
-    + '<div class="empty" style="padding:18px"><span class="em">🌤️</span>Dia ainda não planejado. Toque em <b>Planejar o dia</b> para montar a lista por prioridade dentro do limite de '+fmtMin(janela)+'.</div></div>';
+  if (!p) return '<div class="card pad0"><div class="sec-head" style="padding:10px 14px 2px"><i class="fa-solid fa-calendar-days" aria-hidden="true"></i> Plano do dia</div>'
+    + '<div class="empty" style="padding:18px"><span class="em"><i class="fa-solid fa-cloud-sun" aria-hidden="true"></i></span>Dia ainda não planejado. Toque em <b>Planejar o dia</b> para montar a lista por prioridade dentro do limite de '+fmtMin(janela)+'.</div></div>';
   const ts = planoTarefas();
   const pend = ts.filter(t => !t.concluida), feitas = ts.filter(t => t.concluida);
   const totMin = sum(pend.map(estMin)), over = totMin > janela;
-  return '<div class="card pad0"><div class="sec-head row" style="padding:10px 14px 2px">🗓️ Plano do dia <span class="badge acc">'+pend.length+'</span>'
-    + '<span class="sp"></span><span class="tiny '+(over?'err':'muted')+'" style="padding-right:12px">⏳ '+fmtMin(totMin)+' / '+fmtMin(janela)+(over?' ⚠️':'')+'</span></div>'
+  return '<div class="card pad0"><div class="sec-head row" style="padding:10px 14px 2px"><i class="fa-solid fa-calendar-days" aria-hidden="true"></i> Plano do dia <span class="badge acc">'+pend.length+'</span>'
+    + '<span class="sp"></span><span class="tiny '+(over?'err':'muted')+'" style="padding-right:12px"><i class="fa-solid fa-hourglass-half" aria-hidden="true"></i> '+fmtMin(totMin)+' / '+fmtMin(janela)+(over?' <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>':'')+'</span></div>'
     + '<div class="list" style="padding:0 10px 8px">'
     + (pend.map(t => taskItemHTML(t, {planRemove:true})).join('')
-       || (ts.length ? '<div class="empty" style="padding:14px"><span class="em">🎉</span>Tudo do plano concluído!</div>'
-                     : '<div class="empty" style="padding:14px"><span class="em">🌤️</span>Plano vazio. Envie tarefas das seções ao lado com ➕ plano, ou refaça o Planejar o dia.</div>'))
+       || (ts.length ? '<div class="empty" style="padding:14px"><span class="em"><i class="fa-solid fa-champagne-glasses" aria-hidden="true"></i></span>Tudo do plano concluído!</div>'
+                     : '<div class="empty" style="padding:14px"><span class="em"><i class="fa-solid fa-cloud-sun" aria-hidden="true"></i></span>Plano vazio. Envie tarefas das seções ao lado com <i class="fa-solid fa-plus" aria-hidden="true"></i> plano, ou refaça o Planejar o dia.</div>'))
     + '</div>'
-    + (feitas.length ? '<details class="help"><summary>✔️ Concluídas ('+feitas.length+')</summary><div class="list">'+feitas.map(t => taskItemHTML(t, {planRemove:true})).join('')+'</div></details>' : '')
+    + (feitas.length ? '<details class="help"><summary><i class="fa-solid fa-check" aria-hidden="true"></i> Concluídas ('+feitas.length+')</summary><div class="list">'+feitas.map(t => taskItemHTML(t, {planRemove:true})).join('')+'</div></details>' : '')
     + '</div>';
 }
 /* Seção 2 — Hoje, fora do plano. */
@@ -2593,7 +2596,7 @@ function hojeForaPlanoHTML() {
   const noPlano = idsNoPlano();
   const fora = tarefasPendentes().filter(t => t.vencimento === hoje() && !noPlano.has(t.id)).sort(ordDia);
   if (!fora.length) return '';
-  return '<div class="card pad0"><div class="sec-head" style="padding:10px 14px 2px">📋 Hoje, fora do plano <span class="muted tiny">'+fora.length+'</span></div>'
+  return '<div class="card pad0"><div class="sec-head" style="padding:10px 14px 2px"><i class="fa-solid fa-clipboard-list" aria-hidden="true"></i> Hoje, fora do plano <span class="muted tiny">'+fora.length+'</span></div>'
     + '<div class="list" style="padding:0 10px 8px">'+fora.map(t => taskItemHTML(t, {planAdd:true})).join('')+'</div></div>';
 }
 /* Seção 3 — Atrasadas (venc. < hoje). Mesmo rótulo/cor da seção padrão do projeto. */
@@ -2651,20 +2654,20 @@ function velocimetroDiaHTML() {
 act('bloco-resumo', el => {
   const b = byId('blocos', el.dataset.id); if (!b) return;
   const ts = tarefasDoBloco(b);
-  modal('<div class="bx-h"><div class="h2">🧱 '+esc(b.titulo)+'</div><button class="btn small" data-act="bloco-edit" data-id="'+b.id+'">Editar</button><button class="iconbtn" data-act="m-close">✕</button></div>'
+  modal('<div class="bx-h"><div class="h2"><i class="fa-solid fa-cubes" aria-hidden="true"></i> '+esc(b.titulo)+'</div><button class="btn small" data-act="bloco-edit" data-id="'+b.id+'">Editar</button><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + '<p class="small muted" style="margin-top:0">'+horaDe(b.inicio)+'–'+horaDe(b.fim)+' · previsto '+fmtMin(blocoPrevistoMin(b))+' · tarefas '+fmtMin(blocoSomaMin(b))+(blocoEsticou(b)?' <span class="warn">(estica)</span>':'')+'</p>'
     + (b.area_id ? '<div class="row wrap" style="gap:6px;margin-bottom:8px">'+areaChipHTML(b.area_id)+'</div>' : '')
     + '<div class="list">'+(ts.length ? ts.map(t => taskItemHTML(t, {blocoMenu:true})).join('') : '<div class="tiny muted" style="padding:8px">Sem tarefas.</div>')+'</div>'
-    + '<div class="bx-foot"><button class="btn danger" data-act="bloco-apagar" data-id="'+b.id+'">🗑️ Apagar bloco</button><span class="sp"></span><button class="btn" data-act="m-close">Fechar</button></div>');
+    + '<div class="bx-foot"><button class="btn danger" data-act="bloco-apagar" data-id="'+b.id+'"><i class="fa-solid fa-trash" aria-hidden="true"></i> Apagar bloco</button><span class="sp"></span><button class="btn" data-act="m-close">Fechar</button></div>');
 });
 act('bloco-apagar', el => confirmBox('Apagar este bloco? As tarefas voltam a ficar soltas (não são apagadas).', () => { apagarBloco(el.dataset.id); closeModal(true); render(); toast('Bloco apagado; tarefas soltas.', {icone:'🗑️'}); }, {perigo:1, sim:'Apagar'}));
 act('task-bloco-menu', el => {
   const t = byId('tarefas', el.dataset.id); if (!t) return;
   const outros = blocosPlano(hoje()).filter(b => b.id !== t.bloco_id && (b.area_id || null) === (t.area_id || null));
-  modal('<div class="bx-h"><div class="h2">Mover "'+esc(t.titulo)+'"</div><button class="iconbtn" data-act="m-close">✕</button></div>'
+  modal('<div class="bx-h"><div class="h2">Mover "'+esc(t.titulo)+'"</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + '<div class="fabmenu">'
-    + (outros.length ? outros.map(b => '<button data-act="task-mover-bloco" data-id="'+t.id+'" data-b="'+b.id+'"><span class="em">🧱</span>'+esc(b.titulo)+' <span class="muted tiny">'+horaDe(b.inicio)+'</span></button>').join('') : '<div class="tiny muted" style="padding:6px">Não há outro bloco hoje.</div>')
-    + '<button data-act="task-tirar-dia" data-id="'+t.id+'"><span class="em">📤</span>Tirar do dia (vira solta)</button>'
+    + (outros.length ? outros.map(b => '<button data-act="task-mover-bloco" data-id="'+t.id+'" data-b="'+b.id+'"><span class="em"><i class="fa-solid fa-cubes" aria-hidden="true"></i></span>'+esc(b.titulo)+' <span class="muted tiny">'+horaDe(b.inicio)+'</span></button>').join('') : '<div class="tiny muted" style="padding:6px">Não há outro bloco hoje.</div>')
+    + '<button data-act="task-tirar-dia" data-id="'+t.id+'"><span class="em"><i class="fa-solid fa-arrow-up-from-bracket" aria-hidden="true"></i></span>Tirar do dia (vira solta)</button>'
     + '</div>');
 });
 act('task-mover-bloco', el => { dbPatch('tarefas', el.dataset.id, { bloco_id: el.dataset.b }); closeModal(); render(); });
@@ -2684,7 +2687,7 @@ function agendaDiaHTML(data) {
     const alt = Math.max(20, (fimMs - iniMs) / 36e5 * PXH - 2);
     const cor = corDoBloco(b); const ts = tarefasDoBloco(b);
     evs += '<div class="tl-ev" data-act="bloco-resumo" data-id="'+b.id+'" style="top:'+top+'px;height:'+alt+'px;background:'+cor+'1f;border-color:'+cor+'66;color:'+cor+'">'
-      + '🧱 '+esc(b.titulo)+'<div class="t">'+hhmm(iniMs)+'–'+hhmm(fimMs)+(esticou?' · esticou':'')+' · '+ts.filter(t=>t.concluida).length+'/'+ts.length+'</div></div>';
+      + '<i class="fa-solid fa-cubes" aria-hidden="true"></i> '+esc(b.titulo)+'<div class="t">'+hhmm(iniMs)+'–'+hhmm(fimMs)+(esticou?' · esticou':'')+' · '+ts.filter(t=>t.concluida).length+'/'+ts.length+'</div></div>';
   }
   // blocos ANTIGOS (1 tarefa / rotina / timer): desenho original; clique = editar
   for (const b of blocosDoDia(data).filter(b => !ehBlocoAgenda(b))) {
@@ -2693,14 +2696,14 @@ function agendaDiaHTML(data) {
     const alt = Math.max(20, (fim - ini) / 36e5 * PXH - 2);
     const cor = corArea(b.area_id);
     evs += '<div class="tl-ev" data-act="bloco-edit" data-id="'+b.id+'" style="top:'+top+'px;height:'+alt+'px;background:'+cor+'1f;border-color:'+cor+'66;color:'+cor+'">'
-      + (b.foco?'🎯 ':'')+esc(b.titulo)+'<div class="t">'+horaDe(b.inicio)+'–'+horaDe(b.fim)+(b.tempo_real_min?' · real '+fmtMin(b.tempo_real_min):'')+'</div></div>';
+      + (b.foco?'<i class="fa-solid fa-bullseye" aria-hidden="true"></i> ':'')+esc(b.titulo)+'<div class="t">'+horaDe(b.inicio)+'–'+horaDe(b.fim)+(b.tempo_real_min?' · real '+fmtMin(b.tempo_real_min):'')+'</div></div>';
   }
   for (const t of tarefasPendentes().filter(t => t.vencimento === data && t.hora)) {
     const [h, m] = t.hora.split(':').map(Number);
     if (h < H_INI) continue;
     const top = (h - H_INI) * PXH + (m||0) * PXH / 60;
     evs += '<div class="tl-task" style="top:'+top+'px" title="tarefa com hora">'
-      + '<span data-act="task-open" data-id="'+t.id+'" style="flex:1">⏰ '+fmtHora(t.hora)+' · '+esc(t.titulo)+'</span>'
+      + '<span data-act="task-open" data-id="'+t.id+'" style="flex:1"><i class="fa-solid fa-alarm-clock" aria-hidden="true"></i> '+fmtHora(t.hora)+' · '+esc(t.titulo)+'</span>'
       + '<button class="iconbtn" data-act="task-to-bloco" data-id="'+t.id+'" title="virar bloco com duração">⤵</button></div>';
   }
   let agora = '';
@@ -2799,7 +2802,7 @@ function timerParar(salvar) {
       modal('<div class="bx-h"><div class="h2">Bloco encerrado</div></div>'
         + '<p>Concluir a tarefa <b>'+esc(tarefa.titulo)+'</b>?</p>'
         + '<div class="bx-foot"><button class="btn ghost" data-act="m-close">Ainda não</button>'
-        + '<button class="btn primary" data-act="timer-concluir-tarefa" data-id="'+tarefa.id+'">✓ Concluir</button></div>');
+        + '<button class="btn primary" data-act="timer-concluir-tarefa" data-id="'+tarefa.id+'"><i class="fa-solid fa-check" aria-hidden="true"></i> Concluir</button></div>');
     }
   } else if (!salvar) toast('Timer descartado.');
   render();
@@ -2809,18 +2812,18 @@ function renderTimerPill() {
   const el = $('#timerpill'); if (!el) return;
   if (!TIMER) { el.style.display = 'none'; el.innerHTML = ''; return; }
   el.style.display = 'block';
-  el.innerHTML = '<div class="pill" data-act="timer-abrir"><span>'+(TIMER.modo==='pomo'?'🍅':TIMER.modo==='foco'?'🎯':'⏱️')+'</span>'
+  el.innerHTML = '<div class="pill" data-act="timer-abrir"><span>'+(TIMER.modo==='pomo'?'<i class="fa-solid fa-apple-whole" aria-hidden="true"></i>':TIMER.modo==='foco'?'<i class="fa-solid fa-bullseye" aria-hidden="true"></i>':'<i class="fa-solid fa-stopwatch" aria-hidden="true"></i>')+'</span>'
     + '<b id="tp-tempo">'+textoTimer()+'</b><span class="lbl">'+esc(TIMER.rotulo)+'</span></div>';
 }
 act('timer-abrir', () => {
   if (!TIMER) return;
-  modal('<div class="bx-h"><div class="h2">'+(TIMER.modo==='pomo'?'🍅 Pomodoro':TIMER.modo==='foco'?'🎯 Foco':'⏱️ Timer')+'</div><button class="iconbtn" data-act="m-close">✕</button></div>'
+  modal('<div class="bx-h"><div class="h2">'+(TIMER.modo==='pomo'?'<i class="fa-solid fa-apple-whole" aria-hidden="true"></i> Pomodoro':TIMER.modo==='foco'?'<i class="fa-solid fa-bullseye" aria-hidden="true"></i> Foco':'<i class="fa-solid fa-stopwatch" aria-hidden="true"></i> Timer')+'</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + '<div class="center" style="margin:8px 0 16px"><div style="font-size:42px;font-weight:800;font-variant-numeric:tabular-nums" id="tm-big">'+textoTimer()+'</div>'
     + '<div class="muted small">'+esc(TIMER.rotulo)+(TIMER.modo==='pomo'?' · ciclo de '+TIMER.alvoFoco+'/'+TIMER.alvoPausa+' min':'')+'</div></div>'
     + '<div class="col">'
-    + '<button class="btn primary big" data-act="timer-stop-salvar">✓ Parar e salvar ('+fmtMin(timerMinTrabalhados())+')</button>'
-    + (TIMER.modo!=='pomo' ? '<button class="btn big" data-act="timer-tela-cheia">🎯 Tela cheia</button>' : '')
-    + '<button class="btn ghost big" data-act="timer-descartar">🗑 Descartar</button></div>');
+    + '<button class="btn primary big" data-act="timer-stop-salvar"><i class="fa-solid fa-check" aria-hidden="true"></i> Parar e salvar ('+fmtMin(timerMinTrabalhados())+')</button>'
+    + (TIMER.modo!=='pomo' ? '<button class="btn big" data-act="timer-tela-cheia"><i class="fa-solid fa-bullseye" aria-hidden="true"></i> Tela cheia</button>' : '')
+    + '<button class="btn ghost big" data-act="timer-descartar"><i class="fa-solid fa-trash" aria-hidden="true"></i> Descartar</button></div>');
 });
 act('timer-stop-salvar', () => { closeModal(); timerParar(true); });
 act('timer-descartar', () => { closeModal(); timerParar(false); });
@@ -2846,10 +2849,10 @@ function desenharFoco() {
   const f = $('#focofull'); if (!f || !TIMER) { fecharFoco(); return; }
   const alvo = (TIMER.alvoMin || (TIMER.modo==='pomo' ? (TIMER.fase==='foco'?TIMER.alvoFoco:TIMER.alvoPausa) : 50)) * 60;
   const el = TIMER.modo==='pomo' ? (Date.now()-TIMER.inicioFase)/1000 : (Date.now()-TIMER.inicio)/1000;
-  f.innerHTML = '<div class="muted small">'+(TIMER.fase==='pausa'?'☕ pausa':'🎯 em foco')+'</div>'
+  f.innerHTML = '<div class="muted small">'+(TIMER.fase==='pausa'?'<i class="fa-solid fa-mug-hot" aria-hidden="true"></i> pausa':'<i class="fa-solid fa-bullseye" aria-hidden="true"></i> em foco')+'</div>'
     + '<div class="ringwrap">'+svgAnel(Math.min(1, el/alvo), {r:108, sw:11, cor: TIMER.fase==='pausa'?'var(--ok)':'var(--acc)'})
     + '<div class="mid"><div class="tm">'+textoTimer()+'</div><div class="muted small" style="max-width:200px">'+esc(TIMER.rotulo)+'</div></div></div>'
-    + '<div class="row"><button class="btn" data-act="foco-sair">Sair</button><button class="btn primary" data-act="timer-stop-salvar">✓ Concluir bloco</button></div>';
+    + '<div class="row"><button class="btn" data-act="foco-sair">Sair</button><button class="btn primary" data-act="timer-stop-salvar"><i class="fa-solid fa-check" aria-hidden="true"></i> Concluir bloco</button></div>';
 }
 act('foco-sair', () => {
   modal('<div class="bx-h"><div class="h2">Sair do foco?</div></div><p class="muted small" style="margin-top:0">Sem punição — mas que tal mais 5 minutos?</p>'
@@ -2877,18 +2880,18 @@ setInterval(() => {
 /* ---- TELA HOJE ---- */
 function timerCardHTML() {
   if (TIMER) {
-    return '<div class="card"><div class="row"><span style="font-size:20px">'+(TIMER.modo==='pomo'?'🍅':TIMER.modo==='foco'?'🎯':'⏱️')+'</span>'
+    return '<div class="card"><div class="row"><span style="font-size:20px">'+(TIMER.modo==='pomo'?'<i class="fa-solid fa-apple-whole" aria-hidden="true"></i>':TIMER.modo==='foco'?'<i class="fa-solid fa-bullseye" aria-hidden="true"></i>':'<i class="fa-solid fa-stopwatch" aria-hidden="true"></i>')+'</span>'
       + '<div class="grow"><b id="tm-big">'+textoTimer()+'</b><div class="tiny muted">'+esc(TIMER.rotulo)+'</div></div>'
-      + '<button class="btn small primary" data-act="timer-stop-salvar">✓ Parar</button>'
-      + '<button class="btn small" data-act="timer-tela-cheia">🎯</button></div></div>';
+      + '<button class="btn small primary" data-act="timer-stop-salvar"><i class="fa-solid fa-check" aria-hidden="true"></i> Parar</button>'
+      + '<button class="btn small" data-act="timer-tela-cheia"><i class="fa-solid fa-bullseye" aria-hidden="true"></i></button></div></div>';
   }
   const tarefasHoje = tarefasPendentes().filter(t => t.vencimento && t.vencimento <= hoje());
   return '<div class="card"><div class="row wrap">'
-    + '<select class="select" id="tm-tarefa" style="flex:1;min-width:150px"><option value="">⏱️ Timer — vincular tarefa (opcional)</option>'
+    + '<select class="select" id="tm-tarefa" style="flex:1;min-width:150px"><option value=""> Timer — vincular tarefa (opcional)</option>'
     + tarefasHoje.map(t => '<option value="'+t.id+'">'+esc(t.titulo)+'</option>').join('') + '</select>'
-    + '<button class="btn" data-act="timer-start" data-m="livre">▶ Livre</button>'
-    + '<button class="btn" data-act="timer-start" data-m="pomo">🍅 Pomodoro</button>'
-    + '<button class="btn" data-act="timer-start" data-m="foco">🎯 Foco</button></div></div>';
+    + '<button class="btn" data-act="timer-start" data-m="livre"><i class="fa-solid fa-play" aria-hidden="true"></i> Livre</button>'
+    + '<button class="btn" data-act="timer-start" data-m="pomo"><i class="fa-solid fa-apple-whole" aria-hidden="true"></i> Pomodoro</button>'
+    + '<button class="btn" data-act="timer-start" data-m="foco"><i class="fa-solid fa-bullseye" aria-hidden="true"></i> Foco</button></div></div>';
 }
 reg('hoje', {
   titulo: 'Hoje',
@@ -2918,7 +2921,7 @@ reg('hoje', {
       + hojeAtrasadasHTML()
       + hojeSemanaHTML()
       + hojeBacklogHTML()
-      + '<div class="card"><div class="h3">🔁 Hábitos de hoje</div>'+(habitoChipsHTML() || '<span class="muted small">Nenhum hábito ativo.</span>')+'</div>'
+      + '<div class="card"><div class="h3"><i class="fa-solid fa-repeat" aria-hidden="true"></i> Hábitos de hoje</div>'+(habitoChipsHTML() || '<span class="muted small">Nenhum hábito ativo.</span>')+'</div>'
       + timerCardHTML() + '</div></div>';
     return html;
   },
@@ -2933,8 +2936,8 @@ function ritualBotoesHTML() {
   // flex-basis + wrap: lado a lado quando cabe, empilhados em telas estreitas
   // (com nowrap no .btn, forçá-los em uma linha só estourava a largura em 320px)
   return '<div class="row wrap" style="margin-bottom:14px">'
-    + '<button class="btn '+(d.planejado?'ok':'primary')+'" data-act="ritual-planejar" style="flex:1 1 150px">'+(d.planejado?'✓ Dia planejado':'▶ Planejar o dia')+'</button>'
-    + '<button class="btn '+(d.encerrado?'ok':'')+'" data-act="ritual-encerrar" style="flex:1 1 150px">'+(d.encerrado?'✓ Dia encerrado':'◼ Encerrar o dia')+'</button></div>';
+    + '<button class="btn '+(d.planejado?'ok':'primary')+'" data-act="ritual-planejar" style="flex:1 1 150px">'+(d.planejado?'<i class="fa-solid fa-check" aria-hidden="true"></i> Dia planejado':'<i class="fa-solid fa-play" aria-hidden="true"></i> Planejar o dia')+'</button>'
+    + '<button class="btn '+(d.encerrado?'ok':'')+'" data-act="ritual-encerrar" style="flex:1 1 150px">'+(d.encerrado?'<i class="fa-solid fa-check" aria-hidden="true"></i> Dia encerrado':'<i class="fa-solid fa-square" aria-hidden="true"></i> Encerrar o dia')+'</button></div>';
 }
 /* ---- Planejar o dia — SELEÇÃO DE PROJETOS + CORTE DE 8h (sem blocos, sem SQL) ----
    Abre com os projetos que têm tarefa para HOJE já marcados. A lista é montada por
@@ -2967,19 +2970,19 @@ function planAtrasadasDraw() {
       + '<span class="check p'+(t.prioridade||4)+(on?' ck':'')+'" style="pointer-events:none"></span>'
       + '<div class="grow"><div class="ttl">'+esc(t.titulo)+'</div><div class="sub">'
       + '<span class="err">'+dias+' dia'+(dias===1?'':'s')+' atrás</span>'
-      + (proj ? ' · '+projLabelHTML(proj) : '') + ' · P'+(t.prioridade||4)+' · ⏳ '+fmtMin(estMin(t))+'</div></div></div>';
+      + (proj ? ' · '+projLabelHTML(proj) : '') + ' · P'+(t.prioridade||4)+' · <i class="fa-solid fa-hourglass-half" aria-hidden="true"></i> '+fmtMin(estMin(t))+'</div></div></div>';
   };
   const escolhidas = A.lista.filter(t => A.sel.has(t.id));
   const soma = sum(escolhidas.map(estMin)), janela = janelaMin();
-  box.innerHTML = '<div class="bx-h"><div class="h2">☀️ 1/2 · Atrasadas</div><button class="iconbtn" data-act="m-close">✕</button></div>'
+  box.innerHTML = '<div class="bx-h"><div class="h2"><i class="fa-solid fa-sun" aria-hidden="true"></i> 1/2 · Atrasadas</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + '<p class="muted small" style="margin-top:0">Antes de montar o dia: <b>quais destas '+A.lista.length+' atrasada'+(A.lista.length===1?'':'s')+' entram hoje?</b> '
     + 'As escolhidas passam a valer como tarefas de hoje e seguem as regras normais do planejamento. As demais continuam atrasadas — dá para decidir depois na tela Hoje.</p>'
     + '<div class="row wrap" style="gap:6px;margin-bottom:8px"><button class="btn small" data-act="plan-atr-todas">Selecionar todas</button>'
     + '<button class="btn small ghost" data-act="plan-atr-nenhuma">Nenhuma</button><span class="sp"></span>'
-    + '<span class="small '+(soma > janela ? 'err' : 'muted')+'">'+escolhidas.length+' escolhida'+(escolhidas.length===1?'':'s')+' · ⏳ '+fmtMin(soma)+'</span></div>'
+    + '<span class="small '+(soma > janela ? 'err' : 'muted')+'">'+escolhidas.length+' escolhida'+(escolhidas.length===1?'':'s')+' · <i class="fa-solid fa-hourglass-half" aria-hidden="true"></i> '+fmtMin(soma)+'</span></div>'
     + '<div class="card pad0"><div class="list" style="padding:0 10px;max-height:46vh;overflow:auto">'+A.lista.map(linha).join('')+'</div></div>'
     + '<div class="bx-foot"><button class="btn ghost" data-act="m-close">Cancelar</button>'
-    + '<button class="btn primary big" data-act="plan-atr-ok">Continuar →</button></div>';
+    + '<button class="btn primary big" data-act="plan-atr-ok">Continuar <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button></div>';
 }
 act('plan-atr-tog', el => { const A = window._planAtr, id = el.dataset.id;
   if (A.sel.has(id)) A.sel.delete(id); else A.sel.add(id); planAtrasadasDraw(); });
@@ -2998,11 +3001,11 @@ function planejarProjetos() {
     || (byId('projetos', a) ? norm(byId('projetos', a).nome) : '').localeCompare(byId('projetos', b) ? norm(byId('projetos', b).nome) : ''));
   const veioDoPasso1 = !!$('#plan-box');   // já existe caixa aberta: reaproveita em vez de empilhar
   if (!chaves.length) {
-    const vazio = '<div class="bx-h"><div class="h2">☀️ Planejar o dia</div><button class="iconbtn" data-act="m-close">✕</button></div>'
-      + '<div class="empty"><span class="em">🌤️</span>Nenhuma tarefa com vencimento hoje.'
+    const vazio = '<div class="bx-h"><div class="h2"><i class="fa-solid fa-sun" aria-hidden="true"></i> Planejar o dia</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
+      + '<div class="empty"><span class="em"><i class="fa-solid fa-cloud-sun" aria-hidden="true"></i></span>Nenhuma tarefa com vencimento hoje.'
       + (A.lista && A.lista.length ? '<br>Você deixou todas as atrasadas de fora — volte e escolha alguma, ou crie tarefas para hoje.' : '<br>Crie tarefas para hoje (ou envie atrasadas/da semana ao plano) e volte aqui.')
       + '</div><div class="bx-foot">'
-      + (A.lista && A.lista.length ? '<button class="btn ghost" data-act="plan-voltar-atr">← Atrasadas</button><span class="sp"></span>' : '')
+      + (A.lista && A.lista.length ? '<button class="btn ghost" data-act="plan-voltar-atr"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Atrasadas</button><span class="sp"></span>' : '')
       + '<button class="btn primary" data-act="m-close">Fechar</button></div>';
     if (veioDoPasso1) $('#plan-box').innerHTML = vazio; else modal(vazio);
     return;
@@ -3028,8 +3031,8 @@ function planDraw() {
   const P = window._plan, janela = janelaMin();
   const chips = P.chaves.map(k => {
     const proj = k === '__none__' ? null : byId('projetos', k); const on = P.sel.has(k);
-    return '<button class="chip mini'+(on?' sel':'')+'" data-act="plan-proj" data-k="'+esc(k)+'">'+(on?'✓ ':'')
-      + (proj ? projLabelHTML(proj) : '📥 Sem projeto')+' <span class="muted tiny">'+P.grupos[k].length+'</span></button>';
+    return '<button class="chip mini'+(on?' sel':'')+'" data-act="plan-proj" data-k="'+esc(k)+'">'+(on?'<i class="fa-solid fa-check" aria-hidden="true"></i> ':'')
+      + (proj ? projLabelHTML(proj) : '<i class="fa-solid fa-inbox" aria-hidden="true"></i> Sem projeto')+' <span class="muted tiny">'+P.grupos[k].length+'</span></button>';
   }).join(' ');
   const tarefas = _planOrdenado();
   const { cut, soma } = _planCorte(tarefas, janela);
@@ -3037,7 +3040,7 @@ function planDraw() {
     return '<div class="item" style="cursor:default;opacity:'+(dentro?1:.5)+'">'
       + '<span class="check p'+(t.prioridade||4)+'" style="pointer-events:none"></span>'
       + '<div class="grow"><div class="ttl">'+esc(t.titulo)+'</div><div class="sub">'
-      + (proj ? projLabelHTML(proj)+' · ' : '') + 'P'+(t.prioridade||4)+' · ⏳ '+fmtMin(estMin(t))+'</div></div></div>'; };
+      + (proj ? projLabelHTML(proj)+' · ' : '') + 'P'+(t.prioridade||4)+' · <i class="fa-solid fa-hourglass-half" aria-hidden="true"></i> '+fmtMin(estMin(t))+'</div></div></div>'; };
   let lista = '';
   tarefas.forEach((t, i) => {
     if (i === cut) lista += '<div class="tiny center" style="padding:7px 6px;color:var(--warn);border-top:1px dashed var(--border)">— limite de '+fmtMin(janela)+' atingido · o que segue fica fora do plano —</div>';
@@ -3046,18 +3049,18 @@ function planDraw() {
   const foraN = tarefas.length - cut, over = soma > janela;
   const A = window._planAtr || { lista: [], sel: new Set() };
   const temPasso1 = !!(A.lista && A.lista.length);
-  box.innerHTML = '<div class="bx-h"><div class="h2">☀️ '+(temPasso1?'2/2 · ':'')+'Planejar o dia</div><button class="iconbtn" data-act="m-close">✕</button></div>'
+  box.innerHTML = '<div class="bx-h"><div class="h2"><i class="fa-solid fa-sun" aria-hidden="true"></i> '+(temPasso1?'2/2 · ':'')+'Planejar o dia</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + (temPasso1 ? '<div class="banner '+(A.sel.size?'acc':'warn')+'">'+(A.sel.size
         ? '⏰ '+A.sel.size+' atrasada'+(A.sel.size===1?'':'s')+' entra'+(A.sel.size===1?'':'m')+' no dia — passam a valer como de hoje ao confirmar.'
         : '⏰ Nenhuma atrasada escolhida — elas continuam atrasadas.')
       + '<span class="sp"></span><button class="btn small ghost" data-act="plan-voltar-atr">rever</button></div>' : '')
-    + '<p class="muted small" style="margin-top:0">Escolha os projetos do dia (todos já vêm marcados). A lista é montada por <b>prioridade da tarefa</b> → menor duração, até o limite de <b>'+fmtMin(janela)+'</b>. O que passar fica <b>fora do plano</b> (mas continua de hoje).</p>'
+    + '<p class="muted small" style="margin-top:0">Escolha os projetos do dia (todos já vêm marcados). A lista é montada por <b>prioridade da tarefa</b> <i class="fa-solid fa-arrow-right" aria-hidden="true"></i> menor duração, até o limite de <b>'+fmtMin(janela)+'</b>. O que passar fica <b>fora do plano</b> (mas continua de hoje).</p>'
     + '<div class="row wrap" style="gap:6px;margin-bottom:10px">'+(chips || '<span class="tiny muted">Nenhum projeto com tarefa hoje.</span>')+'</div>'
     + '<div class="card pad0"><div class="list" style="padding:0 10px;max-height:44vh;overflow:auto">'
-    + (lista || '<div class="empty" style="padding:16px"><span class="em">🌤️</span>Nenhuma tarefa nos projetos escolhidos.</div>')+'</div></div>'
-    + '<div class="row" style="margin:8px 0"><span class="small '+(over?'err':'ok')+'">No plano: '+fmtMin(soma)+' / '+fmtMin(janela)+(over?' — acima do limite ⚠️':'')+'</span>'
+    + (lista || '<div class="empty" style="padding:16px"><span class="em"><i class="fa-solid fa-cloud-sun" aria-hidden="true"></i></span>Nenhuma tarefa nos projetos escolhidos.</div>')+'</div></div>'
+    + '<div class="row" style="margin:8px 0"><span class="small '+(over?'err':'ok')+'">No plano: '+fmtMin(soma)+' / '+fmtMin(janela)+(over?' — acima do limite <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>':'')+'</span>'
     + '<span class="sp"></span>'+(foraN?'<span class="small muted">'+foraN+' fora do plano</span>':'')+'</div>'
-    + '<div class="bx-foot"><button class="btn ghost" data-act="m-close">Cancelar</button><button class="btn primary big" data-act="plan-concluir"'+(cut?'':' disabled')+'>✓ Montar lista do dia</button></div>';
+    + '<div class="bx-foot"><button class="btn ghost" data-act="m-close">Cancelar</button><button class="btn primary big" data-act="plan-concluir"'+(cut?'':' disabled')+'><i class="fa-solid fa-check" aria-hidden="true"></i> Montar lista do dia</button></div>';
 }
 act('plan-proj', el => { const P = window._plan; const k = el.dataset.k; if (P.sel.has(k)) P.sel.delete(k); else P.sel.add(k); planDraw(); });
 act('plan-concluir', () => {
@@ -3110,10 +3113,10 @@ function ritDraw() {
   if (passo === 1) {
     const atras = ordenar(tarefasPendentes().filter(t => t.vencimento && t.vencimento < hoje()), t => t.vencimento);
     if (!atras.length) { window._ritPasso = 2; ritDraw(); return; }
-    box.innerHTML = '<div class="bx-h"><div class="h2">☀️ 1/3 · Tarefas vencidas</div><button class="iconbtn" data-act="m-close">✕</button></div>'
+    box.innerHTML = '<div class="bx-h"><div class="h2"><i class="fa-solid fa-sun" aria-hidden="true"></i> 1/3 · Tarefas vencidas</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
       + '<p class="muted small" style="margin-top:0">Rollover consciente: decida o destino de cada uma. Abandonar é legítimo.</p>'
       + '<div class="list">' + atras.map(t => taskItemHTML(t, {rollover:true})).join('') + '</div>'
-      + '<div class="bx-foot"><button class="btn primary" data-act="rit-prox">Continuar →</button></div>' + dots;
+      + '<div class="bx-foot"><button class="btn primary" data-act="rit-prox">Continuar <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button></div>' + dots;
   } else if (passo === 2) {
     const cap = capacidadeDia();
     const cls = cap.pct > 1 ? 'err' : cap.pct > 0.8 ? 'warn' : 'ok';
@@ -3121,25 +3124,25 @@ function ritDraw() {
     const backlog = ordenar(tarefasPendentes().filter(t => !t.vencimento), t => t.prioridade||4).slice(0, 20);
     const linha = (t, sel) => '<div class="item" data-act="rit-toggle" data-id="'+t.id+'" style="padding:8px 4px">'
       + '<span class="check p'+(t.prioridade||4)+(sel?' ck':'')+'" style="border-radius:6px"></span>'
-      + '<div class="grow"><div class="ttl">'+esc(t.titulo)+'</div><div class="sub">'+(t.estimativa_min?'⏳ '+fmtMin(t.estimativa_min):'sem estimativa')+(t.hora?' · ⏰'+fmtHora(t.hora):'')+'</div></div></div>';
-    box.innerHTML = '<div class="bx-h"><div class="h2">☀️ 2/3 · O que cabe no dia?</div><button class="iconbtn" data-act="m-close">✕</button></div>'
+      + '<div class="grow"><div class="ttl">'+esc(t.titulo)+'</div><div class="sub">'+(t.estimativa_min?'<i class="fa-solid fa-hourglass-half" aria-hidden="true"></i> '+fmtMin(t.estimativa_min):'sem estimativa')+(t.hora?' · <i class="fa-solid fa-alarm-clock" aria-hidden="true"></i>'+fmtHora(t.hora):'')+'</div></div></div>';
+    box.innerHTML = '<div class="bx-h"><div class="h2"><i class="fa-solid fa-sun" aria-hidden="true"></i> 2/3 · O que cabe no dia?</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
       + '<div style="position:sticky;top:-18px;background:var(--card);padding:6px 0;z-index:2"><div class="row" style="margin-bottom:4px"><span class="small bold">Capacidade</span><span class="sp"></span><span class="small '+cls+'">'+fmtMin(cap.min)+' / '+fmtMin(cap.janela)+'</span></div>'
       + '<div class="bar"><i class="'+cls+'" style="width:'+clamp(cap.pct*100,2,100)+'%"></i></div></div>'
       + '<div class="sec-head">Para hoje ('+deHoje.length+') — toque para tirar</div><div class="list">'+(deHoje.map(t => linha(t, true)).join('')||'<span class="tiny muted">nada ainda</span>')+'</div>'
       + '<div class="sec-head">Backlog (sem data) — toque para puxar</div><div class="list">'+(backlog.map(t => linha(t, false)).join('')||'<span class="tiny muted">backlog vazio</span>')+'</div>'
-      + '<div class="bx-foot"><button class="btn primary" data-act="rit-prox">Continuar →</button></div>' + dots;
+      + '<div class="bx-foot"><button class="btn primary" data-act="rit-prox">Continuar <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button></div>' + dots;
   } else {
     const p1s = tarefasPendentes().filter(t => t.vencimento === hoje() && (t.prioridade||4) === 1);
     const comBloco = new Set(blocosDoDia(hoje()).map(b => b.tarefa_id).filter(Boolean));
     const semBloco = p1s.filter(t => !comBloco.has(t.id));
-    box.innerHTML = '<div class="bx-h"><div class="h2">☀️ 3/3 · Blocos para as P1</div><button class="iconbtn" data-act="m-close">✕</button></div>'
+    box.innerHTML = '<div class="bx-h"><div class="h2"><i class="fa-solid fa-sun" aria-hidden="true"></i> 3/3 · Blocos para as P1</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
       + (semBloco.length
         ? '<p class="muted small" style="margin-top:0">Reservar horário para o mais importante multiplica a chance de acontecer.</p><div class="list">'
           + semBloco.map(t => { const slot = proximoSlotLivre(Number(t.estimativa_min)||60);
             return '<div class="item" style="cursor:default"><div class="grow"><div class="ttl">'+esc(t.titulo)+'</div><div class="sub">P1 · '+(t.estimativa_min?fmtMin(t.estimativa_min):'60min')+'</div></div>'
-              + '<button class="btn small primary" data-act="rit-bloco" data-id="'+t.id+'" data-slot="'+slot+'">📅 '+slot.slice(11,16)+'</button></div>'; }).join('') + '</div>'
-        : '<div class="empty"><span class="em">'+(p1s.length?'👏':'🧘')+'</span>'+(p1s.length?'Todas as P1 de hoje já têm bloco na agenda.':'Sem P1 hoje — dia de fluxo.')+'</div>')
-      + '<div class="bx-foot"><button class="btn primary big" data-act="rit-fim">✓ Começar o dia</button></div>' + dots;
+              + '<button class="btn small primary" data-act="rit-bloco" data-id="'+t.id+'" data-slot="'+slot+'"><i class="fa-solid fa-calendar" aria-hidden="true"></i> '+slot.slice(11,16)+'</button></div>'; }).join('') + '</div>'
+        : '<div class="empty"><span class="em">'+(p1s.length?'<i class="fa-solid fa-hands-clapping" aria-hidden="true"></i>':'<i class="fa-solid fa-spa" aria-hidden="true"></i>')+'</span>'+(p1s.length?'Todas as P1 de hoje já têm bloco na agenda.':'Sem P1 hoje — dia de fluxo.')+'</div>')
+      + '<div class="bx-foot"><button class="btn primary big" data-act="rit-fim"><i class="fa-solid fa-check" aria-hidden="true"></i> Começar o dia</button></div>' + dots;
   }
 }
 function proximoSlotLivre(durMin) {
@@ -3185,14 +3188,14 @@ act('ritual-encerrar', () => {
   const minFoco = sum(blocosDoDia(hoje()).filter(b => b.tempo_real_min).map(b => b.tempo_real_min));
   const escala = (nome, val, emojis) => '<div class="field"><label>'+nome+'</label><div class="row">'
     + [1,2,3,4,5].map(n => '<button type="button" class="chip'+(val===n?' sel':'')+'" data-rit-esc="'+nome+'" data-v="'+n+'" style="flex:1;justify-content:center">'+emojis[n-1]+'</button>').join('')+'</div></div>';
-  modal('<div class="bx-h"><div class="h2">🌙 Encerrar o dia</div><button class="iconbtn" data-act="m-close">✕</button></div>'
+  modal('<div class="bx-h"><div class="h2"><i class="fa-solid fa-moon" aria-hidden="true"></i> Encerrar o dia</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + '<div class="row" style="margin-bottom:12px"><div class="kpi" style="flex:1"><div class="l">tarefas</div><div class="v">'+feitas+'</div></div>'
     + '<div class="kpi" style="flex:1"><div class="l">hábitos</div><div class="v">'+habsOk+'</div></div>'
     + '<div class="kpi" style="flex:1"><div class="l">tempo real</div><div class="v" style="font-size:17px">'+fmtMin(minFoco)+'</div></div></div>'
     + escala('Energia', d.energia, ['🪫','😴','😐','🙂','⚡'])
     + escala('Humor', d.humor, ['😞','😕','😐','🙂','😄'])
     + '<div class="field"><label>Nota do dia (opcional)</label><textarea class="textarea" id="rit-nota" rows="2" placeholder="o que vale lembrar de hoje?">'+esc(d.nota||'')+'</textarea></div>'
-    + '<div class="bx-foot"><button class="btn ghost" data-act="m-close">Depois</button><button class="btn primary" data-act="rit-encerrar-save">✓ Fechar o dia</button></div>',
+    + '<div class="bx-foot"><button class="btn ghost" data-act="m-close">Depois</button><button class="btn primary" data-act="rit-encerrar-save"><i class="fa-solid fa-check" aria-hidden="true"></i> Fechar o dia</button></div>',
     { onMount: ov => {
         ov._energia = d.energia || null; ov._humor = d.humor || null;
         ov.addEventListener('click', e => {
@@ -3208,7 +3211,7 @@ act('rit-encerrar-save', el => {
   dbUpsert('dias', { data: hoje(), ...(diaRow()||{}), energia: ov._energia, humor: ov._humor,
     nota: $('#rit-nota').value.trim() || null, encerrado: true });
   closeModal(); render();
-  toast((ov._energia && ov._energia <= 2 ? 'Dia pesado — descansar também é progresso. 🌙' : 'Dia fechado. Até amanhã! 🌙'), {ms:4200});
+  toast((ov._energia && ov._energia <= 2 ? 'Dia pesado — descansar também é progresso. ' : 'Dia fechado. Até amanhã! '), {ms:4200});
 });
 /* ════════════════ ETAPA 7 — MUSCULAÇÃO (registro pós-treino, sem timer de descanso) ════════════════ */
 const GRUPOS_MUSC = ['Peito','Costas','Pernas','Ombros','Bíceps','Tríceps','Core','Glúteos','Panturrilha','Outro'];
@@ -3233,7 +3236,7 @@ act('qa-treino', () => {
   closeModal();
   const pls = ordenar(T('treino_planilhas').filter(p => p.ativo !== false), p => p.ordem||0);
   if (!pls.length) { toast('Crie uma planilha primeiro (página Treino).', {icone:'🏋️'}); nav('treino'); return; }
-  modal('<div class="bx-h"><div class="h2">🏋️ Qual treino você fez?</div><button class="iconbtn" data-act="m-close">✕</button></div><div class="col">'
+  modal('<div class="bx-h"><div class="h2"><i class="fa-solid fa-dumbbell" aria-hidden="true"></i> Qual treino você fez?</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div><div class="col">'
     + pls.map(p => { const ult = ultimaSessao(p.id);
       return '<button class="btn big" data-act="treino-form" data-id="'+p.id+'" style="justify-content:space-between">'
         + '<span>'+esc(p.nome)+'</span><span class="tiny muted">'+(ult ? 'último: '+fmtData(ult.data) : 'nunca feito')+'</span></button>'; }).join('')
@@ -3246,12 +3249,12 @@ act('treino-form', el => {
   const ultRegs = ult ? regsDaSessao(ult.id) : [];
   const refDe = ex => ultRegs.find(r => r.exercicio_id === ex.id) || ultRegs.find(r => r.exercicio_nome === ex.nome);
   closeModal();
-  modal('<div class="bx-h"><div class="h2">🏋️ '+esc(p.nome)+'</div><button class="iconbtn" data-act="m-close">✕</button></div>'
+  modal('<div class="bx-h"><div class="h2"><i class="fa-solid fa-dumbbell" aria-hidden="true"></i> '+esc(p.nome)+'</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + (ult ? '<p class="tiny muted" style="margin-top:0">Valores da última sessão ('+fmtData(ult.data)+') já preenchidos — ajuste só o que mudou.</p>' : '')
     + '<div class="frow"><div class="field"><label>Data</label><input type="date" class="input" id="tr-data" value="'+hoje()+'"></div></div>'
     + exs.map(ex => { const ref = refDe(ex);
       return '<div style="border-top:1px solid var(--border);padding:9px 0" data-ex="'+ex.id+'" data-nome="'+esc(ex.nome)+'">'
-        + '<div class="row" style="margin-bottom:6px"><b class="small">'+esc(ex.nome)+'</b><span class="tiny muted">'+esc(ex.grupo_muscular||'')+' · alvo '+(ex.series_alvo||3)+'×</span>'
+        + '<div class="row" style="margin-bottom:6px"><b class="small">'+esc(ex.nome)+'</b><span class="tiny muted">'+esc(ex.grupo_muscular||'')+' · alvo '+(ex.series_alvo||3)+'<i class="fa-solid fa-xmark" aria-hidden="true"></i></span>'
         + (ex.observacao ? '<span class="tiny muted" title="'+esc(ex.observacao)+'">ℹ️</span>' : '') + '</div>'
         + '<div class="row"><input class="input" type="number" step="any" inputmode="decimal" data-carga placeholder="carga (kg)" value="'+(ref && ref.carga_max != null ? ref.carga_max : '')+'" style="flex:1">'
         + '<input class="input" type="number" inputmode="numeric" data-series placeholder="séries" value="'+(ref && ref.series_feitas != null ? ref.series_feitas : (ex.series_alvo||3))+'" style="width:84px">'
@@ -3259,7 +3262,7 @@ act('treino-form', el => {
     + (exs.length ? '' : '<div class="empty">Esta planilha não tem exercícios — edite-a na página Treino.</div>')
     + '<div class="field" style="margin-top:10px"><label>Nota da sessão</label><input class="input" id="tr-nota" placeholder="como foi?"></div>'
     + '<div class="bx-foot"><button class="btn ghost" data-act="m-close">Cancelar</button>'
-    + '<button class="btn primary big" data-act="treino-salvar" data-pl="'+p.id+'">✓ Salvar treino</button></div>', { wide:true });
+    + '<button class="btn primary big" data-act="treino-salvar" data-pl="'+p.id+'"><i class="fa-solid fa-check" aria-hidden="true"></i> Salvar treino</button></div>', { wide:true });
 });
 act('treino-salvar', el => {
   const ov = el.closest('.overlay');
@@ -3295,10 +3298,10 @@ function treinoResumoHTML() {
   const kmAno = sum(cs.filter(c => anoDe(c.data) === anoAtual).map(c => c.distancia_km));
   const rec = recordesCorrida();
   return '<div class="grid4" style="margin-bottom:14px">'
-    + '<div class="kpi"><div class="l">🏋️ sessões/semana</div><div class="v">'+nSemMusc+'</div><div class="d muted tiny">'+T('treino_sessoes').length+' no total</div></div>'
-    + '<div class="kpi"><div class="l">🏃 km no ano</div><div class="v">'+fmtNum(kmAno,1)+'</div></div>'
-    + '<div class="kpi"><div class="l">🏆 melhor pace</div><div class="v" style="font-size:18px">'+paceFmt(rec.melhorPace)+'</div></div>'
-    + '<div class="kpi"><div class="l">🏆 maior distância</div><div class="v">'+fmtNum(rec.maiorKm,1)+' km</div></div></div>';
+    + '<div class="kpi"><div class="l"><i class="fa-solid fa-dumbbell" aria-hidden="true"></i> sessões/semana</div><div class="v">'+nSemMusc+'</div><div class="d muted tiny">'+T('treino_sessoes').length+' no total</div></div>'
+    + '<div class="kpi"><div class="l"><i class="fa-solid fa-person-running" aria-hidden="true"></i> km no ano</div><div class="v">'+fmtNum(kmAno,1)+'</div></div>'
+    + '<div class="kpi"><div class="l"><i class="fa-solid fa-trophy" aria-hidden="true"></i> melhor pace</div><div class="v" style="font-size:18px">'+paceFmt(rec.melhorPace)+'</div></div>'
+    + '<div class="kpi"><div class="l"><i class="fa-solid fa-trophy" aria-hidden="true"></i> maior distância</div><div class="v">'+fmtNum(rec.maiorKm,1)+' km</div></div></div>';
 }
 
 /* ════════ ALIMENTAÇÃO — seção interna do Treino (MVP) ════════ */
@@ -3325,7 +3328,7 @@ function alimentacaoTabHTML() {
     + refeicoesListaHTML()
     + comprasListaHTML()
     + nutriMediasHTML()
-    + '<details class="help"><summary>🍎 Perfil &amp; metas</summary>'
+    + '<details class="help"><summary><i class="fa-solid fa-apple-whole" aria-hidden="true"></i> Perfil &amp; metas</summary>'
     + '<p class="small muted" style="margin:6px 0 10px">Perfil e metas manuais (sem fórmulas automáticas). As metas de macro são a base das barras de progresso do dia.</p>'
     + '<div id="nutri-metas">' + formHTML(nutriMetaFields, p) + '</div>'
     + '<button class="btn primary" data-act="nutri-metas-save">Salvar perfil e metas</button></details>'
@@ -3363,14 +3366,14 @@ function alimentosListaHTML() {
   const item = a => {
     const m = '⚡'+fmtNum(a.cal||0)+' kcal · P'+fmtNum(a.prot||0)+' C'+fmtNum(a.carb||0)+' G'+fmtNum(a.gord||0);
     return '<div class="item" data-act="alim-edit" data-id="'+a.id+'">'
-      + '<button class="iconbtn" data-act="alim-fav" data-id="'+a.id+'" title="favorito">'+(a.favorito?'⭐':'☆')+'</button>'
+      + '<button class="iconbtn" data-act="alim-fav" data-id="'+a.id+'" title="favorito">'+(a.favorito?'<i class="fa-solid fa-star" aria-hidden="true"></i>':'<i class="fa-solid fa-star" aria-hidden="true"></i>')+'</button>'
       + '<div class="grow"><div class="ttl">'+esc(a.nome)+'</div><div class="sub">'+alimBaseLabel(a.base)
       + (a.base==='unidade' && a.gramas_unidade ? ' ('+fmtNum(a.gramas_unidade)+'g)' : '')+' · '+m+'</div></div></div>';
   };
-  return '<div class="card pad0"><div class="card-h" style="padding:12px 14px 4px"><div class="h2">🥗 Banco de alimentos</div>'
+  return '<div class="card pad0"><div class="card-h" style="padding:12px 14px 4px"><div class="h2"><i class="fa-solid fa-bowl-food" aria-hidden="true"></i> Banco de alimentos</div>'
     + '<button class="btn small primary" data-act="alim-add">+ Alimento</button></div>'
     + (as.length ? '<div class="list" style="padding:0 10px 8px">'+as.map(item).join('')+'</div>'
-        : '<div class="empty" style="padding:18px"><span class="em">🥗</span>Nenhum alimento ainda. Cadastre os que você mais come — os favoritos aparecem no topo.</div>')
+        : '<div class="empty" style="padding:18px"><span class="em"><i class="fa-solid fa-bowl-food" aria-hidden="true"></i></span>Nenhum alimento ainda. Cadastre os que você mais come — os favoritos aparecem no topo.</div>')
     + '</div>';
 }
 act('alim-add', () => editModal({ titulo:'Novo alimento', fields: alimFields(), vals:{ base:'100g' },
@@ -3400,19 +3403,19 @@ function nutriDiaHTML() {
   const p = nutricaoPerfil() || {};
   const regs = registrosDoDia(hoje());
   const t = somaMacros(regs);
-  let html = '<div class="card"><div class="card-h"><div class="h2">📊 Hoje</div><button class="btn small primary" data-act="nutri-add">+ Registrar alimento</button></div>'
+  let html = '<div class="card"><div class="card-h"><div class="h2"><i class="fa-solid fa-chart-column" aria-hidden="true"></i> Hoje</div><button class="btn small primary" data-act="nutri-add">+ Registrar alimento</button></div>'
     + barraNutri('Calorias', t.cal, p.meta_cal, ' kcal')
     + barraNutri('Proteína', t.prot, p.meta_prot, ' g')
     + barraNutri('Carboidrato', t.carb, p.meta_carb, ' g')
     + barraNutri('Gordura', t.gord, p.meta_gord, ' g')
     + (!p.meta_cal && !p.meta_prot ? '<div class="tiny muted" style="margin-top:4px">Defina as metas abaixo para ver o saldo restante.</div>' : '')
     + '</div>';
-  html += '<div class="card pad0"><div class="sec-head" style="padding:12px 14px 4px">🍽️ Registros de hoje ('+regs.length+')</div><div class="list" style="padding:0 10px 8px">'
+  html += '<div class="card pad0"><div class="sec-head" style="padding:12px 14px 4px"><i class="fa-solid fa-utensils" aria-hidden="true"></i> Registros de hoje ('+regs.length+')</div><div class="list" style="padding:0 10px 8px">'
     + (regs.length ? regs.map(r => '<div class="item"><div class="grow"><div class="ttl">'+esc(r.nome||'avulso')
         + (r.qtd ? ' <span class="muted small">'+fmtNum(r.qtd)+(r.unidade==='un'?' un':' g')+'</span>' : '')+'</div>'
-        + '<div class="sub">⚡'+fmtNum(r.cal||0)+' kcal · P'+fmtNum(r.prot||0)+' C'+fmtNum(r.carb||0)+' G'+fmtNum(r.gord||0)+'</div></div>'
-        + '<button class="btn small danger" data-act="nutri-del" data-id="'+r.id+'">✕</button></div>').join('')
-      : '<div class="empty" style="padding:14px"><span class="em">🍽️</span>Nada registrado hoje. Toque em "+ Registrar alimento".</div>')
+        + '<div class="sub"><i class="fa-solid fa-bolt" aria-hidden="true"></i>'+fmtNum(r.cal||0)+' kcal · P'+fmtNum(r.prot||0)+' C'+fmtNum(r.carb||0)+' G'+fmtNum(r.gord||0)+'</div></div>'
+        + '<button class="btn small danger" data-act="nutri-del" data-id="'+r.id+'"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>').join('')
+      : '<div class="empty" style="padding:14px"><span class="em"><i class="fa-solid fa-utensils" aria-hidden="true"></i></span>Nada registrado hoje. Toque em "+ Registrar alimento".</div>')
     + '</div></div>';
   return html;
 }
@@ -3423,10 +3426,10 @@ act('nutri-del', el => { const r = byId('nutricao_registros', el.dataset.id); if
 let _foodTarget = 'dia'; // 'dia' = registra no dia; 'refeicao' = adiciona à refeição em edição
 function abrirPickerAlimento(target) {
   _foodTarget = target || 'dia';
-  modal('<div class="bx-h"><div class="h2">'+(_foodTarget==='refeicao'?'Adicionar à refeição':'Registrar alimento')+'</div><button class="iconbtn" data-act="m-close">✕</button></div>'
+  modal('<div class="bx-h"><div class="h2">'+(_foodTarget==='refeicao'?'Adicionar à refeição':'Registrar alimento')+'</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + '<input class="input" id="nutri-busca" data-inp="nutri-busca" placeholder="buscar alimento…" autocomplete="off">'
     + '<div id="nutri-add-lista" class="list" style="max-height:46vh;overflow:auto;margin-top:8px"></div>'
-    + (_foodTarget==='dia' ? '<div class="bx-foot"><button class="btn" data-act="nutri-min">⚡ Modo mínimo (kcal + proteína)</button></div>' : ''),
+    + (_foodTarget==='dia' ? '<div class="bx-foot"><button class="btn" data-act="nutri-min"><i class="fa-solid fa-bolt" aria-hidden="true"></i> Modo mínimo (kcal + proteína)</button></div>' : ''),
     { onMount: () => nutriAddListaDraw('') });
 }
 act('nutri-add', () => abrirPickerAlimento('dia'));
@@ -3434,13 +3437,13 @@ function nutriAddListaDraw(q) {
   const lista = $('#nutri-add-lista'); if (!lista) return;
   const as = ordenar(T('alimentos').filter(a => !q || norm(a.nome).includes(norm(q))), a => (a.favorito?'0':'1') + norm(a.nome)).slice(0, 50);
   lista.innerHTML = as.length
-    ? as.map(a => '<div class="item" data-act="nutri-pick" data-id="'+a.id+'"><span>'+(a.favorito?'⭐':'🍽️')+'</span><div class="grow"><div class="ttl">'+esc(a.nome)+'</div><div class="sub">'+alimBaseLabel(a.base)+' · ⚡'+fmtNum(a.cal||0)+' P'+fmtNum(a.prot||0)+'</div></div></div>').join('')
+    ? as.map(a => '<div class="item" data-act="nutri-pick" data-id="'+a.id+'"><span>'+(a.favorito?'<i class="fa-solid fa-star" aria-hidden="true"></i>':'<i class="fa-solid fa-utensils" aria-hidden="true"></i>')+'</span><div class="grow"><div class="ttl">'+esc(a.nome)+'</div><div class="sub">'+alimBaseLabel(a.base)+' · <i class="fa-solid fa-bolt" aria-hidden="true"></i>'+fmtNum(a.cal||0)+' P'+fmtNum(a.prot||0)+'</div></div></div>').join('')
     : '<div class="tiny muted" style="padding:8px">Nenhum alimento. Cadastre no Banco de alimentos abaixo.</div>';
 }
 act('nutri-busca', el => nutriAddListaDraw(el.value));
 act('nutri-pick', el => { const a = byId('alimentos', el.dataset.id); if (!a) return;
   const un = a.base === 'unidade' ? 'unidade(s)' : 'gramas';
-  modal('<div class="bx-h"><div class="h2">'+esc(a.nome)+'</div><button class="iconbtn" data-act="m-close">✕</button></div>'
+  modal('<div class="bx-h"><div class="h2">'+esc(a.nome)+'</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + '<div class="field"><label>Quantidade ('+un+')</label><input class="input" id="nutri-qtd" type="number" inputmode="decimal" value="'+(a.base==='unidade'?'1':'100')+'"></div>'
     + '<div id="nutri-prev" class="small muted" style="margin-bottom:6px"></div>'
     + '<div class="bx-foot"><button class="btn ghost" data-act="m-close">Cancelar</button><button class="btn primary" data-act="nutri-add-confirm" data-id="'+a.id+'">Adicionar</button></div>',
@@ -3450,7 +3453,7 @@ act('nutri-pick', el => { const a = byId('alimentos', el.dataset.id); if (!a) re
 });
 act('nutri-add-confirm', el => {
   const a = byId('alimentos', el.dataset.id); const qtd = Number(($('#nutri-qtd')||{}).value) || 0;
-  if (!a || qtd <= 0) { toast('Informe a quantidade.', {icone:'✍️'}); return; }
+  if (!a || qtd <= 0) { toast('Informe a quantidade.', {icone:''}); return; }
   const m = calcMacros(a, qtd);
   const item = { nome:a.nome, alimento_id:a.id, qtd, unidade: a.base==='unidade'?'un':'g', cal:Math.round(m.cal), prot:round1(m.prot), carb:round1(m.carb), gord:round1(m.gord) };
   if (_foodTarget === 'refeicao' && window._refed) { window._refed.itens.push(item); closeModal(true); abrirRefeicao(); return; } // volta ao editor da refeição
@@ -3479,9 +3482,9 @@ function nutriRecorde() {
 }
 function nutriChecklistHTML() {
   const d = nutricaoDiaRow(hoje()) || {};
-  const item = (k, label) => '<span class="chip'+(d[k]?' sel':'')+'" data-act="nutri-check" data-k="'+k+'">'+(d[k]?'✅':'⬜')+' '+label+'</span>';
+  const item = (k, label) => '<span class="chip'+(d[k]?' sel':'')+'" data-act="nutri-check" data-k="'+k+'">'+(d[k]?'<i class="fa-solid fa-circle-check" aria-hidden="true"></i>':'<i class="fa-solid fa-square" aria-hidden="true"></i>')+' '+label+'</span>';
   const streak = nutriStreak(), rec = nutriRecorde();
-  return '<div class="card"><div class="card-h"><div class="h2">✅ Checklist do dia</div><span class="badge ok">🔥 '+streak+' dia'+(streak===1?'':'s')+'</span></div>'
+  return '<div class="card"><div class="card-h"><div class="h2"><i class="fa-solid fa-circle-check" aria-hidden="true"></i> Checklist do dia</div><span class="badge ok"><i class="fa-solid fa-fire" aria-hidden="true"></i> '+streak+' dia'+(streak===1?'':'s')+'</span></div>'
     + '<div class="row wrap" style="gap:8px">'+item('chk_prot','Proteína')+item('chk_agua','Água')+item('chk_treino','Treino')+item('chk_cal','Calorias')+'</div>'
     + (rec > streak ? '<div class="tiny muted" style="margin-top:8px">Recorde: '+rec+' dias seguidos</div>' : '') + '</div>';
 }
@@ -3493,13 +3496,13 @@ const refTipoLabel = v => (REF_TIPOS.find(t => t[0] === v) || ['','• Outro'])[
 function refeicoesListaHTML() {
   const rs = ordenar(T('nutricao_refeicoes'), r => (r.favorito ? '0' : '1') + norm(r.nome));
   const linha = r => { const tot = somaMacros(r.itens || []);
-    return '<div class="item"><button class="iconbtn" data-act="refeicao-fav" data-id="'+r.id+'" title="favorita">'+(r.favorito?'⭐':'☆')+'</button>'
+    return '<div class="item"><button class="iconbtn" data-act="refeicao-fav" data-id="'+r.id+'" title="favorita">'+(r.favorito?'<i class="fa-solid fa-star" aria-hidden="true"></i>':'<i class="fa-solid fa-star" aria-hidden="true"></i>')+'</button>'
       + '<div class="grow" data-act="refeicao-edit" data-id="'+r.id+'"><div class="ttl">'+esc(r.nome)+' <span class="muted small">'+refTipoLabel(r.tipo)+(r.horario?' · '+esc(r.horario):'')+'</span></div>'
-      + '<div class="sub">'+(r.itens||[]).length+' itens · ⚡'+Math.round(tot.cal)+' kcal · P'+round1(tot.prot)+' C'+round1(tot.carb)+' G'+round1(tot.gord)+'</div></div>'
+      + '<div class="sub">'+(r.itens||[]).length+' itens · <i class="fa-solid fa-bolt" aria-hidden="true"></i>'+Math.round(tot.cal)+' kcal · P'+round1(tot.prot)+' C'+round1(tot.carb)+' G'+round1(tot.gord)+'</div></div>'
       + '<button class="btn small primary" data-act="refeicao-log" data-id="'+r.id+'">+ hoje</button></div>'; };
-  return '<div class="card pad0"><div class="card-h" style="padding:12px 14px 4px"><div class="h2">🍱 Minhas refeições</div><button class="btn small primary" data-act="refeicao-nova">+ Refeição</button></div>'
+  return '<div class="card pad0"><div class="card-h" style="padding:12px 14px 4px"><div class="h2"><i class="fa-solid fa-bowl-rice" aria-hidden="true"></i> Minhas refeições</div><button class="btn small primary" data-act="refeicao-nova">+ Refeição</button></div>'
     + (rs.length ? '<div class="list" style="padding:0 10px 8px">'+rs.map(linha).join('')+'</div>'
-        : '<div class="empty" style="padding:18px"><span class="em">🍱</span>Monte refeições prontas (ex.: "Café padrão") e registre o dia em 1 toque.</div>')
+        : '<div class="empty" style="padding:18px"><span class="em"><i class="fa-solid fa-bowl-rice" aria-hidden="true"></i></span>Monte refeições prontas (ex.: "Café padrão") e registre o dia em 1 toque.</div>')
     + '</div>';
 }
 act('refeicao-log', el => { const r = byId('nutricao_refeicoes', el.dataset.id); if (!r) return;
@@ -3516,14 +3519,14 @@ function abrirRefeicao(id) {
     window._refed = r ? { id:r.id, nome:r.nome, tipo:r.tipo||'outro', horario:r.horario||'', favorito:!!r.favorito, itens:(r.itens||[]).map(x => ({...x})) } : null; }
   if (!window._refed) window._refed = { id:null, nome:'', tipo:'almoco', horario:'', favorito:false, itens:[] };
   const R = window._refed, tot = somaMacros(R.itens);
-  modal('<div class="bx-h"><div class="h2">'+(R.id?'Editar refeição':'Nova refeição')+'</div><button class="iconbtn" data-act="m-close">✕</button></div>'
+  modal('<div class="bx-h"><div class="h2">'+(R.id?'Editar refeição':'Nova refeição')+'</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + '<div class="field"><label>Nome</label><input class="input" id="refed-nome" value="'+esc(R.nome||'')+'" placeholder="ex.: Café padrão"></div>'
     + '<div class="frow"><div class="field"><label>Tipo</label><select class="select" id="refed-tipo">'+REF_TIPOS.map(([v,l]) => '<option value="'+v+'"'+(v===R.tipo?' selected':'')+'>'+l+'</option>').join('')+'</select></div>'
     + '<div class="field"><label>Horário sugerido</label><input class="input" id="refed-hora" type="time" value="'+esc(R.horario||'')+'"></div></div>'
-    + '<label class="checkline"><input type="checkbox" id="refed-fav"'+(R.favorito?' checked':'')+'> ⭐ Favorita</label>'
-    + '<div class="sec-head">Itens · ⚡'+Math.round(tot.cal)+' kcal · P'+round1(tot.prot)+' C'+round1(tot.carb)+' G'+round1(tot.gord)+'</div>'
-    + '<div class="list">'+(R.itens.length ? R.itens.map((it,i) => '<div class="item"><div class="grow"><div class="ttl">'+esc(it.nome)+' <span class="muted small">'+fmtNum(it.qtd)+(it.unidade==='un'?' un':' g')+'</span></div><div class="sub">⚡'+fmtNum(it.cal||0)+' · P'+fmtNum(it.prot||0)+'</div></div><button class="btn small danger" data-act="refed-rm" data-i="'+i+'">✕</button></div>').join('') : '<div class="tiny muted" style="padding:6px">Sem itens. Adicione abaixo.</div>')+'</div>'
-    + '<div class="row" style="margin-top:6px"><button class="btn" data-act="refed-add-food">➕ Adicionar alimento</button></div>'
+    + '<label class="checkline"><input type="checkbox" id="refed-fav"'+(R.favorito?' checked':'')+'> <i class="fa-solid fa-star" aria-hidden="true"></i> Favorita</label>'
+    + '<div class="sec-head">Itens · <i class="fa-solid fa-bolt" aria-hidden="true"></i>'+Math.round(tot.cal)+' kcal · P'+round1(tot.prot)+' C'+round1(tot.carb)+' G'+round1(tot.gord)+'</div>'
+    + '<div class="list">'+(R.itens.length ? R.itens.map((it,i) => '<div class="item"><div class="grow"><div class="ttl">'+esc(it.nome)+' <span class="muted small">'+fmtNum(it.qtd)+(it.unidade==='un'?' un':' g')+'</span></div><div class="sub"><i class="fa-solid fa-bolt" aria-hidden="true"></i>'+fmtNum(it.cal||0)+' · P'+fmtNum(it.prot||0)+'</div></div><button class="btn small danger" data-act="refed-rm" data-i="'+i+'"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>').join('') : '<div class="tiny muted" style="padding:6px">Sem itens. Adicione abaixo.</div>')+'</div>'
+    + '<div class="row" style="margin-top:6px"><button class="btn" data-act="refed-add-food"><i class="fa-solid fa-plus" aria-hidden="true"></i> Adicionar alimento</button></div>'
     + '<div class="bx-foot">'+(R.id?'<button class="btn danger" data-act="refed-del" data-id="'+R.id+'">Excluir</button><span class="sp"></span>':'')
     + '<button class="btn ghost" data-act="m-close">Cancelar</button><button class="btn primary" data-act="refed-save">Salvar refeição</button></div>');
 }
@@ -3543,7 +3546,7 @@ const comprasState = () => getCfg('nutri_compras', { periodo:'semanal', itens:[]
 function comprasListaHTML() {
   const st = comprasState(), itens = st.itens || [];
   let body;
-  if (!itens.length) body = '<div class="empty" style="padding:18px"><span class="em">🛒</span>Gere a lista a partir das suas refeições (escolha quantas vezes vai comer cada uma no período).</div>';
+  if (!itens.length) body = '<div class="empty" style="padding:18px"><span class="em"><i class="fa-solid fa-cart-shopping" aria-hidden="true"></i></span>Gere a lista a partir das suas refeições (escolha quantas vezes vai comer cada uma no período).</div>';
   else {
     const porCat = {}; itens.forEach((it, idx) => { (porCat[it.categoria] = porCat[it.categoria] || []).push({ ...it, idx }); });
     body = ALIM_CATS.map(c => c[0]).filter(c => porCat[c]).map(c =>
@@ -3553,7 +3556,7 @@ function comprasListaHTML() {
     ).join('');
   }
   const comprados = itens.filter(i => i.comprado).length;
-  return '<div class="card"><div class="card-h"><div class="h2">🛒 Lista de compras'+(itens.length?' <span class="muted small">('+comprados+'/'+itens.length+')</span>':'')+'</div>'
+  return '<div class="card"><div class="card-h"><div class="h2"><i class="fa-solid fa-cart-shopping" aria-hidden="true"></i> Lista de compras'+(itens.length?' <span class="muted small">('+comprados+'/'+itens.length+')</span>':'')+'</div>'
     + '<div class="row" style="gap:6px"><button class="btn small primary" data-act="compras-gerar">Gerar</button>'+(itens.length?'<button class="btn small" data-act="compras-limpar">Limpar</button>':'')+'</div></div>'
     + (itens.length ? '<div class="tiny muted" style="margin:-4px 0 8px">Período: '+(PERIODOS.find(p=>p[0]===st.periodo)||['','Semanal'])[1]+'</div>' : '')
     + body + '</div>';
@@ -3562,7 +3565,7 @@ act('compras-gerar', () => {
   const rs = ordenar(T('nutricao_refeicoes'), r => (r.favorito?'0':'1') + norm(r.nome));
   if (!rs.length) { toast('Crie refeições primeiro para gerar a lista.', {icone:'🍱'}); return; }
   const cur = comprasState();
-  modal('<div class="bx-h"><div class="h2">Gerar lista de compras</div><button class="iconbtn" data-act="m-close">✕</button></div>'
+  modal('<div class="bx-h"><div class="h2">Gerar lista de compras</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + '<div class="field"><label>Período</label><select class="select" id="compras-periodo">'+PERIODOS.map(([v,l]) => '<option value="'+v+'"'+(v===cur.periodo?' selected':'')+'>'+l+'</option>').join('')+'</select></div>'
     + '<p class="small muted" style="margin:4px 0">Quantas vezes vai comer cada refeição no período:</p>'
     + '<div class="list" style="max-height:42vh;overflow:auto">'+rs.map(r => '<div class="item"><div class="grow"><div class="ttl">'+esc(r.nome)+' <span class="muted small">'+refTipoLabel(r.tipo)+'</span></div><div class="sub">'+(r.itens||[]).length+' itens</div></div><input class="input" type="number" min="0" inputmode="numeric" value="0" data-compras-ref="'+r.id+'" style="width:64px"></div>').join('')+'</div>'
@@ -3601,7 +3604,7 @@ function nutriMediasHTML() {
   for (const d of dias14) { const t = porDia(d); if (t.cal > 0) { comReg++; if (p.meta_cal && t.cal <= Number(p.meta_cal)) naMeta++; } }
   const pctMeta = comReg ? Math.round(naMeta / comReg * 100) : 0;
   const barras = dias14.slice().reverse().map(d => ({ x: fmtDataCurta(d), y: Math.round(porDia(d).cal) }));
-  return '<details class="help"><summary>📈 Relatórios</summary>'
+  return '<details class="help"><summary><i class="fa-solid fa-chart-line" aria-hidden="true"></i> Relatórios</summary>'
     + '<div class="grid2" style="margin:8px 0"><div class="kpi"><div class="l">média kcal/dia (7d)</div><div class="v">'+fmtNum(med('cal'),0)+'</div></div>'
     + '<div class="kpi"><div class="l">média proteína/dia (7d)</div><div class="v">'+fmtNum(med('prot'),0)+' g</div></div></div>'
     + '<div class="row wrap" style="gap:6px;margin-bottom:8px"><span class="badge">carbo méd '+fmtNum(med('carb'),0)+'g</span><span class="badge">gordura méd '+fmtNum(med('gord'),0)+'g</span>'
@@ -3613,12 +3616,12 @@ reg('treino', {
   titulo: 'Treino',
   render: (params) => {
     const aba = params[0] === 'corrida' ? 'corrida' : params[0] === 'corpo' ? 'corpo' : params[0] === 'alimentacao' ? 'alimentacao' : 'musc';
-    const seg = '<div class="h1" style="margin-bottom:10px">🏋️ Treino</div>'
+    const seg = '<div class="h1" style="margin-bottom:10px"><i class="fa-solid fa-dumbbell" aria-hidden="true"></i> Treino</div>'
       + '<div class="seg" style="margin-bottom:12px;max-width:560px;flex-wrap:wrap">'
-      + '<button class="seg-b'+(aba==='musc'?' on':'')+'" data-act="nav" data-r="treino">🏋️ Musculação</button>'
-      + '<button class="seg-b'+(aba==='corrida'?' on':'')+'" data-act="nav" data-r="treino/corrida">🏃 Corrida</button>'
-      + '<button class="seg-b'+(aba==='corpo'?' on':'')+'" data-act="nav" data-r="treino/corpo">📏 Corpo</button>'
-      + '<button class="seg-b'+(aba==='alimentacao'?' on':'')+'" data-act="nav" data-r="treino/alimentacao">🍎 Alimentação</button></div>';
+      + '<button class="seg-b'+(aba==='musc'?' on':'')+'" data-act="nav" data-r="treino"><i class="fa-solid fa-dumbbell" aria-hidden="true"></i> Musculação</button>'
+      + '<button class="seg-b'+(aba==='corrida'?' on':'')+'" data-act="nav" data-r="treino/corrida"><i class="fa-solid fa-person-running" aria-hidden="true"></i> Corrida</button>'
+      + '<button class="seg-b'+(aba==='corpo'?' on':'')+'" data-act="nav" data-r="treino/corpo"><i class="fa-solid fa-ruler" aria-hidden="true"></i> Corpo</button>'
+      + '<button class="seg-b'+(aba==='alimentacao'?' on':'')+'" data-act="nav" data-r="treino/alimentacao"><i class="fa-solid fa-apple-whole" aria-hidden="true"></i> Alimentação</button></div>';
     if (aba === 'alimentacao') return seg + alimentacaoTabHTML();
     const tabs = seg + treinoResumoHTML();
     if (aba === 'corrida') return tabs + corridaTabHTML();
@@ -3632,7 +3635,7 @@ reg('treino', {
     html += '<div class="grid2">' + ordenar(T('treino_planilhas').filter(p => p.ativo !== false), p => p.ordem||0).map(p => {
       const exs = exsDaPlanilha(p.id); const ult = ultimaSessao(p.id);
       const n = T('treino_sessoes').filter(s => s.planilha_id === p.id).length;
-      return '<div class="card"><div class="card-h"><div class="h2">'+esc(p.nome)+'</div><button class="iconbtn" data-act="planilha-edit" data-id="'+p.id+'">✏️</button></div>'
+      return '<div class="card"><div class="card-h"><div class="h2">'+esc(p.nome)+'</div><button class="iconbtn" data-act="planilha-edit" data-id="'+p.id+'"><i class="fa-solid fa-pen" aria-hidden="true"></i></button></div>'
         + '<div class="tiny muted" style="margin-bottom:8px">'+exs.length+' exercícios · '+n+' sessões · '+(ult?'último '+fmtData(ult.data):'nunca feito')+'</div>'
         + '<div class="tiny muted" style="margin-bottom:10px">'+exs.slice(0,5).map(e => esc(e.nome)).join(' · ')+(exs.length>5?' …':'')+'</div>'
         + '<button class="btn small primary" data-act="treino-form" data-id="'+p.id+'">Registrar este treino</button></div>';
@@ -3646,12 +3649,12 @@ reg('treino', {
       const max = Math.max(...regs.map(r => Number(r.carga_max)), 0);
       const ult = serie.length ? serie[serie.length-1].y : 0;
       const reps = repsPadrao();
-      html += '<div class="card"><div class="card-h"><div class="h2">📈 Evolução de carga</div>'
+      html += '<div class="card"><div class="card-h"><div class="h2"><i class="fa-solid fa-chart-line" aria-hidden="true"></i> Evolução de carga</div>'
         + '<select class="select" style="max-width:230px" data-chg="treino-ex-sel">'+exNomes.map(n => '<option'+(n===exSel?' selected':'')+'>'+esc(n)+'</option>').join('')+'</select></div>'
         + svgLinha(serie, { fmt: v => fmtNum(v,1)+'kg' })
         + '<div class="row wrap" style="margin-top:10px">'
         + '<span class="badge acc">carga atual '+fmtNum(ult,1)+'kg</span>'
-        + '<span class="badge warn">🏆 recorde '+fmtNum(max,1)+'kg</span>'
+        + '<span class="badge warn"><i class="fa-solid fa-trophy" aria-hidden="true"></i> recorde '+fmtNum(max,1)+'kg</span>'
         + '<span class="badge">1RM estimado (Epley, '+reps+' reps): <b>'+fmtNum(epley(ult, reps),1)+'kg</b></span>'
         + '</div><div class="tiny muted" style="margin-top:6px">1RM é estimativa de referência, nunca prescrição. Ajuste as repetições padrão em Config.</div></div>';
     }
@@ -3660,20 +3663,20 @@ reg('treino', {
     if (ultimas.length) {
       const reps = repsPadrao();
       const vol = ultimas.map(s => ({ x: fmtDataCurta(s.data), y: Math.round(sum(regsDaSessao(s.id).map(r => (Number(r.carga_max)||0) * (Number(r.series_feitas)||0) * reps)) / 1000) }));
-      html += '<div class="card"><div class="h2">🔢 Volume aproximado por sessão <span class="tiny muted">(t = carga×séries×'+reps+' reps)</span></div>'
+      html += '<div class="card"><div class="h2"><i class="fa-solid fa-hashtag" aria-hidden="true"></i> Volume aproximado por sessão <span class="tiny muted">(t = carga×séries×'+reps+' reps)</span></div>'
         + svgBarras(vol, { fmt: v => v+'t' }) + '</div>';
     }
     // frequência
     const porDia = {}; sessoes.forEach(s => porDia[s.data] = (porDia[s.data]||0) + 1);
     const nSem = T('treino_sessoes').filter(s => s.data >= inicioSemana(hoje())).length;
-    html += '<div class="card"><div class="card-h"><div class="h2">📅 Frequência</div><span class="badge ok">'+nSem+' nesta semana</span><span class="badge">'+sessoes.length+' no total</span></div>'
+    html += '<div class="card"><div class="card-h"><div class="h2"><i class="fa-solid fa-calendar" aria-hidden="true"></i> Frequência</div><span class="badge ok">'+nSem+' nesta semana</span><span class="badge">'+sessoes.length+' no total</span></div>'
       + heatmapHTML(porDia, 119, v => v ? 4 : 0) + '</div>';
     // histórico
     html += '<div class="card pad0"><div class="sec-head" style="padding:12px 14px 4px">Histórico</div><div class="list" style="padding:0 10px 8px">'
       + (sessoes.slice(0, 30).map(s => { const pl = byId('treino_planilhas', s.planilha_id);
-        return '<div class="item" data-act="sessao-abrir" data-id="'+s.id+'"><span>🏋️</span><div class="grow"><div class="ttl">'+esc(pl?pl.nome:'Treino')+'</div>'
+        return '<div class="item" data-act="sessao-abrir" data-id="'+s.id+'"><span><i class="fa-solid fa-dumbbell" aria-hidden="true"></i></span><div class="grow"><div class="ttl">'+esc(pl?pl.nome:'Treino')+'</div>'
           + '<div class="sub">'+fmtData(s.data)+' · '+regsDaSessao(s.id).length+' exercícios'+(s.nota?' · '+esc(s.nota):'')+'</div></div></div>'; }).join('')
-      || '<div class="empty"><span class="em">🏋️</span>Nenhum treino ainda. Registrar leva ~1 minuto.</div>') + '</div></div>';
+      || '<div class="empty"><span class="em"><i class="fa-solid fa-dumbbell" aria-hidden="true"></i></span>Nenhum treino ainda. Registrar leva ~1 minuto.</div>') + '</div></div>';
     return html;
   }
 });
@@ -3682,7 +3685,7 @@ act('sessao-abrir', el => {
   const s = byId('treino_sessoes', el.dataset.id); if (!s) return;
   const pl = byId('treino_planilhas', s.planilha_id);
   const regs = regsDaSessao(s.id);
-  modal('<div class="bx-h"><div class="h2">🏋️ '+esc(pl?pl.nome:'Treino')+'</div><button class="iconbtn" data-act="m-close">✕</button></div>'
+  modal('<div class="bx-h"><div class="h2"><i class="fa-solid fa-dumbbell" aria-hidden="true"></i> '+esc(pl?pl.nome:'Treino')+'</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + '<p class="muted small" style="margin-top:0">'+fmtData(s.data)+(s.nota?' · '+esc(s.nota):'')+'</p>'
     + '<table class="tbl"><tr><th>Exercício</th><th class="num">Carga</th><th class="num">Séries</th></tr>'
     + regs.map(r => '<tr><td>'+esc(r.exercicio_nome)+(r.observacao?'<div class="tiny muted">'+esc(r.observacao)+'</div>':'')+'</td>'
@@ -3706,14 +3709,14 @@ act('planilha-add', () => editModal({ titulo:'Nova planilha', fields:[{k:'nome',
 act('planilha-edit', el => {
   const p = byId('treino_planilhas', el.dataset.id); if (!p) return;
   const exs = exsDaPlanilha(p.id);
-  modal('<div class="bx-h"><div class="h2">✏️ '+esc(p.nome)+'</div><button class="iconbtn" data-act="m-close">✕</button></div>'
+  modal('<div class="bx-h"><div class="h2"><i class="fa-solid fa-pen" aria-hidden="true"></i> '+esc(p.nome)+'</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + '<div class="field"><label>Nome</label><input class="input" id="pl-nome" value="'+esc(p.nome)+'"></div>'
     + '<div class="field"><label>Exercícios (em ordem)</label><div class="list">'
     + exs.map((ex, i) => '<div class="item" style="cursor:default"><div class="grow"><div class="ttl">'+esc(ex.nome)+'</div>'
-      + '<div class="sub">'+esc(ex.grupo_muscular||'')+' · '+(ex.series_alvo||3)+'× '+(ex.observacao?' · '+esc(ex.observacao):'')+'</div></div>'
-      + '<button class="iconbtn" data-act="ex-move" data-id="'+ex.id+'" data-d="-1"'+(i===0?' disabled':'')+'>↑</button>'
-      + '<button class="iconbtn" data-act="ex-move" data-id="'+ex.id+'" data-d="1"'+(i===exs.length-1?' disabled':'')+'>↓</button>'
-      + '<button class="iconbtn" data-act="ex-edit" data-id="'+ex.id+'">✏️</button></div>').join('')
+      + '<div class="sub">'+esc(ex.grupo_muscular||'')+' · '+(ex.series_alvo||3)+'<i class="fa-solid fa-xmark" aria-hidden="true"></i> '+(ex.observacao?' · '+esc(ex.observacao):'')+'</div></div>'
+      + '<button class="iconbtn" data-act="ex-move" data-id="'+ex.id+'" data-d="-1"'+(i===0?' disabled':'')+'><i class="fa-solid fa-arrow-up" aria-hidden="true"></i></button>'
+      + '<button class="iconbtn" data-act="ex-move" data-id="'+ex.id+'" data-d="1"'+(i===exs.length-1?' disabled':'')+'><i class="fa-solid fa-arrow-down" aria-hidden="true"></i></button>'
+      + '<button class="iconbtn" data-act="ex-edit" data-id="'+ex.id+'"><i class="fa-solid fa-pen" aria-hidden="true"></i></button></div>').join('')
     + (exs.length ? '' : '<span class="muted tiny">nenhum exercício</span>') + '</div></div>'
     + '<button class="btn small" data-act="ex-add" data-pl="'+p.id+'">+ Exercício</button>'
     + '<div class="bx-foot"><button class="btn danger" data-act="planilha-del" data-id="'+p.id+'">Excluir</button><span class="sp"></span>'
@@ -3758,7 +3761,7 @@ const TIPOS_CORRIDA = ['leve','longo','intervalado','ritmo','prova','outro'];
 
 act('qa-corrida', () => {
   closeModal();
-  modal('<div class="bx-h"><div class="h2">🏃 Registrar corrida</div><button class="iconbtn" data-act="m-close">✕</button></div>'
+  modal('<div class="bx-h"><div class="h2"><i class="fa-solid fa-person-running" aria-hidden="true"></i> Registrar corrida</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + '<div class="frow"><div class="field"><label>Distância (km) *</label><input class="input" id="cr-km" type="number" step="any" inputmode="decimal" data-inp="cr-pace" autofocus></div>'
     + '<div class="field"><label>Tempo (mm:ss ou hh:mm:ss) *</label><input class="input" id="cr-tempo" placeholder="52:30" data-inp="cr-pace"></div></div>'
     + '<div class="banner acc" id="cr-pace-out" style="margin-bottom:12px">Pace: —</div>'
@@ -3766,7 +3769,7 @@ act('qa-corrida', () => {
     + '<div class="field"><label>Tipo</label><select class="select" id="cr-tipo">'+TIPOS_CORRIDA.map(t => '<option>'+t+'</option>').join('')+'</select></div></div>'
     + '<div class="field"><label>Percepção de esforço (1 fácil – 10 máximo)</label><div class="row"><input type="range" min="1" max="10" value="5" id="cr-perc" style="flex:1;accent-color:var(--acc)" data-inp="cr-perc-out"><b id="cr-perc-v">5</b></div></div>'
     + '<div class="field"><label>Nota</label><input class="input" id="cr-nota" placeholder="como foi?"></div>'
-    + '<div class="bx-foot"><button class="btn ghost" data-act="m-close">Cancelar</button><button class="btn primary" data-act="corrida-salvar">✓ Salvar corrida</button></div>');
+    + '<div class="bx-foot"><button class="btn ghost" data-act="m-close">Cancelar</button><button class="btn primary" data-act="corrida-salvar"><i class="fa-solid fa-check" aria-hidden="true"></i> Salvar corrida</button></div>');
 });
 act('cr-pace', () => {
   const km = Number($('#cr-km').value), seg = parseTempo($('#cr-tempo').value);
@@ -3814,13 +3817,13 @@ const MEDIDAS = [['cintura','Cintura'],['quadril','Quadril'],['peito','Peito'],[
 act('qa-peso', () => {
   closeModal();
   const ult = ordenar(T('corpo_registros'), r => r.data, true)[0];
-  modal('<div class="bx-h"><div class="h2">⚖️ Peso e medidas</div><button class="iconbtn" data-act="m-close">✕</button></div>'
+  modal('<div class="bx-h"><div class="h2"><i class="fa-solid fa-scale-balanced" aria-hidden="true"></i> Peso e medidas</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + '<div class="frow"><div class="field"><label>Peso (kg)</label><input class="input" id="cp-peso" type="number" step="any" inputmode="decimal" autofocus placeholder="'+(ult&&ult.peso_kg?fmtNum(ult.peso_kg,1):'')+'"></div>'
     + '<div class="field"><label>Data</label><input class="input" type="date" id="cp-data" value="'+hoje()+'"></div></div>'
     + '<details class="help"><summary>Medidas (cm, opcionais)</summary><div class="frow" style="flex-wrap:wrap;margin-top:8px">'
     + MEDIDAS.map(([k,l]) => '<div class="field" style="min-width:100px"><label>'+l+'</label><input class="input" type="number" step="any" id="cp-'+k+'" placeholder="'+(ult&&ult.medidas&&ult.medidas[k]?ult.medidas[k]:'')+'"></div>').join('')
     + '</div></details>'
-    + '<div class="bx-foot"><button class="btn ghost" data-act="m-close">Cancelar</button><button class="btn primary" data-act="corpo-salvar">✓ Salvar</button></div>');
+    + '<div class="bx-foot"><button class="btn ghost" data-act="m-close">Cancelar</button><button class="btn primary" data-act="corpo-salvar"><i class="fa-solid fa-check" aria-hidden="true"></i> Salvar</button></div>');
 });
 act('corpo-salvar', () => {
   const peso = $('#cp-peso').value === '' ? null : Number($('#cp-peso').value);
@@ -3848,12 +3851,12 @@ function corridaTabHTML() {
   let html = '<button class="btn primary" data-act="qa-corrida" style="margin-bottom:14px">+ Registrar corrida</button>';
   html += '<div class="grid4">'
     + '<div class="kpi"><div class="l">km no ano</div><div class="v">'+fmtNum(kmAno,1)+'</div></div>'
-    + '<div class="kpi"><div class="l">🏆 melhor pace</div><div class="v" style="font-size:18px">'+paceFmt(rec.melhorPace)+'</div><div class="d muted tiny">≥5km: '+paceFmt(rec.melhorPace5)+'</div></div>'
-    + '<div class="kpi"><div class="l">🏆 maior distância</div><div class="v">'+fmtNum(rec.maiorKm,1)+' km</div></div>'
-    + '<div class="kpi"><div class="l">🏆 melhor mês</div><div class="v">'+fmtNum(rec.maisKmMes,0)+' km</div></div></div>';
+    + '<div class="kpi"><div class="l"><i class="fa-solid fa-trophy" aria-hidden="true"></i> melhor pace</div><div class="v" style="font-size:18px">'+paceFmt(rec.melhorPace)+'</div><div class="d muted tiny">≥5km: '+paceFmt(rec.melhorPace5)+'</div></div>'
+    + '<div class="kpi"><div class="l"><i class="fa-solid fa-trophy" aria-hidden="true"></i> maior distância</div><div class="v">'+fmtNum(rec.maiorKm,1)+' km</div></div>'
+    + '<div class="kpi"><div class="l"><i class="fa-solid fa-trophy" aria-hidden="true"></i> melhor mês</div><div class="v">'+fmtNum(rec.maisKmMes,0)+' km</div></div></div>';
   if (cs.length) {
     const ultimas = ordenar(cs.slice(0, 20), c => c.data);
-    html += '<div class="card"><div class="h2">⏱️ Pace no tempo</div>'
+    html += '<div class="card"><div class="h2"><i class="fa-solid fa-stopwatch" aria-hidden="true"></i> Pace no tempo</div>'
       + svgLinha(ultimas.map(c => ({ x: fmtDataCurta(c.data), y: Math.round(paceSeg(c)) })), { fmt: v => paceFmt(v), cor:'var(--p3)' })
       + '<div class="tiny muted">menor = mais rápido</div></div>';
     const semanas = [];
@@ -3861,19 +3864,19 @@ function corridaTabHTML() {
       const s = addDias(inicioSemana(hoje()), -7*i);
       semanas.push({ x: fmtDataCurta(s), y: Math.round(sum(cs.filter(c => inicioSemana(c.data) === s).map(c => c.distancia_km))*10)/10 });
     }
-    html += '<div class="card"><div class="h2">📊 Volume semanal (12 semanas)</div>' + svgBarras(semanas, { fmt: v => v+'km' }) + '</div>';
+    html += '<div class="card"><div class="h2"><i class="fa-solid fa-chart-column" aria-hidden="true"></i> Volume semanal (12 semanas)</div>' + svgBarras(semanas, { fmt: v => v+'km' }) + '</div>';
     const meses = [];
     for (let m = 0; m < 12; m++) {
       const ym = anoAtual + '-' + pad2(m+1);
       meses.push({ x: MESES_C[m], y: Math.round(sum(cs.filter(c => mesDe(c.data) === ym).map(c => c.distancia_km))) });
     }
-    html += '<div class="card"><div class="h2">📈 km por mês em '+anoAtual+'</div>' + svgBarras(meses, { fmt: v => v }) + '</div>';
+    html += '<div class="card"><div class="h2"><i class="fa-solid fa-chart-line" aria-hidden="true"></i> km por mês em '+anoAtual+'</div>' + svgBarras(meses, { fmt: v => v }) + '</div>';
   }
   html += '<div class="card pad0"><div class="sec-head" style="padding:12px 14px 4px">Histórico</div><div class="list" style="padding:0 10px 8px">'
-    + (cs.slice(0, 30).map(c => '<div class="item" data-act="corrida-edit" data-id="'+c.id+'"><span>🏃</span><div class="grow">'
+    + (cs.slice(0, 30).map(c => '<div class="item" data-act="corrida-edit" data-id="'+c.id+'"><span><i class="fa-solid fa-person-running" aria-hidden="true"></i></span><div class="grow">'
       + '<div class="ttl">'+fmtNum(c.distancia_km,2)+' km · '+paceFmt(paceSeg(c))+'</div>'
       + '<div class="sub">'+fmtData(c.data)+' · '+fmtDur(c.tempo_seg)+' · '+esc(c.tipo||'')+(c.percepcao?' · esforço '+c.percepcao+'/10':'')+(c.nota?' · '+esc(c.nota):'')+'</div></div></div>').join('')
-    || '<div class="empty"><span class="em">🏃</span>Primeira corrida ainda não registrada.</div>') + '</div></div>';
+    || '<div class="empty"><span class="em"><i class="fa-solid fa-person-running" aria-hidden="true"></i></span>Primeira corrida ainda não registrada.</div>') + '</div></div>';
   return html;
 }
 act('corrida-edit', el => {
@@ -3902,23 +3905,23 @@ function corpoTabHTML() {
       + '<div class="kpi"><div class="l">peso atual</div><div class="v">'+fmtNum(atual.peso_kg,1)+' kg</div><div class="d muted tiny">'+fmtData(atual.data)+'</div></div>'
       + '<div class="kpi"><div class="l">variação total</div><div class="v '+(atual.peso_kg-primeiro.peso_kg<=0?'ok':'warn')+'">'+(atual.peso_kg-primeiro.peso_kg>0?'+':'')+fmtNum(atual.peso_kg-primeiro.peso_kg,1)+' kg</div></div>'
       + '<div class="kpi"><div class="l">registros</div><div class="v">'+rs.length+'</div></div></div>'
-      + '<div class="card"><div class="h2">⚖️ Evolução do peso</div>'
+      + '<div class="card"><div class="h2"><i class="fa-solid fa-scale-balanced" aria-hidden="true"></i> Evolução do peso</div>'
       + svgLinha(comPeso.slice(-30).map(r => ({ x: fmtDataCurta(r.data), y: Number(r.peso_kg) })), { fmt: v => fmtNum(v,1)+'kg', cor:'var(--ok)' }) + '</div>';
   }
   if (ult && ult.medidas) {
     const ant = [...rs].reverse().find(r => r !== ult && r.medidas);
-    html += '<div class="card"><div class="h2">📏 Últimas medidas <span class="tiny muted">('+fmtData(ult.data)+')</span></div><div class="row wrap">'
+    html += '<div class="card"><div class="h2"><i class="fa-solid fa-ruler" aria-hidden="true"></i> Últimas medidas <span class="tiny muted">('+fmtData(ult.data)+')</span></div><div class="row wrap">'
       + MEDIDAS.filter(([k]) => ult.medidas[k] != null).map(([k,l]) => {
         const d = ant && ant.medidas && ant.medidas[k] != null ? ult.medidas[k] - ant.medidas[k] : null;
         return '<div class="kpi" style="min-width:110px"><div class="l">'+l+'</div><div class="v" style="font-size:18px">'+fmtNum(ult.medidas[k],1)+' cm</div>'
           + (d !== null ? '<div class="d '+(d<=0?'ok':'warn')+'">'+(d>0?'+':'')+fmtNum(d,1)+'</div>' : '') + '</div>'; }).join('') + '</div></div>';
   }
   html += '<div class="card pad0"><div class="sec-head" style="padding:12px 14px 4px">Histórico</div><div class="list" style="padding:0 10px 8px">'
-    + ([...rs].reverse().slice(0, 20).map(r => '<div class="item" style="cursor:default"><span>📏</span><div class="grow">'
+    + ([...rs].reverse().slice(0, 20).map(r => '<div class="item" style="cursor:default"><span><i class="fa-solid fa-ruler" aria-hidden="true"></i></span><div class="grow">'
       + '<div class="ttl">'+(r.peso_kg!=null?fmtNum(r.peso_kg,1)+' kg':'medidas')+'</div><div class="sub">'+fmtData(r.data)
       + (r.medidas ? ' · ' + MEDIDAS.filter(([k]) => r.medidas[k]!=null).map(([k,l]) => l+' '+r.medidas[k]).join(', ') : '') + '</div></div>'
-      + '<button class="iconbtn" data-act="corpo-del" data-id="'+r.id+'">✕</button></div>').join('')
-    || '<div class="empty"><span class="em">📏</span>Nenhum registro corporal.</div>') + '</div></div>';
+      + '<button class="iconbtn" data-act="corpo-del" data-id="'+r.id+'"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>').join('')
+    || '<div class="empty"><span class="em"><i class="fa-solid fa-ruler" aria-hidden="true"></i></span>Nenhum registro corporal.</div>') + '</div></div>';
   return html;
 }
 act('corpo-del', el => { const r = {...byId('corpo_registros', el.dataset.id)}; dbDelete('corpo_registros', el.dataset.id); render();
@@ -3939,13 +3942,13 @@ function insightDoDiaHTML() {
   if (!fila.length) return '';
   const n = fila[0];
   const fonte = fonteDaNota(n);
-  return '<div class="card" style="border-color:rgba(124,92,252,.45)"><div class="card-h"><div class="h2">💡 Insight do Dia</div>'
+  return '<div class="card" style="border-color:rgba(124,92,252,.45)"><div class="card-h"><div class="h2"><i class="fa-solid fa-lightbulb" aria-hidden="true"></i> Insight do Dia</div>'
     + (fila.length > 1 ? '<span class="badge acc">'+fila.length+' na fila</span>' : '') + '</div>'
     + '<div class="prose" style="font-size:15px;margin-bottom:10px">'+mdRender(n.conteudo)+'</div>'
     + (fonte ? '<div class="tiny muted" style="margin-bottom:10px">— '+esc(fonte)+(n.pagina?', p. '+n.pagina:'')+'</div>' : '')
-    + '<div class="row wrap"><button class="btn small primary" data-act="srs-lembrei" data-id="'+n.id+'">✓ Lembrei</button>'
-    + '<button class="btn small" data-act="srs-arquivar" data-id="'+n.id+'">📦 Arquivar</button>'
-    + '<button class="btn small" data-act="srs-editor" data-id="'+n.id+'">✍️ Abrir no editor</button></div></div>';
+    + '<div class="row wrap"><button class="btn small primary" data-act="srs-lembrei" data-id="'+n.id+'"><i class="fa-solid fa-check" aria-hidden="true"></i> Lembrei</button>'
+    + '<button class="btn small" data-act="srs-arquivar" data-id="'+n.id+'"><i class="fa-solid fa-box" aria-hidden="true"></i> Arquivar</button>'
+    + '<button class="btn small" data-act="srs-editor" data-id="'+n.id+'"><i class="fa-solid fa-pen-nib" aria-hidden="true"></i> Abrir no editor</button></div></div>';
 }
 act('srs-lembrei', el => {
   const n = byId('leitura_notas', el.dataset.id); if (!n) return;
@@ -3976,11 +3979,11 @@ act('qa-leitura', () => {
   closeModal();
   const lendo = T('livros').filter(l => l.status === 'lendo');
   if (!lendo.length) { toast('Marque um livro como "lendo" primeiro.', {icone:'📖'}); nav('leitura'); return; }
-  modal('<div class="bx-h"><div class="h2">📖 Registrar leitura</div><button class="iconbtn" data-act="m-close">✕</button></div>'
+  modal('<div class="bx-h"><div class="h2"><i class="fa-solid fa-book-open" aria-hidden="true"></i> Registrar leitura</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + '<div class="field"><label>Livro</label><select class="select" id="lt-livro">'
     + lendo.map(l => '<option value="'+l.id+'">'+esc(l.titulo)+' ('+(l.pagina_atual||0)+'/'+(l.paginas_total||'?')+')</option>').join('') + '</select></div>'
     + '<div class="field"><label>Páginas lidas agora</label><input class="input" type="number" id="lt-pgs" inputmode="numeric" autofocus placeholder="ex.: 12"></div>'
-    + '<div class="bx-foot"><button class="btn ghost" data-act="m-close">Cancelar</button><button class="btn primary" data-act="leitura-salvar">✓ Registrar</button></div>');
+    + '<div class="bx-foot"><button class="btn ghost" data-act="m-close">Cancelar</button><button class="btn primary" data-act="leitura-salvar"><i class="fa-solid fa-check" aria-hidden="true"></i> Registrar</button></div>');
 });
 act('leitura-salvar', () => {
   const livro = byId('livros', $('#lt-livro').value);
@@ -3998,10 +4001,10 @@ function registrarPaginas(livro, pgs) {
     dbDelete('leitura_registros', reg.id); dbPatch('livros', livro.id, { pagina_atual: livro.pagina_atual || 0 }); render(); } });
   if (window.checkConquistas) checkConquistas('leitura');
   if (livro.paginas_total && novaPag >= livro.paginas_total && livro.status !== 'concluido') {
-    setTimeout(() => modal('<div class="bx-h"><div class="h2">🎉 Terminou o livro?</div></div>'
+    setTimeout(() => modal('<div class="bx-h"><div class="h2"><i class="fa-solid fa-champagne-glasses" aria-hidden="true"></i> Terminou o livro?</div></div>'
       + '<p><b>'+esc(livro.titulo)+'</b> chegou à última página!</p>'
       + '<div class="bx-foot"><button class="btn ghost" data-act="m-close">Ainda não</button>'
-      + '<button class="btn primary" data-act="livro-concluir" data-id="'+livro.id+'">✅ Concluir livro</button></div>'), 600);
+      + '<button class="btn primary" data-act="livro-concluir" data-id="'+livro.id+'"><i class="fa-solid fa-circle-check" aria-hidden="true"></i> Concluir livro</button></div>'), 600);
   }
   render();
 }
@@ -4017,10 +4020,10 @@ reg('leitura', {
   titulo: 'Leitura',
   render: (params) => {
     const aba = params[0] || 'livros';
-    let html = '<div class="row" style="margin-bottom:10px"><div class="h1" style="flex:1">📖 Leitura</div>'
-      + '<div class="seg"><button class="'+(aba==='livros'?'on':'')+'" data-act="nav" data-r="leitura">📚 Livros</button>'
-      + '<button class="'+(aba==='artigos'?'on':'')+'" data-act="nav" data-r="leitura/artigos">📰 Artigos</button>'
-      + '<button class="'+(aba==='insights'?'on':'')+'" data-act="nav" data-r="leitura/insights">💡 Insights</button></div></div>';
+    let html = '<div class="row" style="margin-bottom:10px"><div class="h1" style="flex:1"><i class="fa-solid fa-book-open" aria-hidden="true"></i> Leitura</div>'
+      + '<div class="seg"><button class="'+(aba==='livros'?'on':'')+'" data-act="nav" data-r="leitura"><i class="fa-solid fa-book" aria-hidden="true"></i> Livros</button>'
+      + '<button class="'+(aba==='artigos'?'on':'')+'" data-act="nav" data-r="leitura/artigos"><i class="fa-solid fa-newspaper" aria-hidden="true"></i> Artigos</button>'
+      + '<button class="'+(aba==='insights'?'on':'')+'" data-act="nav" data-r="leitura/insights"><i class="fa-solid fa-lightbulb" aria-hidden="true"></i> Insights</button></div></div>';
     if (aba === 'artigos') return html + artigosTabHTML();
     if (aba === 'insights') return html + insightsTabHTML();
     return html + livrosTabHTML();
@@ -4029,8 +4032,8 @@ reg('leitura', {
 function livroCardHTML(l) {
   const pct = l.paginas_total ? Math.round((l.pagina_atual||0)/l.paginas_total*100) : 0;
   return '<div class="card" style="margin-bottom:10px"><div class="row" data-act="livro-abrir" data-id="'+l.id+'" style="cursor:pointer">'
-    + '<span style="font-size:24px">📕</span><div class="grow"><b>'+esc(l.titulo)+'</b>'
-    + '<div class="tiny muted">'+esc(l.autor||'')+(l.avaliacao?' · '+'★'.repeat(l.avaliacao):'')+(l.area_id?' · '+(areaDe(l.area_id)||{}).nome:'')+'</div>'
+    + '<span style="font-size:24px"><i class="fa-solid fa-book" aria-hidden="true"></i></span><div class="grow"><b>'+esc(l.titulo)+'</b>'
+    + '<div class="tiny muted">'+esc(l.autor||'')+(l.avaliacao?' · '+'<i class="fa-solid fa-star" aria-hidden="true"></i>'.repeat(l.avaliacao):'')+(l.area_id?' · '+(areaDe(l.area_id)||{}).nome:'')+'</div>'
     + (l.status==='lendo' && l.paginas_total ? '<div class="row" style="margin-top:6px"><div class="bar" style="flex:1"><i style="width:'+pct+'%"></i></div><span class="tiny muted">'+(l.pagina_atual||0)+'/'+l.paginas_total+' ('+pct+'%)</span></div>' : '')
     + '</div>'+(l.status==='lendo' ? '<button class="btn small primary" data-act="livro-pgs" data-id="'+l.id+'">+ págs</button>' : '')+'</div></div>';
 }
@@ -4039,18 +4042,18 @@ function livrosTabHTML() {
   const grupo = st => ls.filter(l => l.status === st);
   let html = '<button class="btn primary" data-act="livro-add" style="margin-bottom:14px">+ Livro</button>';
   const lendo = grupo('lendo'), querLer = grupo('quero_ler'), conc = ordenar(grupo('concluido'), l => l.fim||'', true), aband = grupo('abandonado');
-  if (lendo.length) html += '<div class="sect"><div class="h2">📖 Lendo agora</div></div>' + lendo.map(livroCardHTML).join('');
-  if (querLer.length) html += '<div class="sect"><div class="h2">📚 Quero ler</div></div>' + querLer.map(livroCardHTML).join('');
-  if (conc.length) html += '<div class="sect"><div class="h2">✅ Concluídos ('+conc.length+')</div></div>' + conc.map(livroCardHTML).join('');
-  if (aband.length) html += '<details class="help"><summary>🕊️ Abandonados ('+aband.length+')</summary>' + aband.map(livroCardHTML).join('') + '</details>';
-  if (!ls.length) html += '<div class="card"><div class="empty"><span class="em">📚</span>Sua biblioteca começa com o primeiro livro.</div></div>';
+  if (lendo.length) html += '<div class="sect"><div class="h2"><i class="fa-solid fa-book-open" aria-hidden="true"></i> Lendo agora</div></div>' + lendo.map(livroCardHTML).join('');
+  if (querLer.length) html += '<div class="sect"><div class="h2"><i class="fa-solid fa-book" aria-hidden="true"></i> Quero ler</div></div>' + querLer.map(livroCardHTML).join('');
+  if (conc.length) html += '<div class="sect"><div class="h2"><i class="fa-solid fa-circle-check" aria-hidden="true"></i> Concluídos ('+conc.length+')</div></div>' + conc.map(livroCardHTML).join('');
+  if (aband.length) html += '<details class="help"><summary><i class="fa-solid fa-dove" aria-hidden="true"></i> Abandonados ('+aband.length+')</summary>' + aband.map(livroCardHTML).join('') + '</details>';
+  if (!ls.length) html += '<div class="card"><div class="empty"><span class="em"><i class="fa-solid fa-book" aria-hidden="true"></i></span>Sua biblioteca começa com o primeiro livro.</div></div>';
   return html;
 }
 act('livro-pgs', el => {
   const l = byId('livros', el.dataset.id);
-  modal('<div class="bx-h"><div class="h2">📖 '+esc(l.titulo)+'</div><button class="iconbtn" data-act="m-close">✕</button></div>'
+  modal('<div class="bx-h"><div class="h2"><i class="fa-solid fa-book-open" aria-hidden="true"></i> '+esc(l.titulo)+'</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + '<div class="field"><label>Páginas lidas agora</label><input class="input" type="number" id="lt-pgs" autofocus></div>'
-    + '<div class="bx-foot"><button class="btn primary" data-act="livro-pgs-save" data-id="'+l.id+'">✓ Registrar</button></div>');
+    + '<div class="bx-foot"><button class="btn primary" data-act="livro-pgs-save" data-id="'+l.id+'"><i class="fa-solid fa-check" aria-hidden="true"></i> Registrar</button></div>');
 });
 act('livro-pgs-save', el => { const l = byId('livros', el.dataset.id); const p = Number($('#lt-pgs').value);
   if (!(p>0)) { toast('Quantas páginas?'); return; } closeModal(); registrarPaginas(l, p); });
@@ -4100,8 +4103,8 @@ function notasListaHTML(notas) {
     + '<span class="nota-em" style="color:'+tp.cor+'">'+tp.icone+'</span>'
     + '<div class="grow"><div style="white-space:pre-wrap;font-size:13.5px">'+esc(n.conteudo)+'</div>'
     + '<div class="sub">'+(n.pagina?'p. '+n.pagina+' · ':'')+(n.tags||[]).map(t => '#'+esc(t)).join(' ')
-    + (n.tipo==='insight' && !n.arquivada ? ' · 🔁 revisão '+fmtData(n.proxima_revisao||hoje()) : '')+'</div></div>'
-    + '<button class="iconbtn" data-act="nota-del" data-id="'+n.id+'">✕</button></div>'; }).join('') + '</div>';
+    + (n.tipo==='insight' && !n.arquivada ? ' · <i class="fa-solid fa-repeat" aria-hidden="true"></i> revisão '+fmtData(n.proxima_revisao||hoje()) : '')+'</div></div>'
+    + '<button class="iconbtn" data-act="nota-del" data-id="'+n.id+'"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'; }).join('') + '</div>';
 }
 /* Em artigos, "página" e "tags" não têm uso — o formulário mostra só tipo + texto. */
 function notaFormHTML(refTipo, refId) {
@@ -4144,14 +4147,14 @@ act('nota-del', el => { const n = {...byId('leitura_notas', el.dataset.id)}; dbD
 function artigosTabHTML() {
   const as = ordenar(T('artigos'), a => a.criado_em||'', true);
   const paraLer = as.filter(a => a.status !== 'lido'), lidos = as.filter(a => a.status === 'lido');
-  const item = a => '<div class="item" data-act="artigo-abrir" data-id="'+a.id+'"><span>📰</span><div class="grow">'
+  const item = a => '<div class="item" data-act="artigo-abrir" data-id="'+a.id+'"><span><i class="fa-solid fa-newspaper" aria-hidden="true"></i></span><div class="grow">'
     + '<div class="ttl">'+esc(a.titulo)+'</div><div class="sub">'+esc(a.fonte||(a.url?new URL(a.url).hostname:''))
-    + (a.conteudo_cache?' · <span class="ok">offline ✓</span>':'')+'</div></div>'
-    + (a.status!=='lido'?'<button class="btn small" data-act="artigo-lido" data-id="'+a.id+'">✓ lido</button>':'')+'</div>';
+    + (a.conteudo_cache?' · <span class="ok">offline <i class="fa-solid fa-check" aria-hidden="true"></i></span>':'')+'</div></div>'
+    + (a.status!=='lido'?'<button class="btn small" data-act="artigo-lido" data-id="'+a.id+'"><i class="fa-solid fa-check" aria-hidden="true"></i> lido</button>':'')+'</div>';
   return '<button class="btn primary" data-act="artigo-add" style="margin-bottom:14px">+ Artigo (URL ou texto)</button>'
     + '<div class="card pad0"><div class="sec-head" style="padding:12px 14px 4px">Para ler ('+paraLer.length+')</div><div class="list" style="padding:0 10px 8px">'
     + (paraLer.map(item).join('') || '<div class="empty small">nada na fila</div>') + '</div></div>'
-    + (lidos.length ? '<details class="help"><summary>✅ Lidos ('+lidos.length+')</summary><div class="list">'+lidos.map(item).join('')+'</div></details>' : '');
+    + (lidos.length ? '<details class="help"><summary><i class="fa-solid fa-circle-check" aria-hidden="true"></i> Lidos ('+lidos.length+')</summary><div class="list">'+lidos.map(item).join('')+'</div></details>' : '');
 }
 const artigoFields = () => [
   {k:'titulo', l:'Título', req:1, foco:1},
@@ -4176,22 +4179,22 @@ act('artigo-edit', el => artigoEditorModal(byId('artigos', el.dataset.id)));
 act('artigo-abrir', el => abrirArtigo(el.dataset.id));
 function abrirArtigo(id) {
   const a = byId('artigos', id); if (!a) return;
-  modal('<div class="bx-h"><div class="h2" style="font-size:15px">📰 '+esc(a.titulo)+'</div><button class="btn small" data-act="artigo-edit" data-id="'+a.id+'">Editar</button><button class="iconbtn" data-act="m-close">✕</button></div>'
+  modal('<div class="bx-h"><div class="h2" style="font-size:15px"><i class="fa-solid fa-newspaper" aria-hidden="true"></i> '+esc(a.titulo)+'</div><button class="btn small" data-act="artigo-edit" data-id="'+a.id+'">Editar</button><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + '<div id="art-corpo">'+artigoCorpoHTML(a)+'</div>'
     + '<hr class="sep"><div class="h3">Notas</div>'+notasListaHTML(notasDe('artigo_id', a.id))+notaFormHTML('artigo', a.id)
     + '<div class="bx-foot"><button class="btn danger" data-act="artigo-del" data-id="'+a.id+'">Excluir</button><span class="sp"></span>'
-    + (a.status!=='lido'?'<button class="btn" data-act="artigo-lido-fechar" data-id="'+a.id+'">✓ Marcar lido</button>':'')
+    + (a.status!=='lido'?'<button class="btn" data-act="artigo-lido-fechar" data-id="'+a.id+'"><i class="fa-solid fa-check" aria-hidden="true"></i> Marcar lido</button>':'')
     + '<button class="btn" data-act="m-close">Fechar</button></div>', { wide:true });
 }
 function artigoCorpoHTML(a) {
   if (a.conteudo_cache) return '<div class="prose" style="max-height:46vh;overflow:auto;border:1px solid var(--border);border-radius:10px;padding:14px" data-leitura-pane>'
-    + mdRender(a.conteudo_cache) + '</div><div class="row" style="margin-top:8px"><button class="btn small ghost" data-act="artigo-limpar-cache" data-id="'+a.id+'">🗑 limpar texto salvo</button>'
-    + (a.url?'<a class="btn small ghost" href="'+esc(a.url)+'" target="_blank" rel="noopener">🌐 abrir original</a>':'')+'</div>';
+    + mdRender(a.conteudo_cache) + '</div><div class="row" style="margin-top:8px"><button class="btn small ghost" data-act="artigo-limpar-cache" data-id="'+a.id+'"><i class="fa-solid fa-trash" aria-hidden="true"></i> limpar texto salvo</button>'
+    + (a.url?'<a class="btn small ghost" href="'+esc(a.url)+'" target="_blank" rel="noopener"><i class="fa-solid fa-globe" aria-hidden="true"></i> abrir original</a>':'')+'</div>';
   return '<div class="banner acc">Escolha como ler — os modos caem em cascata se um falhar:</div>'
     + '<div class="row wrap" style="margin-bottom:10px">'
-    + (a.url ? '<button class="btn" data-act="artigo-embed" data-id="'+a.id+'">🌐 1 · Embed</button>'
-      + '<button class="btn" data-act="artigo-extrair" data-id="'+a.id+'">✨ 2 · Extrair texto limpo</button>' : '')
-    + '<button class="btn" data-act="artigo-colar" data-id="'+a.id+'">📋 '+(a.url?'3 · ':'')+'Colar texto</button></div>'
+    + (a.url ? '<button class="btn" data-act="artigo-embed" data-id="'+a.id+'"><i class="fa-solid fa-globe" aria-hidden="true"></i> 1 · Embed</button>'
+      + '<button class="btn" data-act="artigo-extrair" data-id="'+a.id+'"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> 2 · Extrair texto limpo</button>' : '')
+    + '<button class="btn" data-act="artigo-colar" data-id="'+a.id+'"><i class="fa-solid fa-clipboard-list" aria-hidden="true"></i> '+(a.url?'3 · ':'')+'Colar texto</button></div>'
     + '<div id="art-leitor"></div>';
 }
 act('artigo-embed', el => {
@@ -4201,7 +4204,7 @@ act('artigo-embed', el => {
 });
 act('artigo-extrair', async el => {
   const a = byId('artigos', el.dataset.id);
-  $('#art-leitor').innerHTML = '<div class="banner acc">✨ Extraindo texto limpo… (serviço gratuito r.jina.ai)</div>';
+  $('#art-leitor').innerHTML = '<div class="banner acc"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Extraindo texto limpo… (serviço gratuito r.jina.ai)</div>';
   try {
     const res = await fetch('https://r.jina.ai/' + a.url);
     if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -4244,13 +4247,13 @@ function insightsTabHTML() {
   if (!window._insArq) notas = notas.filter(n => !n.arquivada);
   if (busca) notas = notas.filter(n => norm(n.conteudo).includes(norm(busca)) || (n.tags||[]).some(t => norm(t).includes(norm(busca))));
   const naFila = filaInsights().length;
-  return (naFila ? '<div class="banner acc">💡 ' + naFila + ' insight'+(naFila>1?'s':'')+' na fila de revisão de hoje — veja na tela Hoje.</div>' : '')
+  return (naFila ? '<div class="banner acc"><i class="fa-solid fa-lightbulb" aria-hidden="true"></i> ' + naFila + ' insight'+(naFila>1?'s':'')+' na fila de revisão de hoje — veja na tela Hoje.</div>' : '')
     + '<div class="row wrap" style="margin-bottom:12px">'
     + NOTA_TIPOS.map(tp => '<span class="chip nt'+(filtro===tp.v?' sel':'')+'" data-act="ins-filtro" data-v="'+tp.v+'"'
         + ' style="color:'+tp.cor+(filtro===tp.v?';background:'+tp.soft:'')+'">'+tp.icone+' '+tp.plural+'</span>').join('')
     + '<span class="chip'+(filtro==='todas'?' sel':'')+'" data-act="ins-filtro" data-v="todas">todas</span>'
-    + '<span class="chip'+(window._insArq?' sel':'')+'" data-act="ins-arq">📦 arquivadas</span>'
-    + '<input class="input" data-inp="ins-busca" value="'+esc(busca)+'" placeholder="🔎 buscar…" style="flex:1;min-width:140px"></div>'
+    + '<span class="chip'+(window._insArq?' sel':'')+'" data-act="ins-arq"><i class="fa-solid fa-box" aria-hidden="true"></i> arquivadas</span>'
+    + '<input class="input" data-inp="ins-busca" value="'+esc(busca)+'" placeholder=" buscar…" style="flex:1;min-width:140px"></div>'
     + '<div class="card pad0"><div class="list" style="padding:4px 10px">'
     + (ordenar(notas, n => n.criado_em||'', true).slice(0, 60).map(n => {
       const fonte = fonteDaNota(n), tp = notaTipo(n.tipo);
@@ -4258,11 +4261,11 @@ function insightsTabHTML() {
         + '<span class="nota-em" style="color:'+tp.cor+'">'+tp.icone+'</span>'
         + '<div class="grow"><div style="white-space:pre-wrap">'+esc(n.conteudo)+'</div>'
         + '<div class="sub">'+(fonte?'— '+esc(fonte)+' · ':'')+(n.tags||[]).map(t => '#'+esc(t)).join(' ')
-        + (n.tipo==='insight'?(n.arquivada?' · arquivada':' · 🔁 '+fmtData(n.proxima_revisao||hoje())):'')+'</div></div>'
-        + (n.tipo==='insight' && !n.arquivada ? '<button class="iconbtn" title="arquivar" data-act="srs-arquivar" data-id="'+n.id+'">📦</button>' : '')
-        + '<button class="iconbtn" data-act="srs-editor" data-id="'+n.id+'" title="abrir no editor">✍️</button>'
-        + '<button class="iconbtn" data-act="nota-del" data-id="'+n.id+'">✕</button></div>'; }).join('')
-    || '<div class="empty"><span class="em">💡</span>Salve insights ao ler — eles voltam para você na hora certa.</div>') + '</div></div>';
+        + (n.tipo==='insight'?(n.arquivada?' · arquivada':' · <i class="fa-solid fa-repeat" aria-hidden="true"></i> '+fmtData(n.proxima_revisao||hoje())):'')+'</div></div>'
+        + (n.tipo==='insight' && !n.arquivada ? '<button class="iconbtn" title="arquivar" data-act="srs-arquivar" data-id="'+n.id+'"><i class="fa-solid fa-box" aria-hidden="true"></i></button>' : '')
+        + '<button class="iconbtn" data-act="srs-editor" data-id="'+n.id+'" title="abrir no editor"><i class="fa-solid fa-pen-nib" aria-hidden="true"></i></button>'
+        + '<button class="iconbtn" data-act="nota-del" data-id="'+n.id+'"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'; }).join('')
+    || '<div class="empty"><span class="em"><i class="fa-solid fa-lightbulb" aria-hidden="true"></i></span>Salve insights ao ler — eles voltam para você na hora certa.</div>') + '</div></div>';
 }
 act('ins-filtro', el => { window._insFiltro = el.dataset.v; render(); });
 act('ins-arq', () => { window._insArq = !window._insArq; render(); });
@@ -4315,14 +4318,14 @@ reg('escrita', {
       + '<div class="row wrap" style="gap:5px;margin-bottom:8px"><span class="tag" style="background:'+c.soft+';color:'+c.cor+'">'+esc(statusTag(t.status))+'</span>'
       + (t.tags||[]).slice(0,3).map(tg => '<span class="tag" style="background:var(--elev);color:var(--txt2)">#'+esc(tg)+'</span>').join('')+'</div>'
       + '<div class="tiny muted">'+fmtNum(t.palavras||0)+' palavras · '+fmtData((t.atualizado_em||t.criado_em||'').slice(0,10))+'</div></div>'; };
-    return '<div class="row" style="margin-bottom:10px"><div class="h1" style="flex:1">✍️ Escrita</div>'
+    return '<div class="row" style="margin-bottom:10px"><div class="h1" style="flex:1"><i class="fa-solid fa-pen-nib" aria-hidden="true"></i> Escrita</div>'
       + '<button class="btn primary" data-act="texto-novo">+ Novo texto</button></div>'
       + '<div class="grid2" style="margin-bottom:4px">'
-      + '<div class="kpi"><div class="l">🔥 streak do escritor</div><div class="v">'+stk+' dia'+(stk===1?'':'s')+'</div></div>'
+      + '<div class="kpi"><div class="l"><i class="fa-solid fa-fire" aria-hidden="true"></i> streak do escritor</div><div class="v">'+stk+' dia'+(stk===1?'':'s')+'</div></div>'
       + '<div class="kpi"><div class="l">textos</div><div class="v">'+ts.length+'</div></div></div>'
-      + '<div class="h2" style="margin:14px 2px 8px">📝 Últimos textos</div>'
+      + '<div class="h2" style="margin:14px 2px 8px"><i class="fa-solid fa-note-sticky" aria-hidden="true"></i> Últimos textos</div>'
       + (ts.length ? '<div class="escrita-cards">'+ts.slice(0,24).map(card).join('')+'</div>'
-          : '<div class="card"><div class="empty"><span class="em">✍️</span>Comece um texto — o editor salva sozinho a cada pausa.</div></div>');
+          : '<div class="card"><div class="empty"><span class="em"><i class="fa-solid fa-pen-nib" aria-hidden="true"></i></span>Comece um texto — o editor salva sozinho a cada pausa.</div></div>');
   }
 });
 act('texto-novo', () => { const t = dbUpsert('textos', { titulo:'Sem título', conteudo:'', status:'rascunho', tags:[], palavras:0, atualizado_em: nowISO() }); nav('escrita/editor/'+t.id); });
@@ -4342,7 +4345,7 @@ function editorHTML(id) {
     + '</div>'
     + '<div class="row wrap" style="margin-bottom:10px">'
     + '<input class="input" id="ed-tags" data-inp="ed-mudou" value="'+esc((t.tags||[]).join(', '))+'" placeholder="tags, por, vírgula" style="flex:1;min-width:120px">'
-    + ['**','*','## ','> ','- ','[]('].map((mk,i) => '<button class="btn small icon" data-act="ed-md" data-mk="'+esc(mk)+'" title="markdown">'+['B','I','H','❝','•','🔗'][i]+'</button>').join('')
+    + ['**','*','## ','> ','- ','[]('].map((mk,i) => '<button class="btn small icon" data-act="ed-md" data-mk="'+esc(mk)+'" title="markdown">'+['B','I','H','<i class="fa-solid fa-quote-left" aria-hidden="true"></i>','•','<i class="fa-solid fa-link" aria-hidden="true"></i>'][i]+'</button>').join('')
     + '</div>'
     + (window._edPreview
       ? '<div class="prose'+(serif?' serif':'')+'" style="border:1px solid var(--border);border-radius:12px;padding:22px;min-height:40vh" id="ed-preview">'+mdRender(t.conteudo||'')+'</div>'
@@ -4350,13 +4353,13 @@ function editorHTML(id) {
     + '</div>';
   const leituraPane = leitura ? '<div class="ed-pane-leitura card" style="position:sticky;top:14px;max-height:84vh;overflow:auto">'+painelLeituraHTML()+'</div>' : '';
   return '<div class="row wrap" style="margin-bottom:12px">'
-    + '<button class="btn small" data-act="nav" data-r="escrita">← Textos</button>'
+    + '<button class="btn small" data-act="nav" data-r="escrita"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Textos</button>'
     + '<span class="badge" id="ed-count">'+fmtNum(t.palavras||0)+' palavras</span>'
-    + '<span class="tiny ok" id="ed-status-save">salvo ✓</span><span class="sp"></span>'
-    + '<button class="btn small'+(window._edPreview?' primary':'')+'" data-act="ed-preview">👁 '+(window._edPreview?'Editar':'Preview')+'</button>'
-    + '<button class="btn small'+(leitura?' primary':'')+'" data-act="ed-leitura">⇄ Leitura</button>'
-    + '<button class="btn small" data-act="ed-foco">🎯 Foco</button>'
-    + '<button class="btn small danger icon" data-act="texto-del" data-id="'+t.id+'">🗑</button></div>'
+    + '<span class="tiny ok" id="ed-status-save">salvo <i class="fa-solid fa-check" aria-hidden="true"></i></span><span class="sp"></span>'
+    + '<button class="btn small'+(window._edPreview?' primary':'')+'" data-act="ed-preview"><i class="fa-solid fa-eye" aria-hidden="true"></i> '+(window._edPreview?'Editar':'Preview')+'</button>'
+    + '<button class="btn small'+(leitura?' primary':'')+'" data-act="ed-leitura"><i class="fa-solid fa-right-left" aria-hidden="true"></i> Leitura</button>'
+    + '<button class="btn small" data-act="ed-foco"><i class="fa-solid fa-bullseye" aria-hidden="true"></i> Foco</button>'
+    + '<button class="btn small danger icon" data-act="texto-del" data-id="'+t.id+'"><i class="fa-solid fa-trash" aria-hidden="true"></i></button></div>'
     + (leitura ? '<div class="ed-split">'+leituraPane+edPane+'</div>' : '<div class="ed-wrap">'+edPane+'</div>');
 }
 let _edSaveTimer = null;
@@ -4415,8 +4418,8 @@ act('ed-foco', () => {
   edSalvar();
   const f = document.createElement('div');
   f.className = 'ed-foco'; f.id = 'edfoco';
-  f.innerHTML = '<div class="ed-wrap"><div class="row" style="margin-bottom:12px"><span class="muted small">🎯 modo foco — só você e o texto</span><span class="sp"></span>'
-    + '<span class="badge" id="ed-count">'+fmtNum(t.palavras||0)+' palavras</span><span class="tiny ok" id="ed-status-save">salvo ✓</span>'
+  f.innerHTML = '<div class="ed-wrap"><div class="row" style="margin-bottom:12px"><span class="muted small"><i class="fa-solid fa-bullseye" aria-hidden="true"></i> modo foco — só você e o texto</span><span class="sp"></span>'
+    + '<span class="badge" id="ed-count">'+fmtNum(t.palavras||0)+' palavras</span><span class="tiny ok" id="ed-status-save">salvo <i class="fa-solid fa-check" aria-hidden="true"></i></span>'
     + '<button class="btn small" data-act="ed-foco-sair">Sair</button></div>'
     + '<textarea class="ed-ta'+(getCfg('editor_serif',false)?' serif':'')+'" id="ed-area" data-inp="ed-input" style="min-height:80vh">'+esc(t.conteudo||'')+'</textarea></div>';
   document.body.appendChild(f);
@@ -4432,19 +4435,19 @@ function painelLeituraHTML() {
   if (fonte.tipo === 'biblioteca') {
     if (fonte.artigo_id) {
       const a = byId('artigos', fonte.artigo_id);
-      corpo = a ? '<div class="row" style="margin-bottom:8px"><button class="btn small" data-act="ed-lt-voltar">←</button><b class="small" style="flex:1">'+esc(a.titulo)+'</b></div>'
+      corpo = a ? '<div class="row" style="margin-bottom:8px"><button class="btn small" data-act="ed-lt-voltar"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i></button><b class="small" style="flex:1">'+esc(a.titulo)+'</b></div>'
         + (a.conteudo_cache
           ? '<div class="prose" style="font-size:14px" data-leitura-pane data-ref-artigo="'+a.id+'">'+mdRender(a.conteudo_cache)+'</div>'
-          : '<div class="banner warn small">Sem texto salvo. '+(a.url?'<button class="btn small" data-act="ed-lt-extrair" data-id="'+a.id+'">✨ Extrair agora</button>':'')+'</div>') : 'artigo sumiu';
+          : '<div class="banner warn small">Sem texto salvo. '+(a.url?'<button class="btn small" data-act="ed-lt-extrair" data-id="'+a.id+'"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Extrair agora</button>':'')+'</div>') : 'artigo sumiu';
     } else {
       corpo = '<div class="list">' + (ordenar(T('artigos'), a => a.criado_em||'', true).map(a =>
-        '<div class="item" data-act="ed-lt-artigo" data-id="'+a.id+'"><span>📰</span><div class="grow"><div class="ttl small">'+esc(a.titulo)+'</div>'
-        + '<div class="sub">'+(a.conteudo_cache?'<span class="ok">offline ✓</span>':'sem cache')+'</div></div></div>').join('')
+        '<div class="item" data-act="ed-lt-artigo" data-id="'+a.id+'"><span><i class="fa-solid fa-newspaper" aria-hidden="true"></i></span><div class="grow"><div class="ttl small">'+esc(a.titulo)+'</div>'
+        + '<div class="sub">'+(a.conteudo_cache?'<span class="ok">offline <i class="fa-solid fa-check" aria-hidden="true"></i></span>':'sem cache')+'</div></div></div>').join('')
         || '<div class="empty small">nenhum artigo na biblioteca</div>') + '</div>';
     }
   } else if (fonte.tipo === 'url') {
     corpo = '<form class="row" data-sub="ed-lt-url" style="margin-bottom:8px"><input class="input" id="ed-lt-url-inp" placeholder="https://…" value="'+esc(fonte.url||'')+'"><button class="btn small primary" type="submit">Ler</button></form>'
-      + (fonte.url ? '<div class="row wrap" style="margin-bottom:8px"><button class="btn small" data-act="ed-lt-url-extrair">✨ Extrair texto</button><button class="btn small" data-act="ed-lt-url-embed">🌐 Embed</button></div>' : '')
+      + (fonte.url ? '<div class="row wrap" style="margin-bottom:8px"><button class="btn small" data-act="ed-lt-url-extrair"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Extrair texto</button><button class="btn small" data-act="ed-lt-url-embed"><i class="fa-solid fa-globe" aria-hidden="true"></i> Embed</button></div>' : '')
       + '<div id="ed-lt-url-out">'+(fonte.html||'')+'</div>';
   } else if (fonte.tipo === 'colar') {
     corpo = (fonte.texto
@@ -4452,15 +4455,15 @@ function painelLeituraHTML() {
       : '<textarea class="textarea" id="ed-lt-colar" rows="6" placeholder="cole o texto de referência…"></textarea><button class="btn small primary" data-act="ed-lt-colar-ok" style="margin-top:8px">Usar texto</button>');
   } else {
     corpo = '<div class="list">' + (ordenar(T('leitura_notas').filter(n => n.tipo === 'insight' && !n.arquivada), n => n.criado_em||'', true).slice(0, 30).map(n =>
-      '<div class="item" style="align-items:flex-start"><span>💡</span><div class="grow small" style="white-space:pre-wrap">'+esc(n.conteudo)+'</div>'
-      + '<button class="iconbtn" data-act="ed-lt-inserir-insight" data-id="'+n.id+'" title="inserir no texto">↘</button></div>').join('')
+      '<div class="item" style="align-items:flex-start"><span><i class="fa-solid fa-lightbulb" aria-hidden="true"></i></span><div class="grow small" style="white-space:pre-wrap">'+esc(n.conteudo)+'</div>'
+      + '<button class="iconbtn" data-act="ed-lt-inserir-insight" data-id="'+n.id+'" title="inserir no texto"><i class="fa-solid fa-arrow-down" aria-hidden="true"></i></button></div>').join('')
       || '<div class="empty small">sem insights ainda</div>') + '</div>';
   }
   return '<div class="row" style="margin-bottom:10px">'
     + tabs.map(([v, em]) => '<button class="btn small'+(fonte.tipo===v?' primary':'')+'" data-act="ed-lt-tab" data-v="'+v+'">'+em+'</button>').join('')
     + '<span class="sp"></span><span class="tiny muted">selecione texto p/ capturar</span></div>'
-    + '<div class="cap-bar" id="cap-bar"><button class="btn small" data-act="cap-citar">❝ Citar no texto</button>'
-    + '<button class="btn small" data-act="cap-insight">💡 Salvar insight</button></div>' + corpo;
+    + '<div class="cap-bar" id="cap-bar"><button class="btn small" data-act="cap-citar"><i class="fa-solid fa-quote-left" aria-hidden="true"></i> Citar no texto</button>'
+    + '<button class="btn small" data-act="cap-insight"><i class="fa-solid fa-lightbulb" aria-hidden="true"></i> Salvar insight</button></div>' + corpo;
 }
 function edRefreshLeitura() { const p = $('.ed-pane-leitura'); if (p) { p.innerHTML = painelLeituraHTML(); } }
 act('ed-lt-tab', el => { window._edFonte = { tipo: el.dataset.v }; edRefreshLeitura(); });
@@ -4479,7 +4482,7 @@ act('ed-lt-url-extrair', async () => {
   try { const res = await fetch('https://r.jina.ai/' + f.url); if (!res.ok) throw 0;
     f.html = '<div class="prose" style="font-size:14px" data-leitura-pane>'+mdRender((await res.text()).slice(0, 200000))+'</div>';
     $('#ed-lt-url-out').innerHTML = f.html;
-  } catch (_) { $('#ed-lt-url-out').innerHTML = '<div class="banner warn small">Falhou. Tente o embed ou cole o texto (aba 📋).</div>'; }
+  } catch (_) { $('#ed-lt-url-out').innerHTML = '<div class="banner warn small">Falhou. Tente o embed ou cole o texto (aba <i class="fa-solid fa-clipboard-list" aria-hidden="true"></i>).</div>'; }
 });
 act('ed-lt-url-embed', () => {
   const f = window._edFonte;
@@ -4537,12 +4540,12 @@ function agendaSemanaHTML(ini) {
       const top = Math.max(0, (bi.getHours()-H_INI)*PXH_W + bi.getMinutes()*PXH_W/60);
       const alt = Math.max(14, (bf-bi)/36e5*PXH_W - 2);
       const cor = corArea(b.area_id);
-      evs += '<div class="tl-ev" data-act="bloco-edit" data-id="'+b.id+'" style="left:2px;right:2px;top:'+top+'px;height:'+alt+'px;background:'+cor+'22;border-color:'+cor+'66;color:'+cor+';font-size:10px;padding:1px 4px">'+(b.foco?'🎯':'')+esc(b.titulo)+'</div>';
+      evs += '<div class="tl-ev" data-act="bloco-edit" data-id="'+b.id+'" style="left:2px;right:2px;top:'+top+'px;height:'+alt+'px;background:'+cor+'22;border-color:'+cor+'66;color:'+cor+';font-size:10px;padding:1px 4px">'+(b.foco?'<i class="fa-solid fa-bullseye" aria-hidden="true"></i>':'')+esc(b.titulo)+'</div>';
     }
     for (const t of tarefasPendentes().filter(t => t.vencimento === d && t.hora)) {
       const [h, m] = t.hora.split(':').map(Number);
       if (h < H_INI) continue;
-      evs += '<div class="tl-task" data-act="task-open" data-id="'+t.id+'" style="left:2px;right:2px;top:'+((h-H_INI)*PXH_W+(m||0)*PXH_W/60)+'px;font-size:9.5px;padding:0 4px">⏰'+esc(t.titulo)+'</div>';
+      evs += '<div class="tl-task" data-act="task-open" data-id="'+t.id+'" style="left:2px;right:2px;top:'+((h-H_INI)*PXH_W+(m||0)*PXH_W/60)+'px;font-size:9.5px;padding:0 4px"><i class="fa-solid fa-alarm-clock" aria-hidden="true"></i>'+esc(t.titulo)+'</div>';
     }
     let linhas = '';
     for (let h = 0; h < horas; h++) linhas += '<div data-act="ag-slot" data-data="'+d+'" data-h="'+(H_INI+h)+'" style="height:'+PXH_W+'px;border-bottom:1px dashed rgba(42,46,58,.4);cursor:pointer"></div>';
@@ -4558,27 +4561,27 @@ reg('agenda', {
   titulo: 'Agenda',
   render: (params) => {
     const aba = params[0] || 'semana';
-    let html = '<div class="row wrap" style="margin-bottom:10px"><div class="h1" style="flex:1">📅 Agenda</div>'
+    let html = '<div class="row wrap" style="margin-bottom:10px"><div class="h1" style="flex:1"><i class="fa-solid fa-calendar" aria-hidden="true"></i> Agenda</div>'
       + '<div class="seg"><button class="'+(aba==='semana'?'on':'')+'" data-act="nav" data-r="agenda">Semana</button>'
       + '<button class="'+(aba==='dia'?'on':'')+'" data-act="nav" data-r="agenda/dia/'+hoje()+'">Dia</button>'
       + '<button class="'+(aba==='rotinas'?'on':'')+'" data-act="nav" data-r="agenda/rotinas">Rotinas</button>'
       + '<button class="'+(aba==='relatorio'?'on':'')+'" data-act="nav" data-r="agenda/relatorio">Relatório</button></div></div>';
     if (aba === 'semana') {
       const ini = params[1] || inicioSemana(hoje());
-      html += '<div class="row" style="margin-bottom:10px"><button class="btn small" data-act="nav" data-r="agenda/semana/'+addDias(ini,-7)+'">←</button>'
+      html += '<div class="row" style="margin-bottom:10px"><button class="btn small" data-act="nav" data-r="agenda/semana/'+addDias(ini,-7)+'"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i></button>'
         + '<b class="small" style="flex:1;text-align:center">'+fmtDataCurta(ini)+' – '+fmtDataCurta(addDias(ini,6))+'</b>'
         + '<button class="btn small" data-act="nav" data-r="agenda">hoje</button>'
-        + '<button class="btn small" data-act="nav" data-r="agenda/semana/'+addDias(ini,7)+'">→</button></div>'
+        + '<button class="btn small" data-act="nav" data-r="agenda/semana/'+addDias(ini,7)+'"><i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button></div>'
         + agendaSemanaHTML(ini);
     } else if (aba === 'dia') {
       const d = params[1] || hoje();
-      html += '<div class="row" style="margin-bottom:10px"><button class="btn small" data-act="nav" data-r="agenda/dia/'+addDias(d,-1)+'">←</button>'
+      html += '<div class="row" style="margin-bottom:10px"><button class="btn small" data-act="nav" data-r="agenda/dia/'+addDias(d,-1)+'"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i></button>'
         + '<b class="small" style="flex:1;text-align:center">'+ucfirst(fmtData(d))+'</b>'
         + '<button class="btn small" data-act="nav" data-r="agenda/dia/'+hoje()+'">hoje</button>'
-        + '<button class="btn small" data-act="nav" data-r="agenda/dia/'+addDias(d,1)+'">→</button></div>'
+        + '<button class="btn small" data-act="nav" data-r="agenda/dia/'+addDias(d,1)+'"><i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button></div>'
         + '<div class="row wrap" style="margin-bottom:10px"><button class="btn small primary" data-act="qa-bloco">+ Bloco</button>'
-        + '<button class="btn small" data-act="modelo-salvar-dia" data-d="'+d+'">💾 Salvar dia como modelo</button>'
-        + '<button class="btn small" data-act="modelo-aplicar" data-d="'+d+'">📋 Aplicar modelo</button></div>'
+        + '<button class="btn small" data-act="modelo-salvar-dia" data-d="'+d+'"><i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> Salvar dia como modelo</button>'
+        + '<button class="btn small" data-act="modelo-aplicar" data-d="'+d+'"><i class="fa-solid fa-clipboard-list" aria-hidden="true"></i> Aplicar modelo</button></div>'
         + '<div class="card">'+agendaDiaHTML(d)+'</div>';
     } else if (aba === 'rotinas') {
       html += rotinasTabHTML();
@@ -4621,8 +4624,8 @@ act('modelo-aplicar', el => {
   const d = el.dataset.d;
   const ms = T('rotina_modelos');
   if (!ms.length) { toast('Nenhum modelo salvo ainda.'); return; }
-  modal('<div class="bx-h"><div class="h2">📋 Aplicar modelo em '+fmtData(d)+'</div><button class="iconbtn" data-act="m-close">✕</button></div><div class="col">'
-    + ms.map(m => '<div class="card" style="margin-bottom:8px"><div class="row"><div class="grow"><b>'+(m.guiada?'🧭 ':'📋 ')+esc(m.nome)+'</b><div class="tiny muted">'+(m.blocos||[]).length+' blocos</div></div>'
+  modal('<div class="bx-h"><div class="h2"><i class="fa-solid fa-clipboard-list" aria-hidden="true"></i> Aplicar modelo em '+fmtData(d)+'</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div><div class="col">'
+    + ms.map(m => '<div class="card" style="margin-bottom:8px"><div class="row"><div class="grow"><b>'+(m.guiada?'<i class="fa-solid fa-compass" aria-hidden="true"></i> ':'<i class="fa-solid fa-clipboard-list" aria-hidden="true"></i> ')+esc(m.nome)+'</b><div class="tiny muted">'+(m.blocos||[]).length+' blocos</div></div>'
       + '<button class="btn small primary" data-act="modelo-aplicar-ok" data-id="'+m.id+'" data-d="'+d+'">Dia</button>'
       + '<button class="btn small" data-act="modelo-aplicar-semana" data-id="'+m.id+'" data-d="'+d+'">Semana</button></div></div>').join('')+'</div>');
 });
@@ -4679,12 +4682,12 @@ function rotinaBarHTML(m) {
 function rotinasTabHTML() {
   const ms = T('rotina_modelos');
   return '<button class="btn primary" data-act="modelo-novo" style="margin-bottom:14px">+ Novo modelo / rotina guiada</button>'
-    + (ms.map(m => '<div class="card"><div class="card-h"><div class="h2">'+(m.guiada?'🧭 ':'📋 ')+esc(m.nome)+'</div>'
-      + (m.guiada ? '<button class="btn small primary" data-act="rotina-exec" data-id="'+m.id+'">▶ Executar</button>' : '')
-      + '<button class="iconbtn" data-act="modelo-edit" data-id="'+m.id+'">✏️</button></div>'
+    + (ms.map(m => '<div class="card"><div class="card-h"><div class="h2">'+(m.guiada?'<i class="fa-solid fa-compass" aria-hidden="true"></i> ':'<i class="fa-solid fa-clipboard-list" aria-hidden="true"></i> ')+esc(m.nome)+'</div>'
+      + (m.guiada ? '<button class="btn small primary" data-act="rotina-exec" data-id="'+m.id+'"><i class="fa-solid fa-play" aria-hidden="true"></i> Executar</button>' : '')
+      + '<button class="iconbtn" data-act="modelo-edit" data-id="'+m.id+'"><i class="fa-solid fa-pen" aria-hidden="true"></i></button></div>'
       + rotinaBarHTML(m)
       + '<div class="tiny muted" style="margin-top:8px">'+(m.blocos||[]).map(b => (b.inicio?b.inicio+' ':'')+esc(b.titulo)+' ('+(b.dur_min||0)+'min)').join(' · ')+'</div></div>').join('')
-    || '<div class="card"><div class="empty"><span class="em">📋</span>Modelos aplicam um dia inteiro de blocos com 1 toque.<br>Rotinas guiadas executam passo a passo com timer.</div></div>');
+    || '<div class="card"><div class="empty"><span class="em"><i class="fa-solid fa-clipboard-list" aria-hidden="true"></i></span>Modelos aplicam um dia inteiro de blocos com 1 toque.<br>Rotinas guiadas executam passo a passo com timer.</div></div>');
 }
 function modeloEditor(m) {
   const blocos = m ? [...(m.blocos||[])] : [{ titulo:'', inicio:'07:00', dur_min:15 }];
@@ -4694,10 +4697,10 @@ function modeloEditor(m) {
     + '<input class="input" type="time" value="'+esc(b.inicio||'')+'" data-mb-i style="width:96px" title="hora (vazio em rotina guiada)">'
     + '<input class="input" type="number" value="'+(b.dur_min||15)+'" data-mb-d style="width:70px" title="minutos">'
     + '<select class="select" data-mb-a style="width:150px" title="área">'+optsAreas().map(o => '<option value="'+o.v+'"'+(o.v===(b.area_id||'')?' selected':'')+'>'+esc(o.t)+'</option>').join('')+'</select>'
-    + '<button class="iconbtn" data-act="mod-rm" data-i="'+i+'">✕</button></div>';
-  modal('<div class="bx-h"><div class="h2">'+(m?'Editar':'Novo')+' modelo</div><button class="iconbtn" data-act="m-close">✕</button></div>'
+    + '<button class="iconbtn" data-act="mod-rm" data-i="'+i+'"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>';
+  modal('<div class="bx-h"><div class="h2">'+(m?'Editar':'Novo')+' modelo</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + '<div class="field"><label>Nome *</label><input class="input" id="mod-nome" value="'+esc(m?m.nome:'')+'" autofocus></div>'
-    + '<label class="checkline"><input type="checkbox" id="mod-guiada"'+(m&&m.guiada?' checked':'')+'> 🧭 Rotina guiada (executa passo a passo com timer)</label>'
+    + '<label class="checkline"><input type="checkbox" id="mod-guiada"'+(m&&m.guiada?' checked':'')+'> <i class="fa-solid fa-compass" aria-hidden="true"></i> Rotina guiada (executa passo a passo com timer)</label>'
     + '<div class="field" style="margin-top:8px"><label>Blocos / passos</label><div id="mod-blocos">'+blocos.map(linha).join('')+'</div>'
     + '<button class="btn small" data-act="mod-add">+ passo</button></div>'
     + '<div class="bx-foot">'+(m?'<button class="btn danger" data-act="mod-del" data-id="'+m.id+'">Excluir</button><span class="sp"></span>':'')
@@ -4706,7 +4709,7 @@ function modeloEditor(m) {
 act('modelo-novo', () => modeloEditor(null));
 act('modelo-edit', el => modeloEditor(byId('rotina_modelos', el.dataset.id)));
 act('mod-add', () => { const div = document.createElement('div');
-  $('#mod-blocos').insertAdjacentHTML('beforeend', '<div class="row" style="margin-bottom:6px"><input class="input" data-mb-t placeholder="passo/bloco" style="flex:2"><input class="input" type="time" data-mb-i style="width:96px"><input class="input" type="number" value="15" data-mb-d style="width:70px"><select class="select" data-mb-a style="width:150px">'+optsAreas().map(o => '<option value="'+o.v+'">'+esc(o.t)+'</option>').join('')+'</select><button class="iconbtn" data-act="mod-rm-el">✕</button></div>'); });
+  $('#mod-blocos').insertAdjacentHTML('beforeend', '<div class="row" style="margin-bottom:6px"><input class="input" data-mb-t placeholder="passo/bloco" style="flex:2"><input class="input" type="time" data-mb-i style="width:96px"><input class="input" type="number" value="15" data-mb-d style="width:70px"><select class="select" data-mb-a style="width:150px">'+optsAreas().map(o => '<option value="'+o.v+'">'+esc(o.t)+'</option>').join('')+'</select><button class="iconbtn" data-act="mod-rm-el"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'); });
 act('mod-rm', el => el.closest('.row').remove());
 act('mod-rm-el', el => el.closest('.row').remove());
 act('mod-save', el => {
@@ -4737,12 +4740,12 @@ function desenharRotina() {
   const passo = r.modelo.blocos[r.passo];
   const alvo = (passo.dur_min || 15) * 60;
   const el = (Date.now() - r.inicioPasso) / 1000;
-  f.innerHTML = '<div class="muted small">🧭 '+esc(r.modelo.nome)+' · passo '+(r.passo+1)+'/'+r.modelo.blocos.length+'</div>'
+  f.innerHTML = '<div class="muted small"><i class="fa-solid fa-compass" aria-hidden="true"></i> '+esc(r.modelo.nome)+' · passo '+(r.passo+1)+'/'+r.modelo.blocos.length+'</div>'
     + '<div class="h1" style="font-size:26px;text-align:center">'+esc(passo.titulo)+'</div>'
     + '<div class="ringwrap">'+svgAnel(Math.min(1, el/alvo), {r:96, sw:10, cor: el>=alvo?'var(--ok)':'var(--acc)'})
-    + '<div class="mid"><div class="tm" style="font-size:34px">'+fmtDur(Math.max(0, alvo-el))+'</div><div class="tiny muted">'+(el>=alvo?'tempo cumprido ✓':'restante')+'</div></div></div>'
+    + '<div class="mid"><div class="tm" style="font-size:34px">'+fmtDur(Math.max(0, alvo-el))+'</div><div class="tiny muted">'+(el>=alvo?'tempo cumprido <i class="fa-solid fa-check" aria-hidden="true"></i>':'restante')+'</div></div></div>'
     + '<div class="row"><button class="btn" data-act="rotina-pular">Pular</button>'
-    + '<button class="btn primary big" data-act="rotina-feito">✓ Feito, próximo</button>'
+    + '<button class="btn primary big" data-act="rotina-feito"><i class="fa-solid fa-check" aria-hidden="true"></i> Feito, próximo</button>'
     + '<button class="btn ghost" data-act="rotina-sair">Encerrar</button></div>';
 }
 setInterval(() => { if ($('#rotinafull')) desenharRotina(); }, 1000);
@@ -4793,19 +4796,19 @@ function relatorioTabHTML(ini) {
     const a = k === 'sem' ? { nome:'— sem área', cor:'#9AA0B0', icone:'▫️' } : (areaDe(k) || { nome:'?', cor:'#9AA0B0', icone:'▫️' });
     return { a, ...v };
   }).sort((x, y) => y.plan - x.plan);
-  return '<div class="row" style="margin-bottom:10px"><button class="btn small" data-act="nav" data-r="agenda/relatorio/'+addDias(ini,-7)+'">←</button>'
+  return '<div class="row" style="margin-bottom:10px"><button class="btn small" data-act="nav" data-r="agenda/relatorio/'+addDias(ini,-7)+'"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i></button>'
     + '<b class="small" style="flex:1;text-align:center">'+fmtDataCurta(ini)+' – '+fmtDataCurta(fim)+'</b>'
-    + '<button class="btn small" data-act="nav" data-r="agenda/relatorio/'+addDias(ini,7)+'">→</button></div>'
+    + '<button class="btn small" data-act="nav" data-r="agenda/relatorio/'+addDias(ini,7)+'"><i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button></div>'
     + '<div class="grid3">'
     + '<div class="kpi"><div class="l">planejado</div><div class="v">'+fmtMin(sum(linhas.map(l=>l.plan)))+'</div></div>'
     + '<div class="kpi"><div class="l">realizado (timer)</div><div class="v">'+fmtMin(sum(linhas.map(l=>l.real)))+'</div></div>'
-    + '<div class="kpi"><div class="l">🎯 foco</div><div class="v">'+fmtMin(focoMin)+'</div><div class="d muted tiny">'+focoSessoes.length+' sessões</div></div></div>'
+    + '<div class="kpi"><div class="l"><i class="fa-solid fa-bullseye" aria-hidden="true"></i> foco</div><div class="v">'+fmtMin(focoMin)+'</div><div class="d muted tiny">'+focoSessoes.length+' sessões</div></div></div>'
     + '<div class="card"><div class="h2">Planejado × realizado por área</div><table class="tbl"><tr><th>Área</th><th class="num">Planejado</th><th class="num">Realizado</th><th class="num">%</th></tr>'
     + (linhas.map(l => '<tr><td><span class="areachip" style="background:'+l.a.cor+'22;color:'+l.a.cor+'">'+l.a.icone+' '+esc(l.a.nome)+'</span></td>'
       + '<td class="num">'+fmtMin(l.plan)+'</td><td class="num">'+fmtMin(l.real)+'</td>'
       + '<td class="num '+(l.plan&&l.real/l.plan>=0.7?'ok':'muted')+'">'+(l.plan?Math.round(l.real/l.plan*100)+'%':'—')+'</td></tr>').join('')
       || '<tr><td colspan="4" class="muted center">sem blocos nesta semana</td></tr>') + '</table></div>'
-    + '<div class="card"><div class="h2">🥧 Distribuição do tempo planejado</div>'
+    + '<div class="card"><div class="h2"><i class="fa-solid fa-pie-chart" aria-hidden="true"></i> Distribuição do tempo planejado</div>'
     + svgPizza(linhas.map(l => ({ label: l.a.nome, valor: Math.round(l.plan), cor: l.a.cor })), { fmt: v => fmtMin(v) }) + '</div>';
 }
 /* ════════════════ ETAPA 12 — METAS (vínculos automáticos + visão anual) ════════════════ */
@@ -4869,11 +4872,11 @@ function metaProgresso(m) { // regra 4: sempre recalculável do histórico
 function metaCardHTML(m) {
   const p = metaProgresso(m);
   const cor = p.status === 'batida' ? 'var(--ok)' : p.status === 'risco' ? 'var(--warn)' : p.status === 'vencida' ? 'var(--err)' : 'var(--acc)';
-  const stBadge = { batida:'<span class="badge ok">🎉 batida</span>', risco:'<span class="badge warn">em risco</span>',
+  const stBadge = { batida:'<span class="badge ok"><i class="fa-solid fa-champagne-glasses" aria-hidden="true"></i> batida</span>', risco:'<span class="badge warn">em risco</span>',
     vencida:'<span class="badge err">prazo vencido</span>', andamento:'<span class="badge acc">no caminho</span>' }[p.status];
   const vinculo = VINCULOS_META.find(v => v[0] === (m.vinculo_tipo || ''));
   return '<div class="card"><div class="card-h"><div class="h2" style="font-size:15px">'+esc(m.nome)+'</div>'+stBadge
-    + '<button class="iconbtn" data-act="meta-edit" data-id="'+m.id+'">✏️</button></div>'
+    + '<button class="iconbtn" data-act="meta-edit" data-id="'+m.id+'"><i class="fa-solid fa-pen" aria-hidden="true"></i></button></div>'
     + '<div class="row" style="margin-bottom:6px"><div class="bar thick" style="flex:1"><i style="width:'+Math.round(p.pct*100)+'%;background:'+cor+'"></i></div>'
     + '<b class="small">'+Math.round(p.pct*100)+'%</b></div>'
     + '<div class="row wrap tiny muted">'
@@ -4889,26 +4892,26 @@ reg('metas', {
   titulo: 'Metas',
   render: (params) => {
     const aba = params[0] === 'ano' ? 'ano' : 'ativas';
-    let html = '<div class="row" style="margin-bottom:10px"><div class="h1" style="flex:1">🎯 Metas</div>'
+    let html = '<div class="row" style="margin-bottom:10px"><div class="h1" style="flex:1"><i class="fa-solid fa-bullseye" aria-hidden="true"></i> Metas</div>'
       + '<div class="seg"><button class="'+(aba==='ativas'?'on':'')+'" data-act="nav" data-r="metas">Ativas</button>'
       + '<button class="'+(aba==='ano'?'on':'')+'" data-act="nav" data-r="metas/ano">Visão anual</button></div>'
       + '<button class="btn primary small" data-act="meta-add">+ Meta</button></div>';
     if (aba === 'ativas') {
       const ativas = T('metas').filter(m => !m.concluida);
       const concluidas = T('metas').filter(m => m.concluida);
-      html += ativas.map(metaCardHTML).join('') || '<div class="card"><div class="empty"><span class="em">🎯</span>Metas viram progresso visível — crie a primeira.</div></div>';
-      if (concluidas.length) html += '<details class="help"><summary>🏁 Concluídas ('+concluidas.length+')</summary>'+concluidas.map(metaCardHTML).join('')+'</details>';
+      html += ativas.map(metaCardHTML).join('') || '<div class="card"><div class="empty"><span class="em"><i class="fa-solid fa-bullseye" aria-hidden="true"></i></span>Metas viram progresso visível — crie a primeira.</div></div>';
+      if (concluidas.length) html += '<details class="help"><summary><i class="fa-solid fa-flag-checkered" aria-hidden="true"></i> Concluídas ('+concluidas.length+')</summary>'+concluidas.map(metaCardHTML).join('')+'</details>';
     } else {
       const ano = Number(params[1]) || new Date().getFullYear();
       const doAno = T('metas').filter(m => (m.ano || (m.prazo ? anoDe(m.prazo) : null)) === ano);
       const batidas = doAno.filter(m => metaProgresso(m).atingida || m.concluida).length;
-      html += '<div class="row" style="margin-bottom:10px"><button class="btn small" data-act="nav" data-r="metas/ano/'+(ano-1)+'">←</button>'
-        + '<b style="flex:1;text-align:center">'+ano+'</b><button class="btn small" data-act="nav" data-r="metas/ano/'+(ano+1)+'">→</button></div>'
+      html += '<div class="row" style="margin-bottom:10px"><button class="btn small" data-act="nav" data-r="metas/ano/'+(ano-1)+'"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i></button>'
+        + '<b style="flex:1;text-align:center">'+ano+'</b><button class="btn small" data-act="nav" data-r="metas/ano/'+(ano+1)+'"><i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button></div>'
         + '<div class="grid3"><div class="kpi"><div class="l">metas do ano</div><div class="v">'+doAno.length+'</div></div>'
         + '<div class="kpi"><div class="l">batidas</div><div class="v ok">'+batidas+'</div></div>'
         + '<div class="kpi"><div class="l">taxa</div><div class="v">'+(doAno.length?Math.round(batidas/doAno.length*100):0)+'%</div></div></div>'
         + doAno.map(metaCardHTML).join('')
-        + '<button class="btn" data-act="nav" data-r="retrospectiva" style="margin-top:6px">🎉 Ver retrospectiva do ano</button>';
+        + '<button class="btn" data-act="nav" data-r="retrospectiva" style="margin-top:6px"><i class="fa-solid fa-champagne-glasses" aria-hidden="true"></i> Ver retrospectiva do ano</button>';
     }
     return html;
   }
@@ -4917,14 +4920,14 @@ function metaModal(m) {
   const vals = m || { direcao:'aumentar', ano: new Date().getFullYear(), fator_conversao: 1 };
   const vincOpts = tipo => tipo === 'habito' ? habitosAtivos().map(h => ({v:h.id, t:h.icone+' '+h.nome}))
     : tipo === 'categoria_financeira' ? T('categorias_financeiras').map(c => ({v:c.id, t:c.nome})) : [];
-  modal('<div class="bx-h"><div class="h2">'+(m?'Editar':'Nova')+' meta</div><button class="iconbtn" data-act="m-close">✕</button></div>'
+  modal('<div class="bx-h"><div class="h2">'+(m?'Editar':'Nova')+' meta</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + '<div class="field"><label>Nome *</label><input class="input" id="mt-nome" value="'+esc(vals.nome||'')+'" autofocus placeholder="ex.: Correr 300 km no ano"></div>'
     + '<div class="frow"><div class="field"><label>Alvo *</label><input class="input" type="number" step="any" id="mt-alvo" value="'+(vals.valor_alvo??'')+'"></div>'
     + '<div class="field"><label>Unidade</label><input class="input" id="mt-uni" value="'+esc(vals.unidade||'')+'" placeholder="km, livros, R$…"></div></div>'
     + '<div class="frow"><div class="field"><label>Vínculo automático</label><select class="select" id="mt-vinc" data-chg="mt-vinc-chg">'
     + VINCULOS_META.map(([v,l]) => '<option value="'+v+'"'+(v===(vals.vinculo_tipo||'')?' selected':'')+'>'+l+'</option>').join('')+'</select></div>'
     + '<div class="field"><label>Direção</label><select class="select" id="mt-dir">'
-    + [['aumentar','⬆️ aumentar'],['reduzir','⬇️ reduzir']].map(([v,l]) => '<option value="'+v+'"'+(v===vals.direcao?' selected':'')+'>'+l+'</option>').join('')+'</select></div></div>'
+    + [['aumentar','<i class="fa-solid fa-upload" aria-hidden="true"></i> aumentar'],['reduzir','<i class="fa-solid fa-download" aria-hidden="true"></i> reduzir']].map(([v,l]) => '<option value="'+v+'"'+(v===vals.direcao?' selected':'')+'>'+l+'</option>').join('')+'</select></div></div>'
     + '<div class="field" id="mt-vinc-id-box" style="'+(vincOpts(vals.vinculo_tipo).length?'':'display:none')+'"><label>Qual?</label><select class="select" id="mt-vinc-id">'
     + vincOpts(vals.vinculo_tipo).map(o => '<option value="'+o.v+'"'+(o.v===vals.vinculo_id?' selected':'')+'>'+esc(o.t)+'</option>').join('')+'</select></div>'
     + '<div class="frow"><div class="field"><label>Ano (opcional)</label><input class="input" type="number" id="mt-ano" value="'+(vals.ano||'')+'"></div>'
@@ -4965,11 +4968,11 @@ act('meta-del', el => { const m = {...byId('metas', el.dataset.id)};
   toast('Meta excluída.', {undo: () => { dbUpsert('metas', m); render(); }}); });
 act('meta-reg', el => {
   const m = byId('metas', el.dataset.id);
-  modal('<div class="bx-h"><div class="h2">'+esc(m.nome)+'</div><button class="iconbtn" data-act="m-close">✕</button></div>'
+  modal('<div class="bx-h"><div class="h2">'+esc(m.nome)+'</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + '<div class="frow"><div class="field"><label>Quanto somar</label><input class="input" type="number" step="any" id="mr-val" autofocus></div>'
     + '<div class="field"><label>Data</label><input class="input" type="date" id="mr-data" value="'+hoje()+'"></div></div>'
     + '<div class="field"><label>Nota</label><input class="input" id="mr-nota"></div>'
-    + '<div class="bx-foot"><button class="btn primary" data-act="meta-reg-save" data-id="'+m.id+'">✓ Registrar</button></div>');
+    + '<div class="bx-foot"><button class="btn primary" data-act="meta-reg-save" data-id="'+m.id+'"><i class="fa-solid fa-check" aria-hidden="true"></i> Registrar</button></div>');
 });
 act('meta-reg-save', el => {
   const v = Number($('#mr-val').value);
@@ -5088,9 +5091,9 @@ HojeExtras.alertas.push(() => {
   const venc = T('lancamentos_financeiros').filter(l => !l.pago && l.data <= limite);
   if (!venc.length) return '';
   const atrasos = venc.filter(l => l.data < hoje()).length;
-  return '<div class="banner '+(atrasos ? 'err' : 'warn')+'" data-act="nav" data-r="financas" style="cursor:pointer">💸 '
+  return '<div class="banner '+(atrasos ? 'err' : 'warn')+'" data-act="nav" data-r="financas" style="cursor:pointer"><i class="fa-solid fa-money-bill-transfer" aria-hidden="true"></i> '
     + venc.length + ' conta'+(venc.length>1?'s':'')+' vencendo em até 3 dias ('+fmtBRL(sum(venc.map(l=>l.valor)))+')'
-    + (atrasos ? ' — '+atrasos+' já vencida'+(atrasos>1?'s':'') : '') + ' →</div>';
+    + (atrasos ? ' — '+atrasos+' já vencida'+(atrasos>1?'s':'') : '') + ' <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></div>';
 });
 /* alerta na Hoje: categorias com limite estourado ou perto (≥80%) no mês corrente */
 HojeExtras.alertas.push(() => {
@@ -5101,8 +5104,8 @@ HojeExtras.alertas.push(() => {
   const partes = [];
   if (estourou.length) partes.push('🔴 ' + estourou.length + ' categoria'+(estourou.length>1?'s':'')+' estourou'+(estourou.length>1?'aram':'')+' o limite');
   if (perto.length) partes.push('🟡 ' + perto.length + ' perto do limite');
-  return '<div class="banner '+(estourou.length ? 'err' : 'warn')+'" data-act="nav" data-r="financas" style="cursor:pointer">🎯 '
-    + partes.join(' · ') + ' este mês →</div>';
+  return '<div class="banner '+(estourou.length ? 'err' : 'warn')+'" data-act="nav" data-r="financas" style="cursor:pointer"><i class="fa-solid fa-bullseye" aria-hidden="true"></i> '
+    + partes.join(' · ') + ' este mês <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></div>';
 });
 /* pré-carrega o mês corrente para o alerta acima funcionar mesmo sem visitar Finanças */
 BootHooks.push(() => { if (FLAGS.onboarded) movCarregarMes(mesDe(hoje())).then(() => {
@@ -5113,7 +5116,7 @@ BootHooks.push(() => { if (FLAGS.onboarded) movCarregarMes(mesDe(hoje())).then((
 act('qa-gasto', () => { closeModal(); lancRapidoModal('saida'); });
 function lancRapidoModal(tipo) {
   const cats = T('categorias_financeiras').filter(c => c.tipo === tipo);
-  modal('<div class="bx-h"><div class="h2">'+(tipo==='saida'?'💸 Novo gasto':'💵 Nova entrada')+'</div><button class="iconbtn" data-act="m-close">✕</button></div>'
+  modal('<div class="bx-h"><div class="h2">'+(tipo==='saida'?'<i class="fa-solid fa-money-bill-transfer" aria-hidden="true"></i> Novo gasto':'<i class="fa-solid fa-money-bill" aria-hidden="true"></i> Nova entrada')+'</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + '<div class="field"><label>Valor (R$) *</label><input class="input" id="lc-valor" inputmode="decimal" autofocus placeholder="0,00" style="font-size:22px;font-weight:700"></div>'
     + '<div class="frow"><div class="field"><label>Categoria</label><select class="select" id="lc-cat">'
     + cats.map(c => '<option value="'+c.id+'">'+esc(c.nome)+'</option>').join('') + '<option value="">— sem categoria —</option></select></div>'
@@ -5122,7 +5125,7 @@ function lancRapidoModal(tipo) {
     + '<div class="frow"><div class="field"><label>Descrição</label><input class="input" id="lc-desc" placeholder="ex.: mercado"></div>'
     + '<div class="field"><label>Data</label><input class="input" type="date" id="lc-data" value="'+hoje()+'"></div></div>'
     + '<label class="checkline"><input type="checkbox" id="lc-pago" checked> já '+(tipo==='saida'?'pago':'recebido')+'</label>'
-    + '<div class="bx-foot"><button class="btn primary big" data-act="lc-salvar" data-tipo="'+tipo+'">✓ Salvar</button></div>');
+    + '<div class="bx-foot"><button class="btn primary big" data-act="lc-salvar" data-tipo="'+tipo+'"><i class="fa-solid fa-check" aria-hidden="true"></i> Salvar</button></div>');
 }
 act('lc-salvar', el => {
   const valor = parseValor($('#lc-valor').value);
@@ -5155,11 +5158,11 @@ reg('financas', {
   render: (params) => {
     const aba = financasAba(params);
     const ymFluxo = aba === 'fluxo' ? (params[1] || mesDe(hoje())) : mesDe(hoje());
-    let html = '<div class="row wrap" style="margin-bottom:10px"><div class="h1" style="flex:1">💰 Finanças</div>'
-      + '<div class="seg"><button class="'+(aba==='resumo'?'on':'')+'" data-act="nav" data-r="financas">📊 Resumo</button>'
-      + '<button class="'+(aba==='fluxo'?'on':'')+'" data-act="nav" data-r="financas/fluxo/'+ymFluxo+'">💸 Fluxo</button>'
-      + '<button class="'+(aba==='investimentos'?'on':'')+'" data-act="nav" data-r="financas/investimentos">📈 Investimentos</button></div></div>';
-    if (aba === 'investimentos') return html + (window.investTabHTML ? investTabHTML(params) : '<div class="card"><div class="empty"><span class="em">🚧</span>Investimentos chegam na próxima etapa.</div></div>');
+    let html = '<div class="row wrap" style="margin-bottom:10px"><div class="h1" style="flex:1"><i class="fa-solid fa-sack-dollar" aria-hidden="true"></i> Finanças</div>'
+      + '<div class="seg"><button class="'+(aba==='resumo'?'on':'')+'" data-act="nav" data-r="financas"><i class="fa-solid fa-chart-column" aria-hidden="true"></i> Resumo</button>'
+      + '<button class="'+(aba==='fluxo'?'on':'')+'" data-act="nav" data-r="financas/fluxo/'+ymFluxo+'"><i class="fa-solid fa-money-bill-transfer" aria-hidden="true"></i> Fluxo</button>'
+      + '<button class="'+(aba==='investimentos'?'on':'')+'" data-act="nav" data-r="financas/investimentos"><i class="fa-solid fa-chart-line" aria-hidden="true"></i> Investimentos</button></div></div>';
+    if (aba === 'investimentos') return html + (window.investTabHTML ? investTabHTML(params) : '<div class="card"><div class="empty"><span class="em"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i></span>Investimentos chegam na próxima etapa.</div></div>');
     if (aba === 'fluxo') return html + fluxoTabHTML(params[1] || mesDe(hoje()));
     return html + resumoTabHTML(mesDe(hoje()));
   },
@@ -5199,7 +5202,7 @@ function resumoTabHTML(ymAtual) {
   const carregando = MOV.resumoStatus === 'carregando' || MOV.resumoStatus === undefined;
   const erro = MOV.resumoStatus === 'erro' ? MOV.resumoErro : null;
   let html = '';
-  if (erro) html += '<div class="banner err">⚠️ Não consegui carregar o resumo: '+esc(erro)+' <span class="x" data-act="mov-resumo-recarregar">tentar de novo</span></div>';
+  if (erro) html += '<div class="banner err"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> Não consegui carregar o resumo: '+esc(erro)+' <span class="x" data-act="mov-resumo-recarregar">tentar de novo</span></div>';
 
   const meses12 = movMesesAte(ymAtual, 12).map(ym => ({ ym, ...movMesTotais(ym) }));
   const meses6 = meses12.slice(-6);
@@ -5216,11 +5219,11 @@ function resumoTabHTML(ymAtual) {
     + '<div class="kpi"><div class="l">taxa de poupança</div><div class="v '+(taxaPoupanca==null?'muted':taxaPoupanca>=0?'ok':'err')+'">'
       + (taxaPoupanca==null?'—':(taxaPoupanca>=0?'+':'')+fmtNum(taxaPoupanca*100,1)+'%')+'</div><div class="d muted tiny">últimos 6 meses</div></div></div>'
     + '<div class="row wrap" style="margin:2px 0 14px">'
-    + '<button class="btn primary" data-act="nav" data-r="financas/fluxo/'+ymAtual+'">💸 Ver '+fmtMes(ymAtual)+' em detalhe</button>'
+    + '<button class="btn primary" data-act="nav" data-r="financas/fluxo/'+ymAtual+'"><i class="fa-solid fa-money-bill-transfer" aria-hidden="true"></i> Ver '+fmtMes(ymAtual)+' em detalhe</button>'
     + '<button class="iconbtn" data-act="mov-resumo-recarregar" title="Recarregar resumo">⟳</button></div>';
 
   if (temDados) {
-    html += '<div class="card"><div class="h2">📈 Receita, despesa e lucro (12 meses)</div>'
+    html += '<div class="card"><div class="h2"><i class="fa-solid fa-chart-line" aria-hidden="true"></i> Receita, despesa e lucro (12 meses)</div>'
       + '<div class="tiny muted" style="margin-bottom:6px">receita acima do eixo, despesa abaixo; a linha é o lucro do mês (receita − despesa)</div>'
       + svgFluxoMensal(meses12.map(m => ({ x: movMesCurto(m.ym), receita: m.entradas, despesa: m.saidas, lucro: m.saldo })),
           { fmt: v => (v < 0 ? '−' : '') + fmtNum(Math.abs(v)/1000, 1) + 'k' })
@@ -5253,15 +5256,15 @@ function fluxoTabHTML(ym) {
   const mv = MOV.mensal[ym] || movMensalZero(ym);
   const { entradas, saidas, saldo, manualEntradas, manualSaidas } = movMesTotais(ym);
   const mesAnt = movMesAdd(ym, -1), mesProx = movMesAdd(ym, 1);
-  let html = '<div class="row" style="margin-bottom:10px"><button class="btn small" data-act="nav" data-r="financas/fluxo/'+mesAnt+'">←</button>'
+  let html = '<div class="row" style="margin-bottom:10px"><button class="btn small" data-act="nav" data-r="financas/fluxo/'+mesAnt+'"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i></button>'
     + '<b style="flex:1;text-align:center">'+ucfirst(fmtMes(ym))+(carregando?' <span class="muted tiny">carregando…</span>':'')+'</b>'
-    + '<button class="btn small" data-act="nav" data-r="financas/fluxo/'+mesProx+'">→</button>'
+    + '<button class="btn small" data-act="nav" data-r="financas/fluxo/'+mesProx+'"><i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button>'
     + '<button class="iconbtn" data-act="mov-recarregar" data-ym="'+ym+'" title="Recarregar dados do mês">⟳</button></div>';
-  if (erro) html += '<div class="banner err">⚠️ Não consegui carregar os dados deste mês do Supabase: '+esc(erro)+' <span class="x" data-act="mov-recarregar" data-ym="'+ym+'">tentar de novo</span></div>';
+  if (erro) html += '<div class="banner err"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> Não consegui carregar os dados deste mês do Supabase: '+esc(erro)+' <span class="x" data-act="mov-recarregar" data-ym="'+ym+'">tentar de novo</span></div>';
   // aviso de cobertura
   const cob = MOV.cobertura[ym], nota = MOV_COBERTURA_NOTAS[ym];
   if (cob && (Number(cob.qtd_receitas) === 0 || Number(cob.qtd_despesas_conta) === 0)) {
-    html += '<div class="banner warn">⚠️ Dados incompletos neste mês'+(nota?': '+esc(nota):'.')+'</div>';
+    html += '<div class="banner warn"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> Dados incompletos neste mês'+(nota?': '+esc(nota):'.')+'</div>';
   } else if (nota) {
     html += '<div class="banner acc">ℹ️ '+esc(nota)+'</div>';
   }
@@ -5269,25 +5272,25 @@ function fluxoTabHTML(ym) {
     + '<div class="kpi"><div class="l">entradas</div><div class="v ok">'+fmtBRL(entradas)+'</div>'+(manualEntradas?'<div class="d muted tiny">inclui '+fmtBRL(manualEntradas)+' lançado manualmente</div>':'')+'</div>'
     + '<div class="kpi"><div class="l">saídas</div><div class="v err">'+fmtBRL(saidas)+'</div>'+(manualSaidas?'<div class="d muted tiny">inclui '+fmtBRL(manualSaidas)+' lançado manualmente</div>':'')+'</div>'
     + '<div class="kpi"><div class="l">saldo do mês</div><div class="v '+(saldo>=0?'ok':'err')+'">'+fmtBRL(saldo)+'</div></div>'
-    + '<div class="kpi" style="border-color:rgba(124,92,252,.5)"><div class="l acc">📈 investido no mês</div><div class="v acc">'+fmtBRL(aportadoNoMes(ym))+'</div><div class="d muted tiny">aporte não é despesa</div></div></div>'
+    + '<div class="kpi" style="border-color:rgba(124,92,252,.5)"><div class="l acc"><i class="fa-solid fa-chart-line" aria-hidden="true"></i> investido no mês</div><div class="v acc">'+fmtBRL(aportadoNoMes(ym))+'</div><div class="d muted tiny">aporte não é despesa</div></div></div>'
     + '<div class="row wrap" style="margin:2px 0 14px">'
     + '<button class="btn primary" data-act="qa-gasto">+ Gasto</button>'
     + '<button class="btn" data-act="lc-nova-entrada">+ Entrada</button>'
     + '<button class="btn" data-act="lc-completo">+ Conta a pagar / recorrente</button>'
-    + '<button class="btn" data-act="fin-import">📥 Importar CSV</button>'
-    + '<button class="btn ghost" data-act="fin-cats">🏷️ Categorias</button>'
-    + '<button class="btn ghost" data-act="fin-contas">🏦 Contas</button></div>';
+    + '<button class="btn" data-act="fin-import"><i class="fa-solid fa-inbox" aria-hidden="true"></i> Importar CSV</button>'
+    + '<button class="btn ghost" data-act="fin-cats"><i class="fa-solid fa-tag" aria-hidden="true"></i> Categorias</button>'
+    + '<button class="btn ghost" data-act="fin-contas"><i class="fa-solid fa-building-columns" aria-hidden="true"></i> Contas</button></div>';
   // contas a pagar / receber (lançamentos manuais — inalterado)
   const pend = ordenar(T('lancamentos_financeiros').filter(l => !l.pago), l => l.data).filter(l => l.data <= fimDoMes(ym));
   if (pend.length) {
-    html += '<div class="card pad0"><div class="sec-head" style="padding:12px 14px 4px">📌 A pagar / receber</div><div class="list" style="padding:0 10px 8px">'
+    html += '<div class="card pad0"><div class="sec-head" style="padding:12px 14px 4px"><i class="fa-solid fa-thumbtack" aria-hidden="true"></i> A pagar / receber</div><div class="list" style="padding:0 10px 8px">'
       + pend.map(l => { const atras = l.data < hoje();
-        return '<div class="item" data-act="lc-edit" data-id="'+l.id+'"><span>'+(l.tipo==='saida'?'💸':'💵')+'</span>'
+        return '<div class="item" data-act="lc-edit" data-id="'+l.id+'"><span>'+(l.tipo==='saida'?'<i class="fa-solid fa-money-bill-transfer" aria-hidden="true"></i>':'<i class="fa-solid fa-money-bill" aria-hidden="true"></i>')+'</span>'
           + '<div class="grow"><div class="ttl">'+esc(l.descricao||((catFin(l.categoria_id)||{}).nome)||'lançamento')+'</div>'
           + '<div class="sub"><span class="'+(atras?'err':l.data<=addDias(hoje(),3)?'warn':'')+'">vence '+fmtData(l.data)+'</span>'
           + (catFin(l.categoria_id)?' · '+esc(catFin(l.categoria_id).nome):'')+'</div></div>'
           + '<b class="'+(l.tipo==='saida'?'err':'ok')+'">'+fmtBRL(l.valor)+'</b>'
-          + '<button class="btn small ok" data-act="lc-pagar" data-id="'+l.id+'">✓ '+(l.tipo==='saida'?'pagar':'receber')+'</button></div>'; }).join('') + '</div></div>';
+          + '<button class="btn small ok" data-act="lc-pagar" data-id="'+l.id+'"><i class="fa-solid fa-check" aria-hidden="true"></i> '+(l.tipo==='saida'?'pagar':'receber')+'</button></div>'; }).join('') + '</div></div>';
   }
   // lançamentos do mês (usado aqui, no limite por categoria e no bloco "fora do orçamento" logo abaixo)
   const todos = MOV.lancamentos[ym] || [];
@@ -5296,11 +5299,11 @@ function fluxoTabHTML(ym) {
   // fora do orçamento: só investimento (aporte/resgate) — patrimônio, não consumo/renda.
   // Financiamento (empréstimo) já soma em entradas/saídas acima, então não entra mais aqui.
   const foraItens = ordenar(todos.filter(l => l.grupo_fluxo === 'investimento'), l => l.data, true);
-  html += '<div class="card"><div class="h2">📦 Fora do orçamento (investimentos)</div><div class="row wrap" style="gap:22px">'
+  html += '<div class="card"><div class="h2"><i class="fa-solid fa-box" aria-hidden="true"></i> Fora do orçamento (investimentos)</div><div class="row wrap" style="gap:22px">'
     + '<div><div class="tiny muted">aportes</div><div class="v acc">'+fmtBRL(mv.aportes_investimento)+'</div></div>'
     + '<div><div class="tiny muted">resgates</div><div class="v acc">'+fmtBRL(mv.resgates_investimento)+'</div></div></div>'
     + '<div class="tiny muted" style="margin:8px 0">Aportes e resgates nunca entram em entradas/saídas — são estes lançamentos:</div>'
-    + (foraItens.length ? '<div class="list">' + foraItens.map(l => '<div class="item"><span>'+(l.tipo==='despesa'?'💸':'💵')+'</span>'
+    + (foraItens.length ? '<div class="list">' + foraItens.map(l => '<div class="item"><span>'+(l.tipo==='despesa'?'<i class="fa-solid fa-money-bill-transfer" aria-hidden="true"></i>':'<i class="fa-solid fa-money-bill" aria-hidden="true"></i>')+'</span>'
         + '<div class="grow"><div class="ttl">'+esc(l.descricao)+' <span class="badge acc">'+esc(l.grupo_fluxo)+'</span></div>'
         + '<div class="sub">'+fmtData(l.data)+' · '+esc(l.categoria_geral)+' › '+esc(l.categoria_especifica)+'</div></div>'
         + '<b class="'+(l.tipo==='despesa'?'err':'ok')+'">'+(l.tipo==='despesa'?'−':'+')+fmtBRL(l.valor)+'</b></div>').join('') + '</div>'
@@ -5339,11 +5342,11 @@ function fluxoTabHTML(ym) {
         if (l.consolidado) badges.push('<span class="badge ok">consolidado ('+l.qtd_itens+')</span>');
         if (l.revisar) badges.push('<span class="badge warn" title="'+esc(l.motivo_revisao||'')+'">a revisar</span>');
         const clique = l.consolidado ? ' data-act="mov-detalhe" data-chave="'+esc(l.chave_dedupe)+'" data-ym="'+ym+'"' : '';
-        return '<div class="item"'+clique+'><span>'+(l.tipo==='despesa'?'💸':'💵')+'</span>'
+        return '<div class="item"'+clique+'><span>'+(l.tipo==='despesa'?'<i class="fa-solid fa-money-bill-transfer" aria-hidden="true"></i>':'<i class="fa-solid fa-money-bill" aria-hidden="true"></i>')+'</span>'
           + '<div class="grow"><div class="ttl">'+esc(l.descricao)+'</div>'
           + '<div class="sub">'+fmtData(l.data)+' · '+esc(l.categoria_geral)+' › '+esc(l.categoria_especifica)+' '+badges.join(' ')+'</div></div>'
           + '<b class="'+(l.tipo==='despesa'?'err':'ok')+'">'+(l.tipo==='despesa'?'−':'+')+fmtBRL(l.valor)+'</b></div>';
-      }).join('') || '<div class="empty"><span class="em">💸</span>'+(carregando?'Carregando…':'Nenhum lançamento neste mês.')+'</div>') + '</div></div>';
+      }).join('') || '<div class="empty"><span class="em"><i class="fa-solid fa-money-bill-transfer" aria-hidden="true"></i></span>'+(carregando?'Carregando…':'Nenhum lançamento neste mês.')+'</div>') + '</div></div>';
   return html;
 }
 /* Card "🎯 Limite por categoria": quanto o usuário planeja gastar por categoria no mês,
@@ -5363,7 +5366,7 @@ function limiteCategoriaCardHTML(ym, lancamentos) {
     if (!limite) {
       return '<div class="item" data-act="fin-limite-editar" data-nome="'+esc(nome)+'"><span class="dot" style="background:'+movCatCor(nome)+'"></span>'
         + '<div class="grow"><div class="ttl">'+esc(nome)+'</div><div class="sub">'+fmtBRL(gasto)+' gasto este mês · sem limite definido</div></div>'
-        + '<span class="badge acc">🎯 definir</span></div>';
+        + '<span class="badge acc"><i class="fa-solid fa-bullseye" aria-hidden="true"></i> definir</span></div>';
     }
     const pct = gasto / limite;
     if (pct > 1) estourou++; else if (pct >= 0.8) perto++;
@@ -5375,9 +5378,9 @@ function limiteCategoriaCardHTML(ym, lancamentos) {
   const resumo = (estourou || perto)
     ? '<div class="banner '+(estourou?'err':'warn')+' tiny" style="margin-bottom:10px">'
       + (estourou ? '🔴 ' + estourou + ' categoria'+(estourou>1?'s':'')+' estourou'+(estourou>1?'aram':'')+' o limite' : '')
-      + (estourou && perto ? ' · ' : '') + (perto ? '🟡 ' + perto + ' perto do limite (≥80%)' : '') + '</div>'
+      + (estourou && perto ? ' · ' : '') + (perto ? '<i class="fa-solid fa-circle" aria-hidden="true"></i> ' + perto + ' perto do limite (≥80%)' : '') + '</div>'
     : '';
-  return '<div class="card"><div class="card-h"><div class="h2" style="flex:1">🎯 Limite por categoria</div>'
+  return '<div class="card"><div class="card-h"><div class="h2" style="flex:1"><i class="fa-solid fa-bullseye" aria-hidden="true"></i> Limite por categoria</div>'
     + (semLimite.length ? '<button class="btn small" data-act="fin-limite-add">+ Novo limite</button>' : '')+'</div>'
     + resumo
     + (linhas || '<div class="empty small">Defina quanto pretende gastar por categoria este mês e acompanhe aqui.</div>')
@@ -5456,7 +5459,7 @@ function movSalarioCardHTML(ym, carregando) {
     if (l.ano_mes === ym) g.doMes += Number(l.valor);
   });
   const fontes = Object.values(porFonte).sort((a, b) => b.doMes - a.doMes);
-  return '<div class="card"><div class="h2">💼 Salário por fonte</div>'
+  return '<div class="card"><div class="h2"><i class="fa-solid fa-briefcase" aria-hidden="true"></i> Salário por fonte</div>'
     + '<div class="tiny muted" style="margin-bottom:12px">Os dois pagadores chegam como Pix e ficavam somados numa linha só.</div>'
     + fontes.map(f => {
         const itens = ordenar(doMes.filter(l => movFonteSalario(l) === f.nome), l => l.data);
@@ -5483,7 +5486,7 @@ function movSalarioCardHTML(ym, carregando) {
    mês corrente — trecho tracejado. "Total" soma os tetos de todas as categorias. */
 function custoCategoriaCardHTML(ym, carregando) {
   const serie = MOV.catSerie[ym + ':13'];
-  const titulo = '<div class="h2">🎯 Custo × teto por categoria</div>';
+  const titulo = '<div class="h2"><i class="fa-solid fa-bullseye" aria-hidden="true"></i> Custo × teto por categoria</div>';
   if (!serie) return '<div class="card">'+titulo+'<div class="tiny muted">'+(carregando?'carregando…':'sem dados ainda')+'</div></div>';
   const meses = serie.meses.slice(-12), fechados = serie.meses.slice(0, 12).filter(m => m < ym);
   const porCat = serie.porCat;
@@ -5518,7 +5521,7 @@ function custoCategoriaCardHTML(ym, carregando) {
     + '<div class="legend" style="gap:14px;margin-top:4px"><span><i class="dot" style="background:'+cor+'"></i>custo ocorrido</span>'
     + '<span><i style="display:inline-block;width:14px;height:2px;background:var(--txt);vertical-align:middle;margin-right:4px"></i>teto (limite definido)</span>'
     + '<span><i style="display:inline-block;width:14px;height:0;border-top:2px dashed var(--txt);vertical-align:middle;margin-right:4px"></i>teto = média dos 12 meses anteriores</span></div>'
-    + '<div class="tiny muted" style="margin-top:6px">'+(acima ? '▲ ' + acima + ' de 12 meses acima do teto. ' : '')
+    + '<div class="tiny muted" style="margin-top:6px">'+(acima ? '<i class="fa-solid fa-caret-up" aria-hidden="true"></i> ' + acima + ' de 12 meses acima do teto. ' : '')
     + 'Média mensal (12 meses fechados): '+fmtBRL(sel === '__total' ? sum(cats.map(media)) : media(sel))
     + ' · <span class="x" data-act="'+(sel === '__total' ? 'fin-limite-add' : 'fin-limite-editar')+'" data-nome="'+esc(sel)+'">definir limite</span></div></div>';
 }
@@ -5533,12 +5536,12 @@ act('mov-cat-teto', el => { MOV_UI.catTeto = el.dataset.v; render({manterScroll:
    Visão por categoria (empilhada) ou por tipo. Somente leitura. */
 const PREV_TIPOS = { parcela: { nome: 'Parcelas no cartão', cor: '#7C5CFC' }, recorrente: { nome: 'Recorrentes (pix/boleto)', cor: '#5CC8FC' } };
 function movParcelasCardHTML() {
-  const titulo = '<div class="h2">🔮 Custos previstos</div>';
+  const titulo = '<div class="h2"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Custos previstos</div>';
   const carregando = MOV.parcelasStatus === 'carregando' || MOV.parcelasStatus === undefined;
   const erro = MOV.parcelasStatus === 'erro' ? MOV.parcelasErro : null;
   if (erro) {
     return '<div class="card">'+titulo
-      + '<div class="banner err">⚠️ Não consegui carregar a previsão: '+esc(erro)+' <span class="x" data-act="mov-parcelas-recarregar">tentar de novo</span></div></div>';
+      + '<div class="banner err"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> Não consegui carregar a previsão: '+esc(erro)+' <span class="x" data-act="mov-parcelas-recarregar">tentar de novo</span></div></div>';
   }
   if (carregando) return '<div class="card">'+titulo+'<div class="tiny muted">carregando…</div></div>';
   const meses = movMesesAte(movMesAdd(mesDe(hoje()), 5), 6);
@@ -5560,15 +5563,15 @@ function movParcelasCardHTML() {
     + '<button class="'+(visao==='tipo'?'on':'')+'" data-act="mov-prev-visao" data-v="tipo">por tipo</button></div></div>'
     + '<div class="row wrap" style="gap:22px;margin-bottom:10px">'
     + '<div><div class="tiny muted">próximos 6 meses</div><div class="v err">'+fmtBRL(totTipo('parcela') + totTipo('recorrente'))+'</div></div>'
-    + '<div><div class="tiny muted">💳 parcelas (garantido)</div><div class="v">'+fmtBRL(totTipo('parcela'))+'</div></div>'
-    + '<div><div class="tiny muted">🔁 recorrentes (estimado)</div><div class="v">'+fmtBRL(totTipo('recorrente'))+'</div></div></div>'
+    + '<div><div class="tiny muted"><i class="fa-solid fa-credit-card" aria-hidden="true"></i> parcelas (garantido)</div><div class="v">'+fmtBRL(totTipo('parcela'))+'</div></div>'
+    + '<div><div class="tiny muted"><i class="fa-solid fa-repeat" aria-hidden="true"></i> recorrentes (estimado)</div><div class="v">'+fmtBRL(totTipo('recorrente'))+'</div></div></div>'
     + svgBarrasEmpilhadas(meses, series, { h: 170, rotulo: movMesCurto, fmt: v => fmtNum(v/1000, 1) + 'k' })
     + '<div class="legend" style="gap:12px;flex-wrap:wrap;margin-top:4px">'
     + series.map(s => '<span><i class="dot" style="background:'+s.cor+'"></i>'+esc(s.nome)+' <b>'+fmtBRL(sum(Object.values(s.valores)))+'</b></span>').join('') + '</div>'
     + '<div class="tiny muted" style="margin-top:6px">Mês corrente: parcelas da fatura que ainda não fechou + recorrentes ainda não pagos. Não inclui compras à vista futuras no cartão.</div>';
   if (abertos.length) {
     html += '<div class="row" style="margin-top:12px;cursor:pointer" data-act="mov-parcelas-toggle">'
-      + '<b class="tiny">'+(MOV_UI.parcelasAbertas?'▾':'▸')+' 💳 parcelamentos em aberto ('+abertos.length+')</b></div>';
+      + '<b class="tiny">'+(MOV_UI.parcelasAbertas?'<i class="fa-solid fa-caret-down" aria-hidden="true"></i>':'<i class="fa-solid fa-caret-right" aria-hidden="true"></i>')+' <i class="fa-solid fa-credit-card" aria-hidden="true"></i> parcelamentos em aberto ('+abertos.length+')</b></div>';
     if (MOV_UI.parcelasAbertas) {
       html += '<div class="list" style="margin-top:6px">' + abertos.map(p => {
         const cat = movCatExibicao(p);
@@ -5580,7 +5583,7 @@ function movParcelasCardHTML() {
   }
   if (recorrentes.length) {
     html += '<div class="row" style="margin-top:10px;cursor:pointer" data-act="mov-recorrentes-toggle">'
-      + '<b class="tiny">'+(MOV_UI.recorrentesAbertos?'▾':'▸')+' 🔁 recorrentes detectados ('+recorrentes.length+')</b></div>';
+      + '<b class="tiny">'+(MOV_UI.recorrentesAbertos?'<i class="fa-solid fa-caret-down" aria-hidden="true"></i>':'<i class="fa-solid fa-caret-right" aria-hidden="true"></i>')+' <i class="fa-solid fa-repeat" aria-hidden="true"></i> recorrentes detectados ('+recorrentes.length+')</b></div>';
     if (MOV_UI.recorrentesAbertos) {
       html += '<div class="list" style="margin-top:6px">' + recorrentes.map(r => {
         const cat = movCatExibicao(r);
@@ -5621,16 +5624,16 @@ act('mov-detalhe', async el => {
   const chave = el.dataset.chave, ym = el.dataset.ym;
   const linha = (MOV.lancamentos[ym] || []).find(l => l.chave_dedupe === chave);
   const titulo = linha ? esc(linha.descricao) : 'Detalhe';
-  const ov = modal('<div class="bx-h"><div class="h2">'+titulo+'</div><button class="iconbtn" data-act="m-close">✕</button></div><div class="empty small">carregando…</div>');
+  const ov = modal('<div class="bx-h"><div class="h2">'+titulo+'</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div><div class="empty small">carregando…</div>');
   const box = ov.querySelector('.box');
   try {
     const itens = await fetchMovDetalhe(chave);
     const total = sum(itens.map(i => Number(i.valor)));
-    box.innerHTML = '<div class="grab"></div><div class="bx-h"><div class="h2">'+titulo+'</div><button class="iconbtn" data-act="m-close">✕</button></div>'
+    box.innerHTML = '<div class="grab"></div><div class="bx-h"><div class="h2">'+titulo+'</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
       + '<div class="list">' + itens.map(i => '<div class="item"><div class="grow"><div class="ttl">'+esc(i.descricao)+'</div><div class="sub">'+fmtData(i.data)+'</div></div><b>'+fmtBRL(i.valor)+'</b></div>').join('') + '</div>'
       + '<div class="row" style="margin-top:8px;justify-content:space-between"><b>Total dos itens</b><b>'+fmtBRL(total)+'</b></div>';
   } catch (e) {
-    box.innerHTML = '<div class="grab"></div><div class="bx-h"><div class="h2">'+titulo+'</div><button class="iconbtn" data-act="m-close">✕</button></div>'
+    box.innerHTML = '<div class="grab"></div><div class="bx-h"><div class="h2">'+titulo+'</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
       + '<div class="banner err">Falha ao carregar itens: '+esc(e.msg || String(e))+'</div>';
   }
 });
@@ -5792,11 +5795,11 @@ function csvDraw() {
     corpo = '<p class="muted small" style="margin-top:0">Suba um arquivo <b>.csv</b> com seus gastos e receitas. '
       + 'Colunas aceitas: <kbd>data</kbd> <kbd>descricao</kbd> <kbd>valor</kbd> <kbd>tipo</kbd> <kbd>categoria</kbd> <kbd>conta</kbd> <kbd>status</kbd> '
       + '— só <b>data</b> e <b>valor</b> são obrigatórias. Aceita <code>;</code> ou <code>,</code> como separador, valores em 1.234,56 ou 1,234.56, e datas em AAAA-MM-DD ou DD/MM/AAAA.</p>'
-      + '<div class="row wrap" style="margin-bottom:12px"><button class="btn" data-act="fin-csv-modelo">⬇️ Baixar planilha padrão</button></div>'
+      + '<div class="row wrap" style="margin-bottom:12px"><button class="btn" data-act="fin-csv-modelo"><i class="fa-solid fa-download" aria-hidden="true"></i> Baixar planilha padrão</button></div>'
       + '<div class="field"><label>Arquivo CSV</label><input class="input" type="file" id="csv-file" accept=".csv,text/csv"></div>'
       + '<div class="field"><label>ou cole o conteúdo aqui</label><textarea class="textarea" id="csv-txt" rows="5" placeholder="data;descricao;valor;tipo;categoria;conta;status"></textarea></div>'
       + '<div class="bx-foot"><button class="btn ghost" data-act="m-close">Cancelar</button>'
-      + '<button class="btn primary" data-act="csv-analisar">Analisar →</button></div>';
+      + '<button class="btn primary" data-act="csv-analisar">Analisar <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button></div>';
   } else {
     const novas = r.linhas.filter(l => !l.dup), dups = r.linhas.filter(l => l.dup);
     const entradas = sum(novas.filter(l => l.tipo === 'entrada').map(l => l.valor));
@@ -5808,23 +5811,23 @@ function csvDraw() {
       + '<div class="kpi"><div class="l">entradas</div><div class="v ok" style="font-size:17px">'+fmtBRL(entradas)+'</div></div>'
       + '<div class="kpi"><div class="l">saídas</div><div class="v err" style="font-size:17px">'+fmtBRL(saidas)+'</div></div>'
       + '<div class="kpi"><div class="l">já existiam</div><div class="v">'+dups.length+'</div></div></div>'
-      + (r.erros.length ? '<div class="banner warn">⚠️ '+r.erros.length+' linha'+(r.erros.length>1?'s':'')+' ignorada'+(r.erros.length>1?'s':'')+':<br>'
+      + (r.erros.length ? '<div class="banner warn"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> '+r.erros.length+' linha'+(r.erros.length>1?'s':'')+' ignorada'+(r.erros.length>1?'s':'')+':<br>'
           + r.erros.slice(0, 5).map(esc).join('<br>') + (r.erros.length > 5 ? '<br>…' : '') + '</div>' : '')
       + (dups.length ? '<div class="banner acc">'+dups.length+' lançamento'+(dups.length>1?'s':'')+' já existia'+(dups.length>1?'m':'')+' (mesma data, valor, tipo e descrição) e não '+(dups.length>1?'serão duplicados':'será duplicado')+'.</div>' : '')
-      + (catsNovas.length ? '<div class="banner ok">🏷️ Categorias que serão criadas: '+catsNovas.map(esc).join(', ')+'</div>' : '')
-      + (contasNovas.length ? '<div class="banner ok">🏦 Contas que serão criadas: '+contasNovas.map(esc).join(', ')+'</div>' : '')
+      + (catsNovas.length ? '<div class="banner ok"><i class="fa-solid fa-tag" aria-hidden="true"></i> Categorias que serão criadas: '+catsNovas.map(esc).join(', ')+'</div>' : '')
+      + (contasNovas.length ? '<div class="banner ok"><i class="fa-solid fa-building-columns" aria-hidden="true"></i> Contas que serão criadas: '+contasNovas.map(esc).join(', ')+'</div>' : '')
       + (novas.length ? '<div class="card pad0"><div class="list" style="padding:0 10px;max-height:38vh;overflow:auto">'
-        + novas.slice(0, 60).map(l => '<div class="item" style="cursor:default"><span>'+(l.tipo==='saida'?'💸':'💵')+'</span>'
+        + novas.slice(0, 60).map(l => '<div class="item" style="cursor:default"><span>'+(l.tipo==='saida'?'<i class="fa-solid fa-money-bill-transfer" aria-hidden="true"></i>':'<i class="fa-solid fa-money-bill" aria-hidden="true"></i>')+'</span>'
           + '<div class="grow"><div class="ttl">'+esc(l.descricao || '(sem descrição)')+'</div>'
           + '<div class="sub">'+fmtData(l.data)+(l.categoria?' · '+esc(l.categoria):'')+(l.conta?' · '+esc(l.conta):'')
           + ' · '+(l.pago?'<span class="ok">pago</span>':'<span class="warn">pendente</span>')+'</div></div>'
           + '<b class="'+(l.tipo==='saida'?'err':'ok')+'">'+fmtBRL(l.valor)+'</b></div>').join('')
         + (novas.length > 60 ? '<div class="tiny muted center" style="padding:6px">+'+(novas.length-60)+' não mostrada(s) — todas serão importadas</div>' : '')
-        + '</div></div>' : '<div class="empty"><span class="em">🤷</span>Nada novo para importar.</div>')
-      + '<div class="bx-foot"><button class="btn ghost" data-act="csv-voltar">← Trocar arquivo</button><span class="sp"></span>'
-      + '<button class="btn primary big" data-act="csv-confirmar"'+(novas.length?'':' disabled')+'>✓ Importar '+novas.length+' lançamento'+(novas.length===1?'':'s')+'</button></div>';
+        + '</div></div>' : '<div class="empty"><span class="em"><i class="fa-solid fa-circle-question" aria-hidden="true"></i></span>Nada novo para importar.</div>')
+      + '<div class="bx-foot"><button class="btn ghost" data-act="csv-voltar"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Trocar arquivo</button><span class="sp"></span>'
+      + '<button class="btn primary big" data-act="csv-confirmar"'+(novas.length?'':' disabled')+'><i class="fa-solid fa-check" aria-hidden="true"></i> Importar '+novas.length+' lançamento'+(novas.length===1?'':'s')+'</button></div>';
   }
-  box.innerHTML = '<div class="bx-h"><div class="h2">📥 Importar CSV de finanças</div><button class="iconbtn" data-act="m-close">✕</button></div>' + corpo;
+  box.innerHTML = '<div class="bx-h"><div class="h2"><i class="fa-solid fa-inbox" aria-hidden="true"></i> Importar CSV de finanças</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>' + corpo;
 }
 act('csv-voltar', () => { window._csv = null; csvDraw(); });
 act('csv-analisar', async () => {
@@ -5866,7 +5869,7 @@ const catFinFields = [
   {k:'cor', t:'cor', l:'Cor'}
 ];
 act('fin-cats', () => {
-  modal('<div class="bx-h"><div class="h2">🏷️ Categorias</div><button class="btn small" data-act="cat-add">+ Nova</button></div><div class="list">'
+  modal('<div class="bx-h"><div class="h2"><i class="fa-solid fa-tag" aria-hidden="true"></i> Categorias</div><button class="btn small" data-act="cat-add">+ Nova</button></div><div class="list">'
     + T('categorias_financeiras').map(c => '<div class="item" data-act="cat-edit" data-id="'+c.id+'"><span class="dot" style="background:'+(c.cor||'#5CC8FC')+'"></span>'
       + '<div class="grow"><div class="ttl">'+esc(c.nome)+'</div><div class="sub">'+(c.tipo==='entrada'?'entrada':'saída')+(c.orcamento_mensal?' · orçamento '+fmtBRL(c.orcamento_mensal):'')+'</div></div></div>').join('')+'</div>');
 });
@@ -5878,8 +5881,8 @@ act('cat-edit', el => { closeModal();
     onSave: v => { dbPatch('categorias_financeiras', c.id, v); render(); },
     onDelete: () => { dbDelete('categorias_financeiras', c.id); render(); toast('Categoria excluída (lançamentos preservados).'); } }); });
 act('fin-contas', () => {
-  modal('<div class="bx-h"><div class="h2">🏦 Contas</div><button class="btn small" data-act="conta-add">+ Nova</button></div><div class="list">'
-    + T('contas_financeiras').map(c => '<div class="item" data-act="conta-edit" data-id="'+c.id+'"><span>🏦</span><div class="grow"><div class="ttl">'+esc(c.nome)+'</div><div class="sub">'+esc(c.tipo||'conta')+'</div></div></div>').join('')+'</div>');
+  modal('<div class="bx-h"><div class="h2"><i class="fa-solid fa-building-columns" aria-hidden="true"></i> Contas</div><button class="btn small" data-act="conta-add">+ Nova</button></div><div class="list">'
+    + T('contas_financeiras').map(c => '<div class="item" data-act="conta-edit" data-id="'+c.id+'"><span><i class="fa-solid fa-building-columns" aria-hidden="true"></i></span><div class="grow"><div class="ttl">'+esc(c.nome)+'</div><div class="sub">'+esc(c.tipo||'conta')+'</div></div></div>').join('')+'</div>');
 });
 const contaFields = [ {k:'nome', l:'Nome', req:1, foco:1}, {k:'tipo', t:'sel', l:'Tipo', opts:['conta','dinheiro','cartão','poupança','outro']} ];
 act('conta-add', () => { closeModal(); editModal({ titulo:'Nova conta', fields: contaFields, onSave: v => { dbUpsert('contas_financeiras', v); render(); } }); });
@@ -5939,16 +5942,16 @@ act('qa-aporte', () => {
   closeModal();
   const ativos = T('investimentos_ativos').filter(a => a.ativo !== false);
   if (!ativos.length) { toast('Cadastre um ativo primeiro.', {icone:'📈'}); nav('financas/investimentos'); return; }
-  modal('<div class="bx-h"><div class="h2">📈 Aporte / resgate</div><button class="iconbtn" data-act="m-close">✕</button></div>'
-    + '<div class="row" style="margin-bottom:12px" id="ap-tipo"><span class="chip sel" data-act="ap-tipo-sel" data-v="aporte" style="flex:1;justify-content:center">📥 Aporte</span>'
-    + '<span class="chip" data-act="ap-tipo-sel" data-v="resgate" style="flex:1;justify-content:center">📤 Resgate</span></div>'
+  modal('<div class="bx-h"><div class="h2"><i class="fa-solid fa-chart-line" aria-hidden="true"></i> Aporte / resgate</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
+    + '<div class="row" style="margin-bottom:12px" id="ap-tipo"><span class="chip sel" data-act="ap-tipo-sel" data-v="aporte" style="flex:1;justify-content:center"><i class="fa-solid fa-inbox" aria-hidden="true"></i> Aporte</span>'
+    + '<span class="chip" data-act="ap-tipo-sel" data-v="resgate" style="flex:1;justify-content:center"><i class="fa-solid fa-arrow-up-from-bracket" aria-hidden="true"></i> Resgate</span></div>'
     + '<div class="field"><label>Valor (R$) *</label><input class="input" id="ap-valor" inputmode="decimal" autofocus placeholder="0,00" style="font-size:22px;font-weight:700"></div>'
     + '<div class="frow"><div class="field"><label>Ativo</label><select class="select" id="ap-ativo">'
     + ativos.map(a => '<option value="'+a.id+'">'+esc(a.nome)+'</option>').join('') + '</select></div>'
     + '<div class="field"><label>Data</label><input class="input" type="date" id="ap-data" value="'+hoje()+'"></div></div>'
     + '<div class="field"><label>Nota</label><input class="input" id="ap-nota" placeholder="opcional"></div>'
     + '<div class="banner acc tiny">Aporte sai do caixa mas é patrimônio: <b>não entra nas despesas nem no orçamento</b>. O fluxo mostra "Investido no mês" como linha separada.</div>'
-    + '<div class="bx-foot"><button class="btn primary big" data-act="ap-salvar">✓ Registrar</button></div>');
+    + '<div class="bx-foot"><button class="btn primary big" data-act="ap-salvar"><i class="fa-solid fa-check" aria-hidden="true"></i> Registrar</button></div>');
 });
 act('ap-tipo-sel', el => { $$('#ap-tipo .chip').forEach(c => c.classList.remove('sel')); el.classList.add('sel'); });
 act('ap-salvar', () => {
@@ -5972,7 +5975,7 @@ function investTabHTML() {
   const ymAtual = mesDe(hoje());
   const aportadoAno = sum(T('investimentos_movimentos').filter(m => m.tipo === 'aporte' && anoDe(m.data) === new Date().getFullYear()).map(m => m.valor));
   let html = '<div class="grid4">'
-    + '<div class="kpi"><div class="l">🏛️ patrimônio total</div><div class="v acc">'+fmtBRL(patr)+'</div></div>'
+    + '<div class="kpi"><div class="l"><i class="fa-solid fa-landmark" aria-hidden="true"></i> patrimônio total</div><div class="v acc">'+fmtBRL(patr)+'</div></div>'
     + '<div class="kpi"><div class="l">investido no mês</div><div class="v">'+fmtBRL(aportadoNoMes(ymAtual))+'</div></div>'
     + '<div class="kpi"><div class="l">aportado no ano</div><div class="v">'+fmtBRL(aportadoAno)+'</div></div>'
     + '<div class="kpi"><div class="l">rentabilidade simples</div><div class="v '+(rg==null?'muted':rg>=0?'ok':'err')+'">'+(rg==null?'—':(rg>=0?'+':'')+fmtNum(rg*100,1)+'%')+'</div><div class="d muted tiny">saldo vs aportado</div></div></div>'
@@ -5984,18 +5987,18 @@ function investTabHTML() {
     const p = metaProgresso(metaPatr);
     const fimMeta = metaPatr.prazo || (metaPatr.ano ? metaPatr.ano + '-12-31' : null);
     const meses = fimMeta && fimMeta > hoje() ? Math.max(1, Math.round(diffDias(hoje(), fimMeta) / 30)) : null;
-    html += '<div class="card" style="border-color:rgba(124,92,252,.5)"><div class="card-h"><div class="h2">🎯 '+esc(metaPatr.nome)+'</div>'
-      + '<button class="iconbtn" data-act="meta-edit" data-id="'+metaPatr.id+'">✏️</button></div>'
+    html += '<div class="card" style="border-color:rgba(124,92,252,.5)"><div class="card-h"><div class="h2"><i class="fa-solid fa-bullseye" aria-hidden="true"></i> '+esc(metaPatr.nome)+'</div>'
+      + '<button class="iconbtn" data-act="meta-edit" data-id="'+metaPatr.id+'"><i class="fa-solid fa-pen" aria-hidden="true"></i></button></div>'
       + '<div class="row"><div class="bar thick" style="flex:1"><i style="width:'+Math.round(p.pct*100)+'%"></i></div><b class="small">'+Math.round(p.pct*100)+'%</b></div>'
       + '<div class="tiny muted" style="margin-top:6px">'+fmtBRL(p.atual)+' de '+fmtBRL(p.alvo)
-      + (meses && !p.atingida ? ' · ritmo necessário: <b class="warn">'+fmtBRL((p.alvo-p.atual)/meses)+'/mês</b> por '+meses+' meses' : p.atingida ? ' · 🎉 batida!' : '')+'</div></div>';
+      + (meses && !p.atingida ? ' · ritmo necessário: <b class="warn">'+fmtBRL((p.alvo-p.atual)/meses)+'/mês</b> por '+meses+' meses' : p.atingida ? ' · <i class="fa-solid fa-champagne-glasses" aria-hidden="true"></i> batida!' : '')+'</div></div>';
   } else {
     html += '<div class="card"><div class="row"><span class="muted small" style="flex:1">Defina uma meta de patrimônio ("chegar a R$ X") com ritmo de aporte calculado.</span>'
-      + '<button class="btn small" data-act="invest-meta-criar">🎯 Criar meta</button></div></div>';
+      + '<button class="btn small" data-act="invest-meta-criar"><i class="fa-solid fa-bullseye" aria-hidden="true"></i> Criar meta</button></div></div>';
   }
   // evolução
   const serie = serieMensalPatrimonio(12);
-  if (serie.some(p => p.y > 0)) html += '<div class="card"><div class="h2">📈 Evolução do patrimônio</div>'
+  if (serie.some(p => p.y > 0)) html += '<div class="card"><div class="h2"><i class="fa-solid fa-chart-line" aria-hidden="true"></i> Evolução do patrimônio</div>'
     + svgLinha(serie, { fmt: v => 'R$' + fmtNum(v/1000,1) + 'k', cor:'var(--acc)' }) + '</div>';
   // ativos
   html += ativos.filter(a => a.ativo !== false).map(a => {
@@ -6006,25 +6009,25 @@ function investTabHTML() {
     return '<div class="card"><div class="card-h"><div style="flex:1"><div class="h2" style="margin:0">'+esc(a.nome)+'</div>'
       + '<div class="tiny muted">'+classeLabel(a.classe)+(a.instituicao?' · '+esc(a.instituicao):'')+'</div></div>'
       + '<div class="center"><div style="font-weight:800;font-size:16px">'+(s?fmtBRL(s.saldo):'—')+'</div>'
-      + '<div class="tiny '+(velho?'warn':'muted')+'">'+(s ? (velho?'⏰ ':'')+'saldo de '+fmtData(s.data) : 'sem saldo ainda')+'</div></div>'
-      + '<button class="iconbtn" data-act="ativo-edit" data-id="'+a.id+'">✏️</button></div>'
+      + '<div class="tiny '+(velho?'warn':'muted')+'">'+(s ? (velho?'<i class="fa-solid fa-alarm-clock" aria-hidden="true"></i> ':'')+'saldo de '+fmtData(s.data) : 'sem saldo ainda')+'</div></div>'
+      + '<button class="iconbtn" data-act="ativo-edit" data-id="'+a.id+'"><i class="fa-solid fa-pen" aria-hidden="true"></i></button></div>'
       + (velho ? '<div class="banner warn tiny" style="margin:2px 0 10px">Este ativo está há '+diffDias(s.data, hoje())+' dias sem atualização de saldo — que tal atualizar?</div>' : '')
       + '<div class="row wrap tiny muted" style="margin-bottom:10px"><span>aportado: <b>'+fmtBRL(aportado)+'</b></span>'
       + (rent != null ? '<span>· rentabilidade: <b class="'+(rent>=0?'ok':'err')+'">'+(rent>=0?'+':'')+fmtNum(rent*100,1)+'%</b></span>' : '') + '</div>'
-      + '<div class="row wrap"><button class="btn small primary" data-act="saldo-atualizar" data-id="'+a.id+'">💰 Atualizar saldo</button>'
+      + '<div class="row wrap"><button class="btn small primary" data-act="saldo-atualizar" data-id="'+a.id+'"><i class="fa-solid fa-sack-dollar" aria-hidden="true"></i> Atualizar saldo</button>'
       + '<button class="btn small" data-act="qa-aporte">+ aporte</button></div></div>';
-  }).join('') || '<div class="card"><div class="empty"><span class="em">📈</span>Cadastre seus ativos (CDB, ações, FIIs, cripto…) e acompanhe o patrimônio crescer.</div></div>';
+  }).join('') || '<div class="card"><div class="empty"><span class="em"><i class="fa-solid fa-chart-line" aria-hidden="true"></i></span>Cadastre seus ativos (CDB, ações, FIIs, cripto…) e acompanhe o patrimônio crescer.</div></div>';
   // movimentos recentes
   const movs = ordenar(T('investimentos_movimentos'), m => m.data + (m.criado_em||''), true).slice(0, 20);
   if (movs.length) html += '<div class="card pad0"><div class="sec-head" style="padding:12px 14px 4px">Movimentos recentes</div><div class="list" style="padding:0 10px 8px">'
     + movs.map(m => { const a = byId('investimentos_ativos', m.ativo_id);
-      return '<div class="item" style="cursor:default"><span>'+(m.tipo==='aporte'?'📥':'📤')+'</span><div class="grow">'
+      return '<div class="item" style="cursor:default"><span>'+(m.tipo==='aporte'?'<i class="fa-solid fa-inbox" aria-hidden="true"></i>':'<i class="fa-solid fa-arrow-up-from-bracket" aria-hidden="true"></i>')+'</span><div class="grow">'
         + '<div class="ttl">'+(m.tipo==='aporte'?'Aporte':'Resgate')+' · '+esc(a?a.nome:'?')+'</div>'
         + '<div class="sub">'+fmtData(m.data)+(m.nota?' · '+esc(m.nota):'')+'</div></div>'
         + '<b class="'+(m.tipo==='aporte'?'acc':'warn')+'">'+fmtBRL(m.valor)+'</b>'
-        + '<button class="iconbtn" data-act="mov-del" data-id="'+m.id+'">✕</button></div>'; }).join('') + '</div></div>';
+        + '<button class="iconbtn" data-act="mov-del" data-id="'+m.id+'"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'; }).join('') + '</div></div>';
   const inativos = ativos.filter(a => a.ativo === false);
-  if (inativos.length) html += '<details class="help"><summary>📦 Ativos encerrados ('+inativos.length+')</summary><div class="row wrap" style="margin-top:8px">'
+  if (inativos.length) html += '<details class="help"><summary><i class="fa-solid fa-box" aria-hidden="true"></i> Ativos encerrados ('+inativos.length+')</summary><div class="row wrap" style="margin-top:8px">'
     + inativos.map(a => '<span class="chip" data-act="ativo-edit" data-id="'+a.id+'">'+esc(a.nome)+'</span>').join('') + '</div></details>';
   return html;
 }
@@ -6052,11 +6055,11 @@ act('ativo-edit', el => {
 act('saldo-atualizar', el => {
   const a = byId('investimentos_ativos', el.dataset.id); if (!a) return;
   const s = saldoAtualAtivo(a.id);
-  modal('<div class="bx-h"><div class="h2">💰 Saldo de '+esc(a.nome)+'</div><button class="iconbtn" data-act="m-close">✕</button></div>'
+  modal('<div class="bx-h"><div class="h2"><i class="fa-solid fa-sack-dollar" aria-hidden="true"></i> Saldo de '+esc(a.nome)+'</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + (s ? '<p class="tiny muted" style="margin-top:0">Último: '+fmtBRL(s.saldo)+' em '+fmtData(s.data)+'</p>' : '')
     + '<div class="frow"><div class="field"><label>Saldo total hoje (R$) *</label><input class="input" id="sd-valor" inputmode="decimal" autofocus placeholder="0,00" style="font-size:20px;font-weight:700"></div>'
     + '<div class="field"><label>Data</label><input class="input" type="date" id="sd-data" value="'+hoje()+'"></div></div>'
-    + '<div class="bx-foot"><button class="btn primary" data-act="saldo-salvar" data-id="'+a.id+'">✓ Salvar snapshot</button></div>');
+    + '<div class="bx-foot"><button class="btn primary" data-act="saldo-salvar" data-id="'+a.id+'"><i class="fa-solid fa-check" aria-hidden="true"></i> Salvar snapshot</button></div>');
 });
 act('saldo-salvar', el => {
   const valor = parseValor($('#sd-valor').value);
@@ -6081,7 +6084,7 @@ function revisaoPendente() {
   return !T('revisoes').some(r => r.tipo === 'semanal' && r.periodo_fim === fim);
 }
 HojeExtras.alertas.push(() => revisaoPendente()
-  ? '<div class="banner acc" data-act="nav" data-r="revisao" style="cursor:pointer">🧭 Revisão semanal pendente — ~10 min para fechar a semana com clareza →</div>' : '');
+  ? '<div class="banner acc" data-act="nav" data-r="revisao" style="cursor:pointer"><i class="fa-solid fa-compass" aria-hidden="true"></i> Revisão semanal pendente — ~10 min para fechar a semana com clareza <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></div>' : '');
 
 function metricasSemana(ini, fim) {
   const noPeriodo = d => d >= ini && d <= fim;
@@ -6118,7 +6121,7 @@ function metricasCardsHTML(mx) {
     + kpi('📖 páginas', mx.paginas) + kpi('✍️ palavras', fmtNum(mx.palavras))
     + kpi('🎯 foco', fmtMin(mx.foco_min)) + kpi('⚡ energia média', mx.energia_media != null ? mx.energia_media + '/5' : '—')
     + kpi('💸 gasto no mês', fmtBRL(mx.gasto_mes), mx.orcamento_mes ? Math.round(mx.gasto_mes / mx.orcamento_mes * 100) + '% do orçamento' : 'sem orçamento')
-    + kpi('📈 aportes no mês', fmtBRL(mx.aportes_mes), 'fora do consumo') + '</div>';
+    + kpi('<i class="fa-solid fa-chart-line" aria-hidden="true"></i> aportes no mês', fmtBRL(mx.aportes_mes), 'fora do consumo') + '</div>';
 }
 reg('revisao', {
   titulo: 'Revisão semanal',
@@ -6127,23 +6130,23 @@ reg('revisao', {
     const { ini, fim } = semanaEmRevisao();
     const feita = T('revisoes').find(r => r.tipo === 'semanal' && r.periodo_fim === fim);
     const passo = window._revPasso || 1;
-    let html = '<div class="row" style="margin-bottom:8px"><div class="h1" style="flex:1">🧭 Revisão semanal</div>'
+    let html = '<div class="row" style="margin-bottom:8px"><div class="h1" style="flex:1"><i class="fa-solid fa-compass" aria-hidden="true"></i> Revisão semanal</div>'
       + '<button class="btn small" data-act="nav" data-r="revisao/historico">Histórico</button></div>'
-      + '<p class="muted small" style="margin:0 0 12px">Semana de '+fmtDataCurta(ini)+' a '+fmtDataCurta(fim)+(feita?' · <span class="ok">já concluída ✓</span> (refazer substitui)':'')+'</p>'
+      + '<p class="muted small" style="margin:0 0 12px">Semana de '+fmtDataCurta(ini)+' a '+fmtDataCurta(fim)+(feita?' · <span class="ok">já concluída <i class="fa-solid fa-check" aria-hidden="true"></i></span> (refazer substitui)':'')+'</p>'
       + '<div class="steps-dots" style="justify-content:flex-start">'+[1,2,3,4].map(i => '<i class="'+(i===passo?'on':'')+'"></i>').join('')+'</div>';
     const mx = metricasSemana(ini, fim);
     if (passo === 1) {
       html += '<div class="card"><div class="h2">1/4 · O retrospecto — números prontos</div>'+metricasCardsHTML(mx)+'</div>'
-        + '<button class="btn primary big" data-act="rev-prox">Continuar →</button>';
+        + '<button class="btn primary big" data-act="rev-prox">Continuar <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button>';
     } else if (passo === 2) {
       const streaks = habitosAtivos().map(h => ({ h, s: habitoStreak(h) })).filter(x => x.s.atual > 0).sort((a, b) => b.s.atual - a.s.atual).slice(0, 5);
       const emRisco = T('metas').filter(m => !m.concluida).map(m => ({ m, p: metaProgresso(m) })).filter(x => x.p.status === 'risco' || x.p.status === 'vencida');
-      html += '<div class="card"><div class="h2">2/4 · Streaks vivos 🔥</div>'
+      html += '<div class="card"><div class="h2">2/4 · Streaks vivos <i class="fa-solid fa-fire" aria-hidden="true"></i></div>'
         + (streaks.length ? '<div class="row wrap">'+streaks.map(x => '<span class="chip">'+x.h.icone+' '+esc(x.h.nome)+' <b>'+x.s.atual+(x.h.tipo==='semanal'?'sem':'d')+'</b></span>').join('')+'</div>'
           : '<span class="muted small">Nenhum streak ativo — recomeçar também é constância.</span>') + '</div>'
-        + '<div class="card"><div class="h2">Metas pedindo atenção ⚠️</div>'
-        + (emRisco.length ? emRisco.map(x => metaCardHTML(x.m)).join('') : '<span class="muted small">Nenhuma meta em risco. 👏</span>') + '</div>'
-        + '<button class="btn primary big" data-act="rev-prox">Continuar →</button>';
+        + '<div class="card"><div class="h2">Metas pedindo atenção <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i></div>'
+        + (emRisco.length ? emRisco.map(x => metaCardHTML(x.m)).join('') : '<span class="muted small">Nenhuma meta em risco. <i class="fa-solid fa-hands-clapping" aria-hidden="true"></i></span>') + '</div>'
+        + '<button class="btn primary big" data-act="rev-prox">Continuar <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button>';
     } else if (passo === 3) {
       const r = window._revResp || {};
       html += '<div class="card"><div class="h2">3/4 · Três perguntas</div>'
@@ -6152,11 +6155,11 @@ reg('revisao', {
         + '<div class="field"><label>O que aprendeu / quer lembrar?</label><textarea class="textarea" id="rev-q3" rows="2">'+esc(r.q3||'')+'</textarea></div>'
         + '<div class="field"><label>As 3 prioridades da próxima semana (viram tarefas P1 reais)</label>'
         + [0,1,2].map(i => '<input class="input" id="rev-p'+i+'" value="'+esc((r.prioridades||[])[i]||'')+'" placeholder="prioridade '+(i+1)+'" style="margin-bottom:6px">').join('') + '</div></div>'
-        + '<button class="btn primary big" data-act="rev-prox">Continuar →</button>';
+        + '<button class="btn primary big" data-act="rev-prox">Continuar <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button>';
     } else {
       html += '<div class="card"><div class="h2">4/4 · Planejar a semana</div>'
         + '<p class="muted small">Suas prioridades virarão tarefas P1 na segunda-feira.</p>'
-        + '<button class="btn primary big" data-act="rev-concluir">✓ Concluir revisão</button></div>';
+        + '<button class="btn primary big" data-act="rev-concluir"><i class="fa-solid fa-check" aria-hidden="true"></i> Concluir revisão</button></div>';
     }
     return html;
   }
@@ -6187,18 +6190,18 @@ act('rev-concluir', () => {
 });
 function revisaoHistoricoHTML() {
   const rs = ordenar(T('revisoes').filter(r => r.tipo === 'semanal'), r => r.periodo_fim, true);
-  return '<div class="row" style="margin-bottom:10px"><div class="h1" style="flex:1">🧭 Revisões anteriores</div>'
-    + '<button class="btn small" data-act="nav" data-r="revisao">← Voltar</button></div>'
+  return '<div class="row" style="margin-bottom:10px"><div class="h1" style="flex:1"><i class="fa-solid fa-compass" aria-hidden="true"></i> Revisões anteriores</div>'
+    + '<button class="btn small" data-act="nav" data-r="revisao"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Voltar</button></div>'
     + '<div class="card pad0"><div class="list" style="padding:4px 10px">'
-    + (rs.map(r => '<div class="item" data-act="rev-abrir" data-id="'+r.id+'"><span>🧭</span><div class="grow">'
+    + (rs.map(r => '<div class="item" data-act="rev-abrir" data-id="'+r.id+'"><span><i class="fa-solid fa-compass" aria-hidden="true"></i></span><div class="grow">'
       + '<div class="ttl">'+fmtDataCurta(r.periodo_inicio)+' – '+fmtDataCurta(r.periodo_fim)+'</div>'
-      + '<div class="sub">'+(r.metricas?('✅'+r.metricas.tarefas+' · 🏋️'+r.metricas.treinos+' · 🏃'+fmtNum(r.metricas.km,1)+'km · ✍️'+fmtNum(r.metricas.palavras)):'')+'</div></div></div>').join('')
-    || '<div class="empty"><span class="em">🧭</span>Nenhuma revisão concluída ainda.</div>') + '</div></div>';
+      + '<div class="sub">'+(r.metricas?('<i class="fa-solid fa-circle-check" aria-hidden="true"></i>'+r.metricas.tarefas+' · <i class="fa-solid fa-dumbbell" aria-hidden="true"></i>'+r.metricas.treinos+' · <i class="fa-solid fa-person-running" aria-hidden="true"></i>'+fmtNum(r.metricas.km,1)+'km · <i class="fa-solid fa-pen-nib" aria-hidden="true"></i>'+fmtNum(r.metricas.palavras)):'')+'</div></div></div>').join('')
+    || '<div class="empty"><span class="em"><i class="fa-solid fa-compass" aria-hidden="true"></i></span>Nenhuma revisão concluída ainda.</div>') + '</div></div>';
 }
 act('rev-abrir', el => {
   const r = byId('revisoes', el.dataset.id); if (!r) return;
   const resp = r.respostas || {};
-  modal('<div class="bx-h"><div class="h2">🧭 '+fmtDataCurta(r.periodo_inicio)+' – '+fmtDataCurta(r.periodo_fim)+'</div><button class="iconbtn" data-act="m-close">✕</button></div>'
+  modal('<div class="bx-h"><div class="h2"><i class="fa-solid fa-compass" aria-hidden="true"></i> '+fmtDataCurta(r.periodo_inicio)+' – '+fmtDataCurta(r.periodo_fim)+'</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + (r.metricas ? metricasCardsHTML(r.metricas) : '')
     + (resp.q1 ? '<div class="field"><label>Funcionou</label><p class="small" style="margin:2px 0">'+esc(resp.q1)+'</p></div>' : '')
     + (resp.q2 ? '<div class="field"><label>Travou</label><p class="small" style="margin:2px 0">'+esc(resp.q2)+'</p></div>' : '')
@@ -6245,10 +6248,10 @@ reg('dashboard', {
     const topMetas = metasAtivas.map(m => ({ m, p: metaProgresso(m) })).sort((a, b) => b.p.pct - a.p.pct).slice(0, 3);
     checkConquistas('dashboard');
 
-    return '<div class="row" style="margin-bottom:10px"><div class="h1" style="flex:1">📊 Dashboard</div>'
-      + '<button class="btn small" data-act="nav" data-r="retro">🌅 Retrospectiva</button></div>'
+    return '<div class="row" style="margin-bottom:10px"><div class="h1" style="flex:1"><i class="fa-solid fa-chart-column" aria-hidden="true"></i> Dashboard</div>'
+      + '<button class="btn small" data-act="nav" data-r="retro"><i class="fa-solid fa-cloud-sun" aria-hidden="true"></i> Retrospectiva</button></div>'
       + '<div class="grid4" style="margin-bottom:14px">'
-      + kpiHTML('✅ tarefas hoje', feitasHoje + '<span class="muted" style="font-size:14px"> feitas</span>', pendHoje ? pendHoje + ' pendentes' : 'dia limpo')
+      + kpiHTML('<i class="fa-solid fa-circle-check" aria-hidden="true"></i> tarefas hoje', feitasHoje + '<span class="muted" style="font-size:14px"> feitas</span>', pendHoje ? pendHoje + ' pendentes' : 'dia limpo')
       + kpiHTML('🔁 hábitos (7d)', mx.habitos_pct != null ? mx.habitos_pct + '%' : '—', melhor ? '🔥 melhor streak: ' + melhor.atual + (melhor.h.tipo === 'semanal' ? ' sem' : ' dias') : '')
       + kpiHTML('🎯 foco (7d)', fmtMin(mx.foco_min), mx.energia_media != null ? '⚡ energia ' + mx.energia_media + '/5' : '')
       + kpiHTML('🏋️ treinos (7d)', mx.treinos, '🏃 ' + fmtNum(mx.km, 1) + ' km')
@@ -6258,21 +6261,21 @@ reg('dashboard', {
       + kpiHTML('🏦 patrimônio', fmtBRL(pat), metasAtivas.length ? metasBatidas + ' metas batidas' : '')
       + '</div>'
       + '<div class="grid2">'
-      + '<div class="card"><div class="h3" style="margin-bottom:6px">✅ Tarefas concluídas — 14 dias</div>' + svgBarras(barras, { h:150 }) + '</div>'
-      + '<div class="card"><div class="h3" style="margin-bottom:6px">🏦 Patrimônio — 12 meses</div>'
-        + (serieP.some(p => p.y > 0) ? svgLinha(serieP, { h:150, fmt: v => fmtBRL(v) }) : '<div class="empty small">registre saldos em Finanças → Investimentos</div>') + '</div>'
+      + '<div class="card"><div class="h3" style="margin-bottom:6px"><i class="fa-solid fa-circle-check" aria-hidden="true"></i> Tarefas concluídas — 14 dias</div>' + svgBarras(barras, { h:150 }) + '</div>'
+      + '<div class="card"><div class="h3" style="margin-bottom:6px"><i class="fa-solid fa-building-columns" aria-hidden="true"></i> Patrimônio — 12 meses</div>'
+        + (serieP.some(p => p.y > 0) ? svgLinha(serieP, { h:150, fmt: v => fmtBRL(v) }) : '<div class="empty small">registre saldos em Finanças <i class="fa-solid fa-arrow-right" aria-hidden="true"></i> Investimentos</div>') + '</div>'
       + '</div>'
-      + (hsDiarios.length ? '<div class="card"><div class="h3" style="margin-bottom:6px">🔁 Constância dos hábitos — 12 semanas</div>'
+      + (hsDiarios.length ? '<div class="card"><div class="h3" style="margin-bottom:6px"><i class="fa-solid fa-repeat" aria-hidden="true"></i> Constância dos hábitos — 12 semanas</div>'
         + heatmapHTML(porDia, 84, v => v >= 1 ? 4 : v >= 0.75 ? 3 : v >= 0.4 ? 2 : v > 0 ? 1 : 0) + '</div>' : '')
-      + (topMetas.length ? '<div class="card"><div class="card-h"><div class="h2">🎯 Metas em destaque</div>'
-        + '<button class="btn small" data-act="nav" data-r="metas">ver todas →</button></div>'
+      + (topMetas.length ? '<div class="card"><div class="card-h"><div class="h2"><i class="fa-solid fa-bullseye" aria-hidden="true"></i> Metas em destaque</div>'
+        + '<button class="btn small" data-act="nav" data-r="metas">ver todas <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button></div>'
         + topMetas.map(x => '<div class="row" style="margin-bottom:8px"><span class="small grow" style="font-weight:600">' + esc(x.m.nome) + '</span>'
           + '<div class="bar" style="width:130px"><i style="width:' + Math.round(x.p.pct * 100) + '%"></i></div>'
           + '<b class="small" style="width:42px;text-align:right">' + Math.round(x.p.pct * 100) + '%</b></div>').join('')
-        + (metasRisco.length ? '<div class="banner warn tiny" style="margin-top:6px">⚠️ ' + metasRisco.length + ' meta' + (metasRisco.length > 1 ? 's' : '') + ' em risco ou vencida' + (metasRisco.length > 1 ? 's' : '') + '</div>' : '')
+        + (metasRisco.length ? '<div class="banner warn tiny" style="margin-top:6px"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> ' + metasRisco.length + ' meta' + (metasRisco.length > 1 ? 's' : '') + ' em risco ou vencida' + (metasRisco.length > 1 ? 's' : '') + '</div>' : '')
         + '</div>' : '')
-      + '<div class="card"><div class="card-h"><div class="h2">🏆 Conquistas</div>'
-      + '<button class="btn small" data-act="nav" data-r="conquistas">ver todas →</button></div>'
+      + '<div class="card"><div class="card-h"><div class="h2"><i class="fa-solid fa-trophy" aria-hidden="true"></i> Conquistas</div>'
+      + '<button class="btn small" data-act="nav" data-r="conquistas">ver todas <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button></div>'
       + conquistasResumoHTML() + '</div>';
   }
 });
@@ -6330,7 +6333,7 @@ function checkConquistas(origem) {
     if (tem[c.id]) continue;
     try { if (c.check()) { dbUpsert('conquistas', { codigo: c.id, desbloqueada_em: nowISO() }); novas.push(c); } } catch (_) {}
   }
-  if (novas.length === 1) toast('🏆 Conquista desbloqueada: <b>' + esc(novas[0].nome) + '</b>!', { ms: 5000 });
+  if (novas.length === 1) toast('<i class="fa-solid fa-trophy" aria-hidden="true"></i> Conquista desbloqueada: <b>' + esc(novas[0].nome) + '</b>!', { ms: 5000 });
   else if (novas.length > 1) toast('🏆 ' + novas.length + ' conquistas desbloqueadas! Veja no Dashboard.', { ms: 5000 });
 }
 window.checkConquistas = checkConquistas;
@@ -6347,14 +6350,14 @@ reg('conquistas', {
   render() {
     checkConquistas('tela');
     const tem = conquistasMapa();
-    return '<div class="row" style="margin-bottom:12px"><div class="h1" style="flex:1">🏆 Conquistas</div>'
-      + '<button class="btn small" data-act="nav" data-r="dashboard">← Dashboard</button></div>'
+    return '<div class="row" style="margin-bottom:12px"><div class="h1" style="flex:1"><i class="fa-solid fa-trophy" aria-hidden="true"></i> Conquistas</div>'
+      + '<button class="btn small" data-act="nav" data-r="dashboard"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Dashboard</button></div>'
       + '<div class="card pad0"><div class="list" style="padding:4px 10px">'
       + CONQUISTAS_DEF.map(c => {
         const q = tem[c.id];
         return '<div class="item" style="cursor:default;' + (q ? '' : 'opacity:.45') + '">'
           + '<span style="font-size:26px;' + (q ? '' : 'filter:grayscale(1)') + '">' + c.icon + '</span>'
-          + '<div class="grow"><div class="ttl">' + esc(c.nome) + (q ? ' <span class="badge ok">✓</span>' : '') + '</div>'
+          + '<div class="grow"><div class="ttl">' + esc(c.nome) + (q ? ' <span class="badge ok"><i class="fa-solid fa-check" aria-hidden="true"></i></span>' : '') + '</div>'
           + '<div class="sub">' + esc(c.desc) + (q && typeof q === 'string' ? ' · ' + fmtDataCurta(q.slice(0,10)) : '') + '</div></div></div>';
       }).join('') + '</div></div>';
   }
@@ -6368,7 +6371,7 @@ HojeExtras.alertas.push(() => {
   if (!CFG.url || !CFG.key) return '';
   const auth = window.LifeOSAuth && window.LifeOSAuth.state;
   if (!auth || !auth.ready || auth.user) return '';
-  return '<div class="banner warn" data-act="auth-login" style="cursor:pointer">🔑 Sincronização pausada — toque para entrar com o Google e salvar tudo na nuvem →</div>';
+  return '<div class="banner warn" data-act="auth-login" style="cursor:pointer"><i class="fa-solid fa-key" aria-hidden="true"></i> Sincronização pausada — toque para entrar com o Google e salvar tudo na nuvem <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></div>';
 });
 
 /* ============ ETAPA 17: Retrospectiva Anual ============ */
@@ -6401,10 +6404,10 @@ reg('retro', {
     const kmMes = MESES_C.map((nome, i) => ({ x: nome, y: Math.round(sum(corridasAno.filter(c => Number(c.data.slice(5,7)) === i + 1).map(c => c.distancia_km)) * 10) / 10 }));
 
     return '<div class="row" style="margin-bottom:12px">'
-      + '<button class="btn small" data-act="nav" data-r="retro/' + (ano - 1) + '">←</button>'
-      + '<div class="h1" style="flex:1;text-align:center">🌅 Retrospectiva ' + ano + '</div>'
-      + (ano < anoAtual ? '<button class="btn small" data-act="nav" data-r="retro/' + (ano + 1) + '">→</button>' : '<span style="width:34px"></span>') + '</div>'
-      + (ano === anoAtual && hoje().slice(5,7) !== '12' ? '<div class="banner acc tiny" style="margin-bottom:10px">O ano ainda está rolando — estes números crescem até dezembro. 😉</div>' : '')
+      + '<button class="btn small" data-act="nav" data-r="retro/' + (ano - 1) + '"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i></button>'
+      + '<div class="h1" style="flex:1;text-align:center"><i class="fa-solid fa-cloud-sun" aria-hidden="true"></i> Retrospectiva ' + ano + '</div>'
+      + (ano < anoAtual ? '<button class="btn small" data-act="nav" data-r="retro/' + (ano + 1) + '"><i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button>' : '<span style="width:34px"></span>') + '</div>'
+      + (ano === anoAtual && hoje().slice(5,7) !== '12' ? '<div class="banner acc tiny" style="margin-bottom:10px">O ano ainda está rolando — estes números crescem até dezembro. <i class="fa-solid fa-face-smile-wink" aria-hidden="true"></i></div>' : '')
       + '<div class="grid4" style="margin-bottom:14px">'
       + kpiHTML('✅ tarefas concluídas', fmtNum(tarefas), '')
       + kpiHTML('🔁 dias com hábitos', fmtNum(diasComHabito), 'de ' + (ano === anoAtual ? diffDias(ini, hoje()) + 1 : 365))
@@ -6415,14 +6418,14 @@ reg('retro', {
       + kpiHTML('🎯 foco', fmtMin(focoMin), '')
       + kpiHTML('🧭 revisões semanais', fmtNum(revisoes), metasBatidas ? metasBatidas + ' metas batidas' : '')
       + '</div>'
-      + (km > 0 ? '<div class="card"><div class="h3" style="margin-bottom:6px">🏃 Km por mês</div>' + svgBarras(kmMes, { h:150, vals:false }) + '</div>' : '')
+      + (km > 0 ? '<div class="card"><div class="h3" style="margin-bottom:6px"><i class="fa-solid fa-person-running" aria-hidden="true"></i> Km por mês</div>' + svgBarras(kmMes, { h:150, vals:false }) + '</div>' : '')
       + '<div class="grid4" style="margin-bottom:14px">'
       + kpiHTML('💵 entradas', fmtBRL(entradas), '')
       + kpiHTML('💸 saídas', fmtBRL(saidas), '')
       + kpiHTML('📈 investido', fmtBRL(aportes), 'fora do consumo')
       + kpiHTML('🏦 patrimônio atual', fmtBRL(pat), '')
       + '</div>'
-      + '<div class="row"><button class="btn primary" data-act="retro-compartilhar" data-ano="' + ano + '">📤 Compartilhar resumo</button></div>';
+      + '<div class="row"><button class="btn primary" data-act="retro-compartilhar" data-ano="' + ano + '"><i class="fa-solid fa-arrow-up-from-bracket" aria-hidden="true"></i> Compartilhar resumo</button></div>';
   }
 });
 act('retro-compartilhar', el => {
@@ -6461,7 +6464,10 @@ function boot() {
   }
 }
 
-if (document.readyState === 'loading') {
+/* Scripts com defer rodam com readyState 'interactive' e ANTES do DOMContentLoaded:
+   só inicia imediatamente se a página já terminou de carregar, para que as telas
+   registradas nos scripts seguintes (telas-*.js) existam no primeiro render. */
+if (document.readyState !== 'complete') {
   document.addEventListener('DOMContentLoaded', boot, { once: true });
 } else {
   boot();
