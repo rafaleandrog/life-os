@@ -5,7 +5,7 @@
    o activate apaga caches antigos e assume o controle sem travar. */
 'use strict';
 
-const VERSION = 'lifeos-v5.7.0';
+const VERSION = 'lifeos-v5.8.0';
 const CORE = [
   './',
   './index.html',
@@ -66,6 +66,7 @@ self.addEventListener('fetch', (e) => {
   try { url = new URL(req.url); } catch (_) { return; }
   if (!url.protocol.startsWith('http')) return;
   if (DATA_HOSTS.some((h) => url.hostname === h || url.hostname.endsWith('.' + h))) return;
+  if (/(^|\.)(spotify\.com|scdn\.co|spotifycdn\.com)$/.test(url.hostname)) return; // player embutido: sempre direto da rede
 
   // Navegação: rede primeiro (para receber atualizações), cache como fallback offline
   if (req.mode === 'navigate') {

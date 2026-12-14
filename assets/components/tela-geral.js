@@ -205,6 +205,24 @@ function gCorpoHTML(f, base) {
   return listaPastas(lista, f, {});
 }
 act('g-busca', el => { const f = gFiltro(); f.q = el.value; const base = gBase(f); const c = $('#g-corpo'); if (c) c.innerHTML = gCorpoHTML(f, base); const a = $('#g-arvore'); if (a) a.innerHTML = arvorePastas(base, f); });
+/* ---- card Foco: Pomodoro geral + Spotify ---- */
+const PLAYLIST_PADRAO = 'https://open.spotify.com/playlist/0vvXsWCC9xrXsKd4FyS8kM';
+function playlistFoco() { // só aceita links open.spotify.com; senão usa o padrão
+  const u = String(getCfg('foco_playlist_url', '') || '').trim();
+  return /^https:\/\/open\.spotify\.com\/(playlist|album|show|artist)\/[A-Za-z0-9]+(\?.*)?$/.test(u) ? u : PLAYLIST_PADRAO;
+}
+function focoCardHTML() {
+  const url = playlistFoco(), emb = url.replace('open.spotify.com/', 'open.spotify.com/embed/');
+  const f = Number(getCfg('pomo_foco', 15)), pz = Number(getCfg('pomo_pausa', 5));
+  const rodando = TIMER && TIMER.modo === 'pomo';
+  return '<section class="foco-card" aria-label="Foco"><div class="foco-l"><h2 class="foco-t"><i class="fa-solid fa-bullseye" aria-hidden="true"></i> Foco</h2>'
+    + '<p class="foco-s">Pomodoro de ' + f + ' min com pausa de ' + pz + ' min. Vale para tudo que você fizer no ciclo: pode concluir várias tarefas.</p>'
+    + '<div class="foco-b">' + (rodando ? '<button class="btn" data-act="timer-abrir"><i class="fa-solid fa-hourglass-half" aria-hidden="true"></i> Pomodoro em andamento</button>'
+      : '<button class="btn primary" data-act="foco-iniciar"><i class="fa-solid fa-play" aria-hidden="true"></i> Iniciar foco</button>')
+    + '<a class="btn" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer"><i class="fa-brands fa-spotify" aria-hidden="true"></i> Abrir lo-fi</a></div></div>'
+    + '<iframe class="foco-sp" src="' + esc(emb) + '" height="152" loading="lazy" allow="encrypted-media" title="Player do Spotify" style="border:0"></iframe></section>';
+}
+act('foco-iniciar', () => { if (!TIMER) timerIniciar({ modo: 'pomo', rotulo: 'Pomodoro' }); render({ manterScroll: true, semFade: true }); });
 const VISTAS_LEGADO = ['v', 'filtro', 'projeto', 'etiqueta'];
 act('g-de', el => { gFiltro().de = el.value; render({ manterScroll: true, semFade: true }); });
 act('g-ate', el => { gFiltro().ate = el.value; render({ manterScroll: true, semFade: true }); });
@@ -227,7 +245,7 @@ reg('geral', {
       + '<button class="chip" data-act="nav" data-r="geral/v/hoje"><i class="fa-solid fa-sun" aria-hidden="true"></i> Hoje</button>'
       + '<button class="chip" data-act="nav" data-r="geral/v/semana"><i class="fa-solid fa-calendar-week" aria-hidden="true"></i> Próximos 7 dias</button>'
       + '<button class="chip" data-act="tar-mais-sheet"><i class="fa-solid fa-filter" aria-hidden="true"></i> Filtros e etiquetas</button></div>';
-    return '<div class="pg g-pg">' + cabecalhoTela('Geral', lista.length + (lista.length === 1 ? ' tarefa' : ' tarefas')) + vistas
+    return '<div class="pg g-pg">' + cabecalhoTela('Geral', lista.length + (lista.length === 1 ? ' tarefa' : ' tarefas')) + focoCardHTML() + vistas
       + '<div class="filtros"><div class="seg" role="tablist" aria-label="Estado">' + ESTADOS.map(([v, l]) => '<button role="tab" aria-selected="' + (f.estado === v) + '" class="' + (f.estado === v ? 'on' : '') + '" data-act="g-estado" data-e="' + v + '">' + l + (v === 'backlog' ? ' <span class="c">' + nBack + '</span>' : '') + '</button>').join('') + '</div>'
       + seletorPastasMobile(f) + periodo
       + selectHTML('prio', 'Prioridade', [['', 'Todas'], ['1', 'P1'], ['2', 'P2'], ['3', 'P3'], ['4', 'P4']], f.prio, 'geral')

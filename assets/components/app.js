@@ -1284,19 +1284,20 @@ function prefsFields() {
     {k:'janela_util', t:'num', l:'Janela útil do dia (horas) — barra de capacidade', meia:1, def:8},
     {k:'fechamento_hora', t:'num', l:'Fechamento do dia: a partir de que hora (0–23)', def:19},
     {k:'reps_padrao', t:'num', l:'Repetições por série (estimar 1RM)', meia:1, def:10},
-    {k:'pomo_foco', t:'num', l:'Pomodoro: foco (min)', meia:1, def:25},
+    {k:'pomo_foco', t:'num', l:'Pomodoro: foco (min)', meia:1, def:15},
     {k:'pomo_pausa', t:'num', l:'Pomodoro: pausa (min)', meia:1, def:5},
+    {k:'foco_playlist_url', l:'Playlist do Spotify para foco (link)', ph:'https://open.spotify.com/playlist/…'},
     {k:'editor_serif', t:'chk', l:'Editor com fonte serifada', def:false}
   ];
 }
 function prefsVals() {
   return { fechamento_hora:getCfg('fechamento_hora',19), nome:getCfg('nome',''), janela_util:getCfg('janela_util',8), reps_padrao:getCfg('reps_padrao',10),
-    pomo_foco:getCfg('pomo_foco',25), pomo_pausa:getCfg('pomo_pausa',5), editor_serif:getCfg('editor_serif',false) };
+    pomo_foco:getCfg('pomo_foco',15), pomo_pausa:getCfg('pomo_pausa',5), foco_playlist_url:getCfg('foco_playlist_url',''), editor_serif:getCfg('editor_serif',false) };
 }
 act('cfg-prefs-save', () => {
   const v = lerForm($('#cfg-prefs'), prefsFields()); if (!v) return;
   setCfg('fechamento_hora', Math.min(23, Math.max(0, Math.round(Number(v.fechamento_hora)) || 19))); setCfg('nome', v.nome||''); setCfg('janela_util', v.janela_util||8); setCfg('reps_padrao', v.reps_padrao||10);
-  setCfg('pomo_foco', v.pomo_foco||25); setCfg('pomo_pausa', v.pomo_pausa||5); setCfg('editor_serif', !!v.editor_serif);
+  setCfg('pomo_foco', v.pomo_foco||15); setCfg('pomo_pausa', v.pomo_pausa||5); setCfg('foco_playlist_url', (v.foco_playlist_url||'').trim()); setCfg('editor_serif', !!v.editor_serif);
   toast('Preferências salvas', {icone:'<i class="fa-solid fa-circle-check" aria-hidden="true"></i>'});
 });
 act('cfg-conectar', () => {
@@ -1812,6 +1813,7 @@ function concluirTarefa(id) {
       subtarefas: (t.subtarefas||[]).map(s => ({...s, feito:false}))});
   }
   if (window.aoConcluirTarefa) aoConcluirTarefa(t);
+  pomoRegistrarConclusao(t);
   toast(prox ? 'Feita! Próxima: '+fmtData(prox.vencimento)+'' : (t.recorrencia ? 'Feita! Fim da série.' : 'Tarefa concluída'), {
     icone:'<i class="fa-solid fa-champagne-glasses" aria-hidden="true"></i>',
     undo: () => { dbPatch('tarefas', id, {concluida:false, concluida_em:null}); if (prox) dbDelete('tarefas', prox.id); render(); }
@@ -2873,13 +2875,19 @@ function beep() {
   if (navigator.vibrate) navigator.vibrate(180);
 }
 function timerIniciar(o) {
-  const cfgF = Number(getCfg('pomo_foco',25)), cfgP = Number(getCfg('pomo_pausa',5));
+  const cfgF = Number(getCfg('pomo_foco',15)), cfgP = Number(getCfg('pomo_pausa',5));
   TIMER = { modo: o.modo||'livre', inicio: Date.now(), inicioFase: Date.now(), fase:'foco', acumFoco: 0,
     rotulo: o.rotulo || (o.modo==='pomo'?'Pomodoro':o.modo==='foco'?'Foco':'Tempo livre'),
     tarefa_id: o.tarefa_id||null, area_id: o.area_id||null, alvoFoco: cfgF, alvoPausa: cfgP, alvoMin: o.alvoMin||null };
   timerSalvar(); renderTimerPill();
   if (o.modo === 'foco') abrirFoco();
 }
+/* Pomodoro geral: toda tarefa concluída durante a fase de foco entra no ciclo (sem vínculo com uma tarefa) */
+function pomoRegistrarConclusao(t) {
+  if (!TIMER || TIMER.modo !== 'pomo' || TIMER.fase !== 'foco') return;
+  (TIMER.concluidas = TIMER.concluidas || []).push({id: t.id, titulo: t.titulo}); timerSalvar(); renderTimerPill();
+}
+const pomoConcluidas = () => (TIMER && TIMER.concluidas) || [];
 function timerMinTrabalhados() {
   if (!TIMER) return 0;
   if (TIMER.modo === 'pomo') return (TIMER.acumFoco||0) + (TIMER.fase==='foco' ? (Date.now()-TIMER.inicioFase)/60000 : 0);
@@ -2919,15 +2927,16 @@ act('timer-concluir-tarefa', el => { closeModal(); concluirTarefa(el.dataset.id)
 function renderTimerPill() {
   const el = $('#timerpill'); if (!el) return;
   if (!TIMER) { el.style.display = 'none'; el.innerHTML = ''; return; }
-  el.style.display = 'block';
-  el.innerHTML = '<div class="pill" data-act="timer-abrir"><span>'+(TIMER.modo==='pomo'?'<i class="fa-solid fa-apple-whole" aria-hidden="true"></i>':TIMER.modo==='foco'?'<i class="fa-solid fa-bullseye" aria-hidden="true"></i>':'<i class="fa-solid fa-stopwatch" aria-hidden="true"></i>')+'</span>'
-    + '<b id="tp-tempo">'+textoTimer()+'</b><span class="lbl">'+esc(TIMER.rotulo)+'</span></div>';
+  el.style.display = 'block'; el.setAttribute('aria-live', 'polite');
+  el.innerHTML = '<div class="pill" data-act="timer-abrir" role="button" tabindex="0" aria-label="Abrir timer"><span>'+(TIMER.modo==='pomo'?'<i class="fa-solid fa-apple-whole" aria-hidden="true"></i>':TIMER.modo==='foco'?'<i class="fa-solid fa-bullseye" aria-hidden="true"></i>':'<i class="fa-solid fa-stopwatch" aria-hidden="true"></i>')+'</span>'
+    + '<b id="tp-tempo">'+textoTimer()+'</b><span class="lbl">'+esc(TIMER.rotulo)+(pomoConcluidas().length ? ' · '+pomoConcluidas().length+(pomoConcluidas().length===1?' feita':' feitas') : '')+'</span></div>';
 }
 act('timer-abrir', () => {
   if (!TIMER) return;
   modal('<div class="bx-h"><div class="h2">'+(TIMER.modo==='pomo'?'<i class="fa-solid fa-apple-whole" aria-hidden="true"></i> Pomodoro':TIMER.modo==='foco'?'<i class="fa-solid fa-bullseye" aria-hidden="true"></i> Foco':'<i class="fa-solid fa-stopwatch" aria-hidden="true"></i> Timer')+'</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + '<div class="center" style="margin:8px 0 16px"><div style="font-size:42px;font-weight:800;font-variant-numeric:tabular-nums" id="tm-big">'+textoTimer()+'</div>'
     + '<div class="muted small">'+esc(TIMER.rotulo)+(TIMER.modo==='pomo'?' · ciclo de '+TIMER.alvoFoco+'/'+TIMER.alvoPausa+' min':'')+'</div></div>'
+    + (pomoConcluidas().length ? '<div class="small" style="margin:0 0 12px"><b>Concluídas neste ciclo</b><ul style="margin:4px 0 0 18px">'+pomoConcluidas().map(x => '<li>'+esc(x.titulo)+'</li>').join('')+'</ul></div>' : '')
     + '<div class="col">'
     + '<button class="btn primary big" data-act="timer-stop-salvar"><i class="fa-solid fa-check" aria-hidden="true"></i> Parar e salvar ('+fmtMin(timerMinTrabalhados())+')</button>'
     + (TIMER.modo!=='pomo' ? '<button class="btn big" data-act="timer-tela-cheia"><i class="fa-solid fa-bullseye" aria-hidden="true"></i> Tela cheia</button>' : '')
@@ -2978,7 +2987,7 @@ setInterval(() => {
     const alvo = (TIMER.fase==='foco' ? TIMER.alvoFoco : TIMER.alvoPausa) * 60;
     if ((Date.now() - TIMER.inicioFase)/1000 >= alvo) {
       beep();
-      if (TIMER.fase === 'foco') { TIMER.acumFoco = (TIMER.acumFoco||0) + TIMER.alvoFoco; TIMER.fase = 'pausa'; toast(' Ciclo completo! Pausa de '+TIMER.alvoPausa+' min'); }
+      if (TIMER.fase === 'foco') { TIMER.acumFoco = (TIMER.acumFoco||0) + TIMER.alvoFoco; TIMER.fase = 'pausa'; const n = pomoConcluidas().length; toast('Foco completo! ' + (n ? n + (n===1?' tarefa concluída':' tarefas concluídas') + ': ' + esc(pomoConcluidas().map(x => x.titulo).join(', ')) : 'Nenhuma tarefa concluída neste ciclo') + '. Pausa de '+TIMER.alvoPausa+' min', {ms: 7000}); TIMER.concluidas = []; }
       else { TIMER.fase = 'foco'; toast(' De volta ao foco!'); }
       TIMER.inicioFase = Date.now(); timerSalvar(); renderTimerPill();
     }
