@@ -221,6 +221,7 @@ function linhaTarefa(t, o) {
     chipTipo(t), chipUrg(t), chipPessoa(t), etqs,
     t.abandonada ? chipMeta('ban', 'abandonada', 'var(--txt3)') : (t.concluida && t.concluida_em ? chipMeta('check', 'feita ' + relData(spPartes(t.concluida_em).data), 'var(--ok)') : vencChip(t)),
     duracaoMin(t) ? chipMeta('clock', fmtHoras(duracaoMin(t)), 'var(--txt2)', 'Duração estimada') : '',
+    t.recorrencia ? chipMeta('repeat', esc(recLabel(t.recorrencia)), 'var(--txt2)', 'Repete') : '',
     temLink(t) ? chipMeta('link', 'link', 'var(--acc-txt)', 'Tem link') : '',
     ehDuet(t) ? seloDuet() : ''
   ].join('');

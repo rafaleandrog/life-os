@@ -1570,6 +1570,9 @@ function parseNL(txt) {
   eat(/\bd(\d{1,3})\b/i, m => { out.estimativa_min = Number(m[1]); toks.push({tipo:'dur', label:'⏳ '+fmtMin(Number(m[1])), raw:m[0]}); });
   // recorrências (antes das datas)
   const dowAlt = '(?:segunda|ter[cç]a|quarta|quinta|sexta|s[áa]bado|domingo)(?:-feira)?';
+  { const r = recParseTexto(s); if (r) { // "toda terça", "dia sim dia não", "último dia útil", "a cada 2 semanas"…
+      const i = s.indexOf(r.raw); if (i >= 0) s = s.slice(0, i) + ' ' + s.slice(i + r.raw.length);
+      out.recorrencia = r.rec; toks.push({tipo:'rec', label:'Repete: ' + recLabel(r.rec), raw:r.raw}); } }
   eat(/\btodo dia (\d{1,2})\b/i, m => { out.recorrencia = {tipo:'mensal', dia:Number(m[1])}; toks.push({tipo:'rec', label:'🔁 todo dia '+m[1], raw:m[0]}); });
   if (!out.recorrencia) eat(/\ba cada (\d{1,3}) dias?\b/i, m => { out.recorrencia = {tipo:'intervalo', intervalo:Number(m[1])}; toks.push({tipo:'rec', label:'🔁 a cada '+m[1]+' dias', raw:m[0]}); });
   if (!out.recorrencia) eat(/\b(todo dia|todos os dias|diariamente)\b/i, () => { out.recorrencia = {tipo:'diaria'}; toks.push({tipo:'rec', label:'🔁 todo dia', raw:''}); });
@@ -1609,45 +1612,18 @@ function parseNL(txt) {
   eat(/\b(\d{1,2}):(\d{2})\b/, m => setHora(m[1], m[2], m[0])) ||
   eat(/\b(\d{1,2})h(\d{2})?\b/i, m => setHora(m[1], m[2], m[0])) ||
   eat(/\b[àa]s (\d{1,2})\b/i, m => setHora(m[1], 0, m[0]));
-  // completa recorrência sem data explícita
-  if (out.recorrencia && !out.vencimento) {
+  // completa recorrência sem data explícita: primeira ocorrência = hoje, se hoje já bate com a regra
+  if (out.recorrencia) {
     const r = out.recorrencia;
-    if (r.tipo === 'diaria' || r.tipo === 'intervalo') out.vencimento = hoje();
-    else if (r.tipo === 'semanal' && r.dias) out.vencimento = proxDow(r.dias[0]);
-    else if (r.tipo === 'semanal') { r.dias = [pDate(hoje()).getDay()]; out.vencimento = hoje(); }
-    else if (r.tipo === 'mensal') {
-      const dia = r.dia || pDate(hoje()).getDate(); r.dia = dia;
-      out.vencimento = hoje().slice(0,8) + pad2(Math.min(dia,28));
-      if (out.vencimento < hoje()) out.vencimento = proximaData(r, hoje());
-    }
+    if (r.tipo === 'semanal' && !(r.dias && r.dias.length)) r.dias = [pDate(out.vencimento || hoje()).getDay()];
+    if (r.tipo === 'mensal' && !r.dia && !r.semana) r.dia = pDate(out.vencimento || hoje()).getDate();
+    if (!out.vencimento) out.vencimento = recPrimeira(r, hoje());
   }
-  if (out.recorrencia && out.recorrencia.tipo === 'mensal' && !out.recorrencia.dia) out.recorrencia.dia = pDate(out.vencimento || hoje()).getDate();
-  if (out.recorrencia && out.recorrencia.tipo === 'semanal' && !out.recorrencia.dias) out.recorrencia.dias = [pDate(out.vencimento || hoje()).getDay()];
   out.titulo = s.replace(/\s+/g,' ').trim();
   return out;
 }
-function proximaData(rec, apos) { // regra 1
-  const base = apos || hoje();
-  if (!rec) return null;
-  if (rec.tipo === 'diaria') return addDias(base, 1);
-  if (rec.tipo === 'intervalo') return addDias(base, Math.max(1, rec.intervalo||1));
-  if (rec.tipo === 'semanal') {
-    const dias = (rec.dias && rec.dias.length ? rec.dias : [pDate(base).getDay()]).sort();
-    let d = addDias(base, 1);
-    for (let i = 0; i < 8; i++) { if (dias.includes(pDate(d).getDay())) return d; d = addDias(d, 1); }
-    return d;
-  }
-  if (rec.tipo === 'mensal') {
-    const dt = pDate(base); const dia = rec.dia || dt.getDate();
-    const prox = new Date(dt.getFullYear(), dt.getMonth()+1, 1);
-    const ultimo = new Date(prox.getFullYear(), prox.getMonth()+1, 0).getDate();
-    prox.setDate(Math.min(dia, ultimo));
-    return dISO(prox);
-  }
-  return null;
-}
-const recLabel = r => !r ? '' : r.tipo === 'diaria' ? 'todo dia' : r.tipo === 'intervalo' ? 'a cada '+r.intervalo+'d'
-  : r.tipo === 'semanal' ? (r.dias||[]).map(d => DIAS_SEM[d]).join(',') : 'todo dia '+(r.dia||1);
+/* Regras de recorrência: assets/services/recorrencia.js (motor puro, com testes em tests/recorrencia.test.js) */
+const proximaData = (rec, apos) => recProxima(rec, apos || hoje());
 
 /* ---- Quick add (registro ≤ 5s) ----
    Cada quick-add é uma INSTÂNCIA isolada (.qa-box) com o contexto embutido.
@@ -1830,12 +1806,13 @@ function concluirTarefa(id) {
   dbPatch('tarefas', id, {concluida:true, concluida_em: nowISO()});
   let prox = null;
   if (t.recorrencia) {
-    prox = dbUpsert('tarefas', {...t, id: undefined, criado_em: undefined,
-      concluida:false, concluida_em:null, vencimento: proximaData(t.recorrencia, t.vencimento || hoje()),
+    const venc = proximaData(t.recorrencia, recBase(t.recorrencia, t.vencimento, hoje()));
+    if (venc) prox = dbUpsert('tarefas', {...t, id: undefined, criado_em: undefined,
+      concluida:false, concluida_em:null, vencimento: venc,
       subtarefas: (t.subtarefas||[]).map(s => ({...s, feito:false}))});
   }
   if (window.aoConcluirTarefa) aoConcluirTarefa(t);
-  toast(t.recorrencia ? 'Feita! Próxima: '+fmtData(prox.vencimento)+'' : 'Tarefa concluída', {
+  toast(prox ? 'Feita! Próxima: '+fmtData(prox.vencimento)+'' : (t.recorrencia ? 'Feita! Fim da série.' : 'Tarefa concluída'), {
     icone:'<i class="fa-solid fa-champagne-glasses" aria-hidden="true"></i>',
     undo: () => { dbPatch('tarefas', id, {concluida:false, concluida_em:null}); if (prox) dbDelete('tarefas', prox.id); render(); }
   });
@@ -1888,10 +1865,9 @@ function abrirTarefa(id) {
     + '<div class="frow"><div class="field"><label>Vencimento</label><input type="date" class="input" id="td-venc" data-chg="td-venc-chg" value="'+(t.vencimento||'')+'"></div>'
     + '<div class="field"><label>Hora (entra na agenda)</label><input type="time" class="input" id="td-hora" value="'+(fmtHora(t.hora)||'')+'"></div></div>'
     + '<div class="frow"><div class="field"><label>Estimativa (min)</label><input type="number" class="input" id="td-est" value="'+(t.estimativa_min||'')+'"></div>'
-    + '<div class="field"><label>Recorrência</label><select class="select" id="td-rec">'
-    + [['','sem repetição'],['diaria','todo dia'],['semanal','semanal'],['mensal','mensal'],['intervalo','a cada N dias']]
-      .map(([v,l]) => '<option value="'+v+'"'+(v===recT?' selected':'')+'>'+l+'</option>').join('') + '</select></div></div>'
-    + '<div id="td-rec-extra">'+recExtraHTML(t.recorrencia)+'</div>'
+    + '<div class="field"><label>Repetir</label><select class="select" id="td-rec">'
+    + REC_TIPOS.map(([v,l]) => '<option value="'+v+'"'+(v===recT?' selected':'')+'>'+l+'</option>').join('') + '</select></div></div>'
+    + '<div id="td-rec-extra">'+recExtraHTML(t.recorrencia)+'</div><div class="tiny muted" id="td-rec-prev" role="status" style="margin:-6px 0 12px">'+recPreviaTxt(t.recorrencia, t.vencimento)+'</div>'
     + '<div class="field"><label>Etiquetas</label><div class="row wrap" id="td-tags">'
     + T('etiquetas').map(e => '<span class="chip mini'+((t.etiquetas||[]).includes(e.nome)?' sel':'')+'" data-act="td-tag" data-n="'+esc(e.nome)+'" style="color:'+(e.cor||'inherit')+'">@'+esc(e.nome)+'</span>').join('')
     + '<span class="chip mini" data-act="etq-add">+ nova</span></div></div>'
@@ -1904,6 +1880,7 @@ function abrirTarefa(id) {
     + '<div class="bx-foot"><button class="btn danger" data-act="td-del">Excluir</button>'
     + (!t.concluida && !t.abandonada ? '<button class="btn ghost" data-act="td-abandonar"><i class="fa-solid fa-dove" aria-hidden="true"></i> Abandonar</button>' : '')
     + (t.abandonada ? '<button class="btn ghost" data-act="td-retomar">Retomar</button>' : '')
+    + (t.recorrencia && !t.concluida ? '<button class="btn ghost" data-act="td-rec-pular"><i class="fa-solid fa-forward" aria-hidden="true"></i> Pular esta</button><button class="btn ghost" data-act="td-rec-parar"><i class="fa-solid fa-ban" aria-hidden="true"></i> Parar de repetir</button>' : '')
     + '<span class="sp"></span><button class="btn primary" data-act="td-save">Salvar</button></div>';
   modal(html, { wide:true });
   window._tdId = id;
@@ -1914,26 +1891,94 @@ function secaoAtualHTML(t) {
   return '<span class="'+g.cls+'">'+g.icone+' '+g.nome+'</span>'
     + '<span class="tiny muted" style="margin-left:8px">'+g.regra+'</span>';
 }
+const REC_TIPOS = [['','Não repete'],['diaria','Todo dia'],['uteis','Dias úteis (seg–sex)'],['intervalo','A cada N dias (dia sim, dia não…)'],['semanal','Toda semana / a cada N semanas'],['mensal','Todo mês…'],['anual','Todo ano']];
+const REC_ORD = [[1,'1ª'],[2,'2ª'],[3,'3ª'],[4,'4ª'],[-1,'última']];
+function recModo(rec) { return rec.semana ? 'nth' : rec.dia === 'ultimo' ? 'ultimo' : rec.dia === 'ultimo_util' ? 'ultimo_util' : 'dia'; }
+function recPadrao(tipo, venc) {
+  const d = pDate(venc || hoje());
+  if (!tipo) return null;
+  if (tipo === 'semanal') return {tipo, dias:[d.getDay()]};
+  if (tipo === 'intervalo') return {tipo, intervalo:2};
+  if (tipo === 'mensal') return {tipo, dia:d.getDate()};
+  return {tipo};
+}
 function recExtraHTML(rec) {
   if (!rec) return '';
-  if (rec.tipo === 'semanal') return '<div class="row wrap" style="margin:-4px 0 12px">'
-    + DIAS_SEM.map((d,i) => '<span class="chip mini'+((rec.dias||[]).includes(i)?' sel':'')+'" data-act="td-rec-dia" data-d="'+i+'">'+d+'</span>').join('') + '</div>';
-  if (rec.tipo === 'intervalo') return '<div class="field"><label>A cada quantos dias</label><input type="number" class="input" id="td-rec-int" value="'+(rec.intervalo||2)+'"></div>';
-  if (rec.tipo === 'mensal') return '<div class="field"><label>Dia do mês</label><input type="number" class="input" id="td-rec-dia-mes" min="1" max="31" value="'+(rec.dia||1)+'"></div>';
-  return '';
+  const num = (id, rot, v, min, max) => '<div class="field"><label>'+rot+'</label><input type="number" class="input" id="'+id+'" min="'+min+'" '+(max?'max="'+max+'" ':'')+'value="'+v+'" inputmode="numeric"></div>';
+  let h = '';
+  if (rec.tipo === 'semanal') h += '<div class="row wrap" style="margin:-4px 0 10px">'
+    + DIAS_SEM.map((d,i) => '<span class="chip mini'+((rec.dias||[]).includes(i)?' sel':'')+'" data-act="td-rec-dia" data-d="'+i+'">'+d+'</span>').join('') + '</div>'
+    + num('td-rec-cada', 'A cada quantas semanas', rec.cada||1, 1, 52);
+  if (rec.tipo === 'intervalo') h += num('td-rec-int', 'A cada quantos dias (2 = dia sim, dia não)', rec.intervalo||2, 1, 365);
+  if (rec.tipo === 'mensal') {
+    const modo = recModo(rec), sm = rec.semana || {n:1, dow:1};
+    h += '<div class="field"><label>Em que dia do mês</label><select class="select" id="td-rec-modo">'
+      + [['dia','Um dia fixo (ex.: dia 5)'],['ultimo','Último dia do mês'],['ultimo_util','Último dia útil do mês'],['nth','Uma semana específica (ex.: 1ª segunda)']]
+        .map(([v,l]) => '<option value="'+v+'"'+(v===modo?' selected':'')+'>'+l+'</option>').join('') + '</select></div>';
+    if (modo === 'dia') h += num('td-rec-dia-mes', 'Dia do mês', rec.dia||1, 1, 31);
+    if (modo === 'nth') h += '<div class="frow"><div class="field"><label>Qual</label><select class="select" id="td-rec-nth-n">'
+      + REC_ORD.map(([v,l]) => '<option value="'+v+'"'+(Number(sm.n)===v?' selected':'')+'>'+l+'</option>').join('') + '</select></div>'
+      + '<div class="field"><label>Dia da semana</label><select class="select" id="td-rec-nth-dow">'
+      + DIAS_SEM_FULL.map((d,i) => '<option value="'+i+'"'+(Number(sm.dow)===i?' selected':'')+'>'+d+'</option>').join('') + '</select></div></div>';
+    h += num('td-rec-cada', 'A cada quantos meses', rec.cada||1, 1, 24);
+  }
+  h += '<div class="frow"><div class="field"><label>Repetir até (opcional)</label><input type="date" class="input" id="td-rec-ate" value="'+esc(rec.ate||'')+'"></div>'
+    + '<label class="field" style="display:flex;align-items:center;gap:8px;align-self:end;min-height:44px"><input type="checkbox" id="td-rec-conc"'+(rec.apos_conclusao?' checked':'')+'> Contar a partir da conclusão</label></div>';
+  return h;
 }
+/* lê o editor de recorrência do modal → objeto guardado em tarefas.recorrencia (ou null) */
+function recLerEditor() {
+  const sel = $('#td-rec'); const tipo = sel ? sel.value : ''; if (!tipo) return null;
+  const rec = {tipo};
+  const num = (id, d, max) => Math.min(max || 9999, Math.max(1, Math.floor(Number(($(id)||{}).value)) || d));
+  if (tipo === 'intervalo') rec.intervalo = num('#td-rec-int', 2, 365);
+  if (tipo === 'semanal') {
+    rec.dias = $$('#td-rec-extra .chip.sel').map(c => Number(c.dataset.d));
+    if (!rec.dias.length) rec.dias = [pDate(($('#td-venc')||{}).value || hoje()).getDay()];
+    const c = num('#td-rec-cada', 1, 52); if (c > 1) rec.cada = c;
+  }
+  if (tipo === 'mensal') {
+    const modo = ($('#td-rec-modo')||{}).value || 'dia';
+    if (modo === 'ultimo' || modo === 'ultimo_util') rec.dia = modo;
+    else if (modo === 'nth') rec.semana = {n:Number(($('#td-rec-nth-n')||{}).value)||1, dow:Number(($('#td-rec-nth-dow')||{}).value)||1};
+    else rec.dia = num('#td-rec-dia-mes', pDate(($('#td-venc')||{}).value || hoje()).getDate(), 31);
+    const c = num('#td-rec-cada', 1, 24); if (c > 1) rec.cada = c;
+  }
+  const ate = ($('#td-rec-ate')||{}).value; if (ate) rec.ate = ate;
+  if (($('#td-rec-conc')||{}).checked) rec.apos_conclusao = true;
+  return rec;
+}
+function recPreviaTxt(rec, venc) {
+  if (!rec) return '';
+  const ds = recPrevia(rec, recBase(rec, venc || null, hoje()), 3);
+  if (!ds.length) return 'Sem próximas datas (a série já terminou).';
+  return '<i class="fa-solid fa-repeat" aria-hidden="true"></i> '+esc(recLabel(rec))+' — próximas: '+ds.map(d => DIAS_SEM[pDate(d).getDay()]+' '+fmtDataCurta(d)).join(' · ');
+}
+const recAtualizaPrevia = () => { const c = $('#td-rec-prev'); if (c) c.innerHTML = recPreviaTxt(recLerEditor(), ($('#td-venc')||{}).value); };
 /* a seção acompanha a data, não o projeto — o espelho é atualizado ao mexer no vencimento */
-act('td-venc-chg', () => { const c = $('#td-sec'); if (c) c.innerHTML = secaoAtualHTML({ vencimento: $('#td-venc').value || null }); });
+act('td-venc-chg', () => { const c = $('#td-sec'); if (c) c.innerHTML = secaoAtualHTML({ vencimento: $('#td-venc').value || null }); recAtualizaPrevia(); });
 act('td-proj-chg', () => {});
 act('td-rec', () => {});
 document.addEventListener('change', e => {
-  if (e.target.id === 'td-rec') {
-    const tipo = e.target.value;
-    const rec = tipo ? {tipo, dias: tipo==='semanal'?[pDate(hoje()).getDay()]:undefined, intervalo: tipo==='intervalo'?2:undefined, dia: tipo==='mensal'?pDate(hoje()).getDate():undefined} : null;
-    $('#td-rec-extra').innerHTML = recExtraHTML(rec);
-  }
+  const id = e.target.id || '';
+  if (id === 'td-rec') { $('#td-rec-extra').innerHTML = recExtraHTML(recPadrao(e.target.value, ($('#td-venc')||{}).value)); recAtualizaPrevia(); }
+  else if (id === 'td-rec-modo') { $('#td-rec-extra').innerHTML = recExtraHTML(recLerEditor()); recAtualizaPrevia(); }
+  else if (id.startsWith('td-rec-')) recAtualizaPrevia();
 });
-act('td-rec-dia', el => el.classList.toggle('sel'));
+document.addEventListener('input', e => { if ((e.target.id || '').startsWith('td-rec-')) recAtualizaPrevia(); });
+act('td-rec-pular', () => {
+  const t = tdT(); if (!t || !t.recorrencia) return;
+  const prox = proximaData(t.recorrencia, recBase(t.recorrencia, t.vencimento, hoje()));
+  if (!prox) { toast('Esta era a última ocorrência da série.'); return; }
+  const ant = t.vencimento; dbPatch('tarefas', t.id, {vencimento: prox}); closeModal(); render();
+  toast('Ocorrência pulada. Próxima: '+fmtData(prox), {undo: () => { dbPatch('tarefas', t.id, {vencimento: ant}); render(); }});
+});
+act('td-rec-parar', () => {
+  const t = tdT(); if (!t || !t.recorrencia) return;
+  const ant = t.recorrencia; dbPatch('tarefas', t.id, {recorrencia: null}); closeModal(); render();
+  toast('A tarefa não vai mais se repetir.', {undo: () => { dbPatch('tarefas', t.id, {recorrencia: ant}); render(); }});
+});
+act('td-rec-dia', el => { el.classList.toggle('sel'); recAtualizaPrevia(); });
 act('td-tag', el => el.classList.toggle('sel'));
 function subtarefasHTML(t) {
   return (t.subtarefas||[]).map((s,i) => '<div class="subtask-line"><button class="check p4'+(s.feito?' ck':'')+'" data-act="td-sub-tg" data-i="'+i+'" aria-label="Marcar passo" style="width:17px;height:17px"></button>'
@@ -1971,13 +2016,7 @@ act('td-del', () => { const t = {...tdT()};
     toast('Tarefa excluída.', {undo: () => { dbUpsert('tarefas', t); render(); }}); }, {perigo:1, sim:'Excluir'}); });
 act('td-save', () => {
   const t = tdT(); if (!t) return;
-  const tipo = $('#td-rec') ? $('#td-rec').value : '';
-  let rec = null;
-  if (tipo === 'diaria') rec = {tipo:'diaria'};
-  if (tipo === 'semanal') rec = {tipo:'semanal', dias: $$('#td-rec-extra .chip.sel').map(c => Number(c.dataset.d))};
-  if (tipo === 'intervalo') rec = {tipo:'intervalo', intervalo: Number(($('#td-rec-int')||{}).value)||2};
-  if (tipo === 'mensal') rec = {tipo:'mensal', dia: Number(($('#td-rec-dia-mes')||{}).value)||1};
-  if (rec && rec.tipo === 'semanal' && !rec.dias.length) rec.dias = [pDate(hoje()).getDay()];
+  const rec = recLerEditor();
   dbPatch('tarefas', t.id, {
     titulo: $('#td-titulo').value.trim() || t.titulo,
     descricao: $('#td-desc').value.trim() || null,
