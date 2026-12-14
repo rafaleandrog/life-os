@@ -123,6 +123,36 @@ let falhas = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : 'FALHA ') + m)
   await pg.click('[data-act=bk-ideias]'); await pg.waitForTimeout(300);
   ok(await pg.$$eval('#g-corpo .tr', e => e.length) === await pg.evaluate(() => T('tarefas').filter(t => ehBacklog(t) && ehIdeia(t)).length), '#61 "Ideias" virou filtro');
 
+  // PR E — #62 recorrência
+  await ir('hoje');
+  const nl = await pg.evaluate(() => { const r = parseNL('Entregar weekly report da Tipolis toda terça 10h #tipolis p2'); return { rec: r.recorrencia, hora: r.hora, venc: r.vencimento, tit: r.titulo, dow: pDate(r.vencimento).getDay() }; });
+  ok(JSON.stringify(nl.rec) === '{"tipo":"semanal","dias":[2]}' && nl.hora === '10:00' && nl.dow === 2, '#62 quick-add entende "toda terça 10h" (' + nl.venc + ')');
+  ok(!/toda|terça|10h/i.test(nl.tit), '#62 o texto da recorrência sai do título ("' + nl.tit + '")');
+  const nl2 = await pg.evaluate(() => [parseNL('Regar plantas dia sim dia não').recorrencia, parseNL('Fechar caixa último dia útil').recorrencia, parseNL('Reunião primeira segunda do mês').recorrencia]);
+  ok(JSON.stringify(nl2) === '[{"tipo":"intervalo","intervalo":2},{"tipo":"mensal","dia":"ultimo_util"},{"tipo":"mensal","semana":{"n":1,"dow":1}}]', '#62 quick-add: dia sim/dia não, último dia útil, 1ª segunda');
+  const idR = await pg.evaluate(() => dbUpsert('tarefas', { titulo: 'Weekly de teste', projeto_id: 'f-tip', area_id: 'x', prioridade: 2, vencimento: addDias(spHoje(), 1), hora: '10:00:00', estimativa_min: null, recorrencia: { tipo: 'semanal', dias: [2] }, tipo_acao: 'enviar', etiquetas: ['teste'], subtarefas: [] }).id);
+  await pg.evaluate(id => concluirTarefa(id), idR); await pg.waitForTimeout(300);
+  const seg = await pg.evaluate(id => { const a = byId('tarefas', id); const b = T('tarefas').find(x => x.titulo === 'Weekly de teste' && !x.concluida); return { feita: a.concluida, venc: b && b.vencimento, hora: b && b.hora, proj: b && b.projeto_id, rec: b && b.recorrencia, tipo: b && b.tipo_acao, etq: b && b.etiquetas, base: addDias(spHoje(), 1) }; }, idR);
+  ok(seg.feita && seg.venc === (await pg.evaluate(b => addDias(b, 7), seg.base)), '#62 concluir cria a próxima terça (+7 dias): ' + seg.venc);
+  ok(seg.hora === '10:00:00' && seg.proj === 'f-tip' && seg.tipo === 'enviar' && JSON.stringify(seg.rec) === '{"tipo":"semanal","dias":[2]}' && seg.etq[0] === 'teste', '#62 a nova ocorrência herda hora limite, frente, ação, etiquetas e regra');
+  const idN = await pg.evaluate(() => T('tarefas').find(x => x.titulo === 'Weekly de teste' && !x.concluida).id);
+  await pg.evaluate(id => abrirTarefa(id), idN); await pg.waitForSelector('#td-rec');
+  ok(/terça/.test(await pg.$eval('#td-rec-prev', e => e.textContent)), '#62 editor mostra a prévia das próximas datas');
+  await pg.selectOption('#td-rec', 'mensal'); await pg.selectOption('#td-rec-modo', 'ultimo_util'); await pg.waitForTimeout(200);
+  ok(/último dia útil/.test(await pg.$eval('#td-rec-prev', e => e.textContent)), '#62 editor: mensal › último dia útil atualiza a prévia');
+  await pg.fill('#td-rec-ate', '2027-06-30'); await pg.dispatchEvent('#td-rec-ate', 'change'); await pg.waitForTimeout(150);
+  await pg.click('[data-act=td-save]'); await pg.waitForTimeout(300);
+  ok(await pg.evaluate(id => { const r = byId('tarefas', id).recorrencia; return r.tipo === 'mensal' && r.dia === 'ultimo_util' && r.ate === '2027-06-30'; }, idN), '#62 salvar grava tipo, dia e data final');
+  await pg.evaluate(id => abrirTarefa(id), idN); await pg.waitForSelector('[data-act=td-rec-pular]');
+  const antesP = await pg.evaluate(id => byId('tarefas', id).vencimento, idN);
+  await pg.click('[data-act=td-rec-pular]'); await pg.waitForTimeout(300);
+  ok(await pg.evaluate(([id, a]) => byId('tarefas', id).vencimento > a && !byId('tarefas', id).concluida, [idN, antesP]), '#62 "Pular esta" avança a data sem concluir');
+  await pg.evaluate(id => abrirTarefa(id), idN); await pg.waitForSelector('[data-act=td-rec-parar]');
+  await pg.click('[data-act=td-rec-parar]'); await pg.waitForTimeout(300);
+  ok(await pg.evaluate(id => byId('tarefas', id).recorrencia === null, idN), '#62 "Parar de repetir" encerra a série');
+  const fimSerie = await pg.evaluate(() => { const t = dbUpsert('tarefas', { titulo: 'Série curta', vencimento: spHoje(), recorrencia: { tipo: 'diaria', ate: spHoje() }, subtarefas: [], etiquetas: [] }); concluirTarefa(t.id); return T('tarefas').filter(x => x.titulo === 'Série curta').length; });
+  ok(fimSerie === 1, '#62 série com data final não gera ocorrência depois dela');
+
   // sem emoji / glifo na tela
   const gl = await pg.evaluate(() => /[←-⇿⌀-⏿■-➿⬀-⯿\u{1F000}-\u{1FFFF}]/u.test(document.body.innerText));
   ok(!gl, 'sem emoji ou glifo Unicode na tela');

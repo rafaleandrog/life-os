@@ -5,7 +5,7 @@
    o activate apaga caches antigos e assume o controle sem travar. */
 'use strict';
 
-const VERSION = 'lifeos-v5.6.0';
+const VERSION = 'lifeos-v5.7.0';
 const CORE = [
   './',
   './index.html',
@@ -19,6 +19,7 @@ const CORE = [
   './assets/components/fa-icones.js',
   './assets/services/supabase.js',
   './assets/services/auth.js',
+  './assets/services/recorrencia.js',
   './assets/state/store.js',
   './assets/components/ui.js',
   './assets/components/router.js',
