@@ -50,9 +50,15 @@
 .tr{display:flex;align-items:flex-start;gap:10px;padding:7px 8px;border-bottom:1px solid var(--line);cursor:pointer;min-height:var(--row-h);border-radius:0}
 .tr:hover{background:var(--hover)}
 .tr:focus-visible{outline-offset:-2px}
-.anel{width:15px;height:15px;border-radius:50%;border:1.5px solid var(--p4);flex:none;margin-top:3px;display:inline-block;position:relative}
-.tr.p1 .anel{border-color:var(--p1)} .tr.p2 .anel{border-color:var(--p2)} .tr.p3 .anel{border-color:var(--p3)}
-.anel.ok{background:var(--ok);border-color:var(--ok)}
+.anel{width:18px;height:18px;min-height:0;padding:0;border-radius:50%;border:1.5px solid var(--p4);background:transparent;flex:none;margin-top:2px;display:inline-block;position:relative;cursor:pointer;color:inherit}
+.anel::before{content:"";position:absolute;inset:-13px}
+/* prioridade = cor + espessura do anel (legível sem cor): P1 grosso e preenchido, P4 pontilhado */
+.anel.p1{border:3px solid var(--p1);background:rgba(255,122,128,.16)}
+.anel.p2{border:2.5px solid var(--p2);background:rgba(242,153,74,.10)}
+.anel.p3{border:2px solid var(--p3)}
+.anel.p4{border:1.5px dashed var(--p4)}
+.anel:disabled{cursor:default;opacity:.5}
+.anel.ok,.anel.ok.p1,.anel.ok.p2,.anel.ok.p3,.anel.ok.p4{background:var(--ok);border:1.5px solid var(--ok)}
 .anel.ok::after{content:'';position:absolute;left:3.5px;top:3px;width:6px;height:3px;border-left:1.5px solid #06140c;border-bottom:1.5px solid #06140c;transform:rotate(-45deg)}
 .tr-m{flex:1;min-width:0}
 .tr-t{font-size:13.5px;font-weight:450;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:var(--txt)}
@@ -61,7 +67,7 @@
 .tr-c{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11.5px;color:var(--txt3);margin-top:1px}
 .tr-c .para{color:var(--txt2);font-weight:500}
 .tr-c .sil{color:var(--warn)}
-.tr-d{display:flex;align-items:center;gap:10px;flex:none;flex-wrap:wrap;justify-content:flex-end;min-height:20px;font-size:12px;color:var(--txt2)}
+.tr-d{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:5px;font-size:12px;color:var(--txt2)}
 .chip-p{font-size:11px;font-weight:600;padding:0 5px;height:18px;line-height:17px;border-radius:4px;border:1px solid currentColor;display:inline-block}
 .chip-p.p1{color:var(--p1)} .chip-p.p2{color:var(--p2)} .chip-p.p3{color:var(--p3)} .chip-p.p4{color:var(--p4)}
 .chip-t{display:inline-flex;align-items:center;gap:5px;height:18px;font-size:11.5px;color:var(--txt2)}
@@ -390,7 +396,7 @@
 /* ===== Celular: alvo de toque >=44px, sem zoom automático do iOS, sem rolagem lateral ===== */
 @media (max-width:899px), (pointer:coarse){
   html,body{overflow-x:hidden}
-  button:not(.check),.btn,.chip,.seg button,.seg-b,.ag-lg,.sm-dn,summary,select,[role=tab],.gbtn,.auth-button,.tb{min-height:44px}
+  button:not(.check):not(.anel),.btn,.chip,.seg button,.seg-b,.ag-lg,.sm-dn,summary,select,[role=tab],.gbtn,.auth-button,.tb{min-height:44px}
   .btn.small,.btn.ghost.small,.btn-sm{min-height:44px;padding-left:14px;padding-right:14px}
   .seg button,.seg-b{min-width:44px;padding-left:14px;padding-right:14px}
   .chip{display:inline-flex;align-items:center;min-height:44px}
@@ -420,3 +426,14 @@ i.ic{width:1.15em;height:auto;font-size:15px;text-align:center;vertical-align:-1
 button>.fa-solid:only-child,.iconbtn>.fa-solid,.tb .fa-solid{margin-right:0}
 .hj-mais summary{min-height:44px}
 @media (max-width:899px),(pointer:coarse){.chip,.btn{min-width:44px}.x{display:inline-flex;align-items:center;min-height:44px;min-width:44px}}
+
+/* chips de metadados (padrão único) */
+.cm{--c:var(--txt2);display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 7px;border-radius:4px;font-size:11.5px;font-weight:500;line-height:1;white-space:nowrap;color:var(--c);border:1px solid color-mix(in srgb,var(--c) 45%,transparent);background:color-mix(in srgb,var(--c) 10%,transparent)}
+.cm .ic{font-size:11px;width:auto}
+.cm span{overflow:hidden;text-overflow:ellipsis;max-width:180px}
+.g-meta{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 4px}
+.g-h-s{flex:1;margin-left:10px;font-size:12px;color:var(--txt3)}
+.g-h{justify-content:flex-start}.g-h .iconbtn{margin-left:auto}
+.g-acoes{margin-top:22px;display:flex;gap:8px}
+.g-box .anel{margin-top:0}
+.g-meta .cm span{max-width:none}

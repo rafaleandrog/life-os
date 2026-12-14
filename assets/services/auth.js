@@ -177,7 +177,7 @@ async function aplicarValidadeLogin() {
   updateAuthSession(null);
   if (typeof toast === 'function') {
     toast('Passaram-se ' + DIAS_ATE_REAUTENTICAR + ' dias desde o último login — entre com o Google de novo para retomar a sincronização.',
-      { icone: '🔐', ms: 6000 });
+      { icone:'<i class="fa-solid fa-lock" aria-hidden="true"></i>', ms: 6000 });
   }
   return true;
 }

@@ -170,21 +170,42 @@ function cabecalhoTela(titulo, resumo, extra) {
 }
 
 /* ---------- Componentes ---------- */
-function chipPrio(t) { const p = prioDe(t); return '<span class="chip-p p' + p + '" title="Prioridade ' + p + '">P' + p + '</span>'; }
+/* Chip padrão: borda 1px + fundo leve na cor da categoria, ícone Font Awesome antes do texto.
+   Categorias (cores): urgência (por nível), ação (verde-água), pessoa (violeta), vencimento
+   (vermelho atrasado / verde hoje), duração e link (neutros), etiqueta (cor cadastrada). */
+function chipMeta(icone, texto, cor, titulo, extra) {
+  return '<span class="cm' + (extra ? ' ' + extra : '') + '" style="--c:' + cor + '"' + (titulo ? ' title="' + esc(titulo) + '"' : '') + '>'
+    + (icone ? '<i class="ic fa-solid fa-' + icone + '" aria-hidden="true"></i>' : '') + '<span>' + texto + '</span></span>';
+}
+const COR_ACAO = '#4CC9B4', COR_PESSOA = '#A78BFA';
 function chipTipo(t) {
   if (!t.tipo_acao || !TIPO_ACAO[t.tipo_acao]) return '';
-  return '<span class="chip-t" title="Tipo de ação">' + (ICO[t.tipo_acao] || '') + TIPO_ACAO[t.tipo_acao] + '</span>';
+  const nome = { responder: 'reply', enviar: 'paper-plane', acompanhar: 'eye', pesquisar: 'magnifying-glass', ler: 'book-open', escrever: 'pen', revisar: 'check', analisar: 'chart-column', planejar: 'list-check', reuniao: 'users', pagar: 'credit-card', executar: 'play' }[t.tipo_acao] || 'bolt';
+  return chipMeta(nome, TIPO_ACAO[t.tipo_acao], COR_ACAO, 'Tipo de ação');
 }
-function pontoUrg(t) {
+function chipUrg(t) {
   const u = URGENCIA[t.urgencia]; if (!u || t.urgencia === 'nenhuma') return '';
-  return '<span class="urg" title="Urgência: ' + u.t + '" style="--c:' + u.cor + '"><i></i><span class="vh">Urgência ' + u.t + '</span></span>';
+  return chipMeta('bolt', u.t, u.cor, 'Urgência ' + u.t);
 }
+function chipPessoa(t) { return t.responder_a ? chipMeta('user', esc(t.responder_a), COR_PESSOA, 'Para ' + t.responder_a) : ''; }
 function vencChip(t) {
   if (!t.vencimento) return '';
-  const atras = t.vencimento < spHoje() && !t.concluida;
-  return '<span class="venc' + (atras ? ' atras' : t.vencimento === spHoje() ? ' hoje' : '') + '">' + relData(t.vencimento) + (t.hora ? ' · ' + fmtHora(t.hora) : '') + '</span>';
+  const atras = t.vencimento < spHoje() && !t.concluida, hoje = t.vencimento === spHoje();
+  return chipMeta('calendar', relData(t.vencimento) + (t.hora ? ' · ' + fmtHora(t.hora) : ''), atras ? 'var(--err)' : hoje ? 'var(--ok)' : 'var(--txt2)', atras ? 'Atrasada' : 'Prazo');
 }
-function seloDuet() { return '<span class="selo-duet" title="Criada pelo Duet na triagem">Duet</span>'; }
+const PRIO_TXT = { 1: 'urgente (P1)', 2: 'alta (P2)', 3: 'média (P3)', 4: 'baixa (P4)' };
+/* A bolinha É a prioridade (cor + espessura do anel) e conclui a tarefa ao toque. */
+function anelBtn(t) {
+  const p = prioDe(t), feita = t.concluida || t.abandonada;
+  return '<button type="button" class="anel p' + p + (t.concluida ? ' ok' : '') + '" data-act="tt-concluir" data-id="' + t.id + '" aria-pressed="' + !!t.concluida + '"'
+    + ' aria-label="' + (t.concluida ? 'Reabrir tarefa' : 'Concluir tarefa') + ', prioridade ' + PRIO_TXT[p] + '" title="' + (t.concluida ? 'Reabrir' : 'Concluir') + ' · prioridade ' + PRIO_TXT[p] + '"' + (t.abandonada ? ' disabled' : '') + '></button>';
+}
+act('tt-concluir', el => {
+  const t = byId('tarefas', el.dataset.id); if (!t) return;
+  if (t.concluida) { dbPatch('tarefas', t.id, { concluida: false, concluida_em: null }); render({ manterScroll: true, semFade: true }); if ($('#gaveta')) fechaGaveta(); }
+  else { el.classList.add('ok'); setTimeout(() => { concluirTarefa(t.id); if ($('#gaveta')) fechaGaveta(); }, 160); }
+});
+function seloDuet() { return chipMeta('robot', 'Duet', 'var(--txt3)', 'Criada pelo Duet na triagem'); }
 
 /* Linha de tarefa (Lista, Backlog, Projeto, Hoje). o: {semFrente, semArea, mostrarLink} */
 function linhaTarefa(t, o) {
@@ -195,23 +216,25 @@ function linhaTarefa(t, o) {
   if (!o.semProjeto && pj) ctx.push(esc(pj.nome));
   const sil = silenciadoAte(t);
   const subs = (t.subtarefas || []);
+  const etqs = etiquetasVisiveis(t).slice(0, 3).map(e => chipMeta('tag', esc(e), etiquetaCor(e), 'Etiqueta')).join('');
   const direita = [
-    chipTipo(t), pontoUrg(t), o.semPrio ? '' : chipPrio(t), t.abandonada ? '<span class="venc">abandonada</span>' : (t.concluida && t.concluida_em ? '<span class="venc">feita ' + relData(spPartes(t.concluida_em).data) + '</span>' : vencChip(t)),
-    duracaoMin(t) ? '<span class="dur">' + ICO.clock + fmtHoras(duracaoMin(t)) + '</span>' : '',
-    temLink(t) ? '<span class="lk" title="Tem link">' + ICO.link + '<span class="vh">Tem link</span></span>' : '',
+    chipTipo(t), chipUrg(t), chipPessoa(t), etqs,
+    t.abandonada ? chipMeta('ban', 'abandonada', 'var(--txt3)') : (t.concluida && t.concluida_em ? chipMeta('check', 'feita ' + relData(spPartes(t.concluida_em).data), 'var(--ok)') : vencChip(t)),
+    duracaoMin(t) ? chipMeta('clock', fmtHoras(duracaoMin(t)), 'var(--txt2)', 'Duração estimada') : '',
+    temLink(t) ? chipMeta('link', 'link', 'var(--acc-txt)', 'Tem link') : '',
     ehDuet(t) ? seloDuet() : ''
   ].join('');
   return '<div class="tr p' + prioDe(t) + (t.concluida || t.abandonada ? ' feita' : '') + (sil ? ' silenciada' : '') + '" role="button" tabindex="0" data-act="tt-abrir" data-id="' + t.id + '">'
-    + '<span class="anel" aria-hidden="true"></span>'
+    + anelBtn(t)
     + '<div class="tr-m"><div class="tr-t">' + esc(t.titulo) + '</div>'
-    + ((ctx.length || t.responder_a || sil || subs.length) ? '<div class="tr-c">'
-      + (t.responder_a ? '<span class="para">para: ' + esc(t.responder_a) + '</span>' : '')
+    + (direita ? '<div class="tr-d">' + direita + '</div>' : '')
+    + ((ctx.length || sil || subs.length) ? '<div class="tr-c">'
       + (ctx.length ? '<span>' + ctx.join(' › ') + '</span>' : '')
       + (subs.length ? '<span>' + subs.filter(s => s.feito).length + '/' + subs.length + ' passos</span>' : '')
       + (sil ? '<span class="sil">silenciado até ' + fmtDM(sil) + '</span>' : '') + '</div>' : '')
     + (o.links && temLink(t) ? '<div class="tr-l">' + linksDe(t).slice(0, 3).map(l => '<a class="bk-link" href="' + esc(l.url) + '" target="_blank" rel="noopener noreferrer">' + ICO.link
       + '<span>' + esc(hostDe(l.url)) + '</span></a>').join('') + '</div>' : '')
-    + '</div><div class="tr-d">' + direita + '</div></div>';
+    + '</div></div>';
 }
 /* link dentro da linha abre a página, sem abrir a gaveta */
 document.addEventListener('click', e => { if (e.target.closest && e.target.closest('a.bk-link')) e.stopPropagation(); }, true);
@@ -260,46 +283,30 @@ function propHTML(k, v) { return v ? '<div class="pr"><dt>' + k + '</dt><dd>' + 
 function abrirGaveta(id) {
   const t = byId('tarefas', id); if (!t) return;
   window._gavetaFoco = document.activeElement;
-  const fr = frenteDe(t), pj = projetoFimDe(t), ar = areaDe(t.area_id) || (fr && areaDe(fr.area_id));
-  const sil = silenciadoAte(t);
-  const subs = t.subtarefas || [], coms = t.comentarios || [], lks = linksDe(t);
-  const estado = t.concluida ? 'Concluída' : t.abandonada ? 'Abandonada' : 'Aberta';
-  const html = '<div class="g-scrim" data-act="tt-fechar"></div><aside class="g-box" role="dialog" aria-modal="true" aria-label="Detalhe da tarefa">'
+  const coms = t.comentarios || [], lks = linksDe(t);
+  const prazo = t.vencimento ? relData(t.vencimento) + ' · ' + fmtDM(t.vencimento) + '/' + t.vencimento.slice(0, 4) + (t.hora ? ' às ' + fmtHora(t.hora) : '') : '';
+  const atras = t.vencimento && t.vencimento < spHoje() && !t.concluida;
+  /* Só o que importa: título, prazo, tipo de ação, comentário e links. */
+  const html = '<div class="g-scrim" data-act="tt-fechar"></div><aside class="g-box" role="dialog" aria-modal="true" aria-labelledby="g-tit">'
     + '<div class="g-grab"></div>'
-    + '<div class="g-h"><div class="g-chips">' + chipPrio(t) + chipTipo(t) + pontoUrg(t) + (ehDuet(t) ? seloDuet() : '') + '</div>'
+    + '<div class="g-h">' + anelBtn(t) + '<span class="g-h-s">' + (t.concluida ? 'Concluída' : t.abandonada ? 'Abandonada' : 'Aberta') + '</span>'
     + '<button class="iconbtn" data-act="tt-fechar" aria-label="Fechar">' + ICO.x + '</button></div>'
-    + '<h2 class="g-t">' + esc(t.titulo) + '</h2>'
-    + (t.responder_a ? '<div class="g-para">' + ICO.user + 'para: ' + esc(t.responder_a) + '</div>' : '')
-    + (lks.length ? '<div class="g-sec"><h3>Links</h3>' + lks.map(l => '<a class="g-link" href="' + esc(l.url) + '" target="_blank" rel="noopener noreferrer">' + ICO.link
-      + '<span><b>' + esc(l.titulo && l.titulo !== l.url ? l.titulo : hostDe(l.url)) + '</b><small>' + esc(hostDe(l.url)) + '</small></span></a>').join('') + '</div>' : '')
-    + (t.descricao ? '<div class="g-sec"><h3>Descrição</h3><div class="g-desc">' + linkify(t.descricao) + '</div></div>' : '')
-    + (subs.length ? '<div class="g-sec"><h3>Subtarefas <span class="c">' + subs.filter(s => s.feito).length + '/' + subs.length + '</span></h3>'
-      + subs.map(s => '<div class="g-sub' + (s.feito ? ' f' : '') + '"><span class="anel' + (s.feito ? ' ok' : '') + '"></span>' + esc(s.texto || s.titulo || '') + '</div>').join('') + '</div>' : '')
-    + (coms.length ? '<div class="g-sec"><h3>Comentários <span class="c">' + coms.length + '</span></h3>'
+    + '<h2 class="g-t" id="g-tit">' + esc(t.titulo) + '</h2>'
+    + '<div class="g-meta">'
+    + (prazo ? chipMeta('calendar', prazo + '', atras ? 'var(--err)' : t.vencimento === spHoje() ? 'var(--ok)' : 'var(--txt2)', 'Prazo de entrega') : '')
+    + chipTipo(t) + '</div>'
+    + (coms.length || t.descricao ? '<div class="g-sec"><h3>Comentário</h3>'
+      + (t.descricao ? '<div class="g-desc">' + linkify(t.descricao) + '</div>' : '')
       + coms.map(c => '<div class="g-com"><small>' + (c.criado_em ? fmtDM(spPartes(c.criado_em).data) + ' ' + spPartes(c.criado_em).hm : '') + '</small>' + linkify(c.texto || '') + '</div>').join('') + '</div>' : '')
-    + '<div class="g-sec"><h3>Propriedades</h3><dl class="props">'
-    + propHTML('Estado', estado)
-    + propHTML('Área', ar ? esc(ar.nome) : '')
-    + propHTML('Frente', fr ? esc(fr.nome) : '')
-    + propHTML('Projeto', pj ? esc(pj.nome) : '')
-    + propHTML('Prioridade', 'P' + prioDe(t))
-    + propHTML('Tipo de ação', t.tipo_acao ? (TIPO_ACAO[t.tipo_acao] || esc(t.tipo_acao)) : '')
-    + propHTML('Urgência', t.urgencia && URGENCIA[t.urgencia] ? URGENCIA[t.urgencia].t : '')
-    + propHTML('Para', t.responder_a ? esc(t.responder_a) : '')
-    + propHTML('Vencimento', t.vencimento ? relData(t.vencimento) + ' · ' + fmtDM(t.vencimento) + '/' + t.vencimento.slice(0, 4) : '')
-    + propHTML('Hora', t.hora ? fmtHora(t.hora) : '')
-    + propHTML('Duração', duracaoMin(t) ? fmtHoras(duracaoMin(t)) : '')
-    + propHTML('Etiquetas', etiquetasVisiveis(t).map(e => '<span class="etq" style="color:' + etiquetaCor(e) + ';border-color:' + etiquetaCor(e) + '66">' + esc(e) + '</span>').join(' '))
-    + propHTML('Silenciada', sil ? 'até ' + fmtDM(sil) : '')
-    + propHTML('Origem', t.origem ? esc(t.origem) : '')
-    + propHTML('Ordem', t.ordem != null ? String(t.ordem) : '')
-    + propHTML('Criada em', t.criado_em ? fmtDM(spPartes(t.criado_em).data) + '/' + spPartes(t.criado_em).data.slice(0, 4) : '')
-    + propHTML('Concluída em', t.concluida_em ? fmtDM(spPartes(t.concluida_em).data) : '')
-    + '</dl></div></aside>';
+    + (lks.length ? '<div class="g-sec"><h3>Links</h3>' + lks.map(l => '<a class="g-link" href="' + esc(l.url) + '" target="_blank" rel="noopener noreferrer"><i class="ic fa-solid fa-link" aria-hidden="true"></i>'
+      + '<span><b>' + esc(l.titulo && l.titulo !== l.url ? l.titulo : hostDe(l.url)) + '</b><small>' + esc(hostDe(l.url)) + '</small></span></a>').join('') + '</div>' : '')
+    + '<div class="g-acoes"><button class="btn" data-act="tt-editar" data-id="' + t.id + '"><i class="fa-solid fa-pen" aria-hidden="true"></i> Editar</button></div>'
+    + '</aside>';
   const ex = $('#gaveta'); if (ex) ex.remove();
   const g = document.createElement('div'); g.id = 'gaveta'; g.innerHTML = html; document.body.appendChild(g);
   requestAnimationFrame(() => { g.classList.add('on'); const b = g.querySelector('.g-h .iconbtn'); if (b) b.focus(); });
 }
+act('tt-editar', el => { const id = el.dataset.id; fechaGaveta(); setTimeout(() => abrirTarefa(id), 200); });
 
 /* ---------- Filtro simples guardado por tela ---------- */
 const FILTROS = {};

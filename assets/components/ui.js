@@ -26,8 +26,8 @@ const addDias = (iso, n) => { const d = pDate(iso); d.setDate(d.getDate()+n); re
 const diffDias = (a, b) => Math.round((pDate(b) - pDate(a)) / 864e5);
 const mesDe = iso => String(iso).slice(0,7);
 const anoDe = iso => Number(String(iso).slice(0,4));
-const inicioSemana = iso => { const d = pDate(iso); const dw = (d.getDay()+6)%7; d.setDate(d.getDate()-dw); return dISO(d); }; // segunda
-const fimSemana = iso => addDias(inicioSemana(iso), 6); // domingo
+const inicioSemana = iso => { const d = pDate(iso); d.setDate(d.getDate()-d.getDay()); return dISO(d); }; // domingo (a semana vai de domingo a sábado)
+const fimSemana = iso => addDias(inicioSemana(iso), 6); // sábado
 const DIAS_SEM = ['dom','seg','ter','qua','qui','sex','sáb'];
 const DIAS_SEM_FULL = ['domingo','segunda','terça','quarta','quinta','sexta','sábado'];
 const MESES = ['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
