@@ -1282,6 +1282,7 @@ function prefsFields() {
   return [
     {k:'nome', l:'Seu nome (para a saudação)', ph:'ex.: Rafael'},
     {k:'janela_util', t:'num', l:'Janela útil do dia (horas) — barra de capacidade', meia:1, def:8},
+    {k:'fechamento_hora', t:'num', l:'Fechamento do dia: a partir de que hora (0–23)', def:19},
     {k:'reps_padrao', t:'num', l:'Repetições por série (estimar 1RM)', meia:1, def:10},
     {k:'pomo_foco', t:'num', l:'Pomodoro: foco (min)', meia:1, def:25},
     {k:'pomo_pausa', t:'num', l:'Pomodoro: pausa (min)', meia:1, def:5},
@@ -1289,12 +1290,12 @@ function prefsFields() {
   ];
 }
 function prefsVals() {
-  return { nome:getCfg('nome',''), janela_util:getCfg('janela_util',8), reps_padrao:getCfg('reps_padrao',10),
+  return { fechamento_hora:getCfg('fechamento_hora',19), nome:getCfg('nome',''), janela_util:getCfg('janela_util',8), reps_padrao:getCfg('reps_padrao',10),
     pomo_foco:getCfg('pomo_foco',25), pomo_pausa:getCfg('pomo_pausa',5), editor_serif:getCfg('editor_serif',false) };
 }
 act('cfg-prefs-save', () => {
   const v = lerForm($('#cfg-prefs'), prefsFields()); if (!v) return;
-  setCfg('nome', v.nome||''); setCfg('janela_util', v.janela_util||8); setCfg('reps_padrao', v.reps_padrao||10);
+  setCfg('fechamento_hora', Math.min(23, Math.max(0, Math.round(Number(v.fechamento_hora)) || 19))); setCfg('nome', v.nome||''); setCfg('janela_util', v.janela_util||8); setCfg('reps_padrao', v.reps_padrao||10);
   setCfg('pomo_foco', v.pomo_foco||25); setCfg('pomo_pausa', v.pomo_pausa||5); setCfg('editor_serif', !!v.editor_serif);
   toast('Preferências salvas', {icone:'<i class="fa-solid fa-circle-check" aria-hidden="true"></i>'});
 });

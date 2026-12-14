@@ -26,30 +26,6 @@ function itensDoDia(data) {
   itens.sort((a, b) => a.ini - b.ini || (a.tipo === 'ev' ? -1 : 1));
   return { dia, itens };
 }
-function linhaTempoHTML(data) {
-  const { dia, itens } = itensDoDia(data);
-  const agora = data === spHoje() ? spAgoraMin() : null;
-  let html = dia.map(x => '<div class="lt-dia"><i style="background:' + corEvento(x.e) + '"></i><span>' + esc(x.e.titulo) + '</span><small>Dia inteiro</small></div>').join('');
-  let marcou = agora === null;
-  const marca = () => '<div class="lt-agora" aria-label="Agora"><span>' + minParaHM(agora) + '</span><i></i></div>';
-  for (const it of itens) {
-    if (!marcou && agora < it.ini) { html += marca(); marcou = true; }
-    const hm = minParaHM(it.ini), passado = agora !== null && it.fim <= agora;
-    if (it.tipo === 'ev') {
-      const e = it.e, cor = corEvento(e);
-      html += '<div class="lt-i ev' + (passado ? ' passou' : '') + (e.status === 'provisorio' ? ' prov' : '') + '"><span class="lt-h">' + hm + '</span><i class="lt-b" style="background:' + cor + '"></i>'
-        + '<div class="lt-c"><div class="lt-t">' + esc(e.titulo) + '</div><div class="lt-s">' + hm + '–' + minParaHM(it.fim % 1440 || 1440 === it.fim ? it.fim : it.fim) + ' · ' + fmtHoras(it.fim - it.ini)
-        + ' · ' + esc(e.calendario) + (e.local ? ' · ' + esc(e.local) : '') + (e.status === 'provisorio' ? ' · provisório' : '') + '</div></div></div>';
-    } else {
-      const t = it.t;
-      html += '<div class="lt-i ta' + (passado ? ' passou' : '') + '" role="button" tabindex="0" data-act="tt-abrir" data-id="' + t.id + '"><span class="lt-h">' + hm + '</span><i class="lt-b tarefa"></i>'
-        + '<div class="lt-c"><div class="lt-t">' + esc(t.titulo) + '</div><div class="lt-s">Tarefa · ' + chipPrioTxt(t) + (duracaoMin(t) ? ' · ' + fmtHoras(duracaoMin(t)) : '') + '</div></div></div>';
-    }
-  }
-  if (!marcou) html += marca();
-  return html;
-}
-const chipPrioTxt = t => 'P' + prioDe(t);
 function blocoLateral(titulo, n, corpo, cls) {
   if (!n) return '';
   return '<section class="hj-s ' + (cls || '') + '"><h2>' + titulo + '<span>' + n + '</span></h2>' + corpo + '</section>';
@@ -105,6 +81,45 @@ function paineisHTML() {
     + '<details class="hj-mais"><summary>' + ICO.revisao + 'Revisão das 22h <span class="c">' + (rv ? fmtDM(revData(rv)) : '—') + '</span></summary>'
     + (rv ? revisaoCorpoHTML(rv) + '<p><button class="btn ghost small" data-act="nav" data-r="revisao/historico">Ver histórico de revisões</button></p>' : '<div class="rv-v">Nenhuma revisão das 22h ainda.</div>') + '</details></div>';
 }
+/* ---- fechamento do dia (a partir de fechamento_hora, padrão 19h, fuso SP) ---- */
+const fechamentoHora = () => { const h = Math.round(Number(getCfg('fechamento_hora', 19))); return h >= 0 && h <= 23 ? h : 19; };
+const fechamentoAtivo = () => spAgoraMin() >= fechamentoHora() * 60;
+const pendentesFechamento = (atras, doDia) => atras.concat(doDia.filter(t => aberta(t)));
+function fechamentoHTML(atras, doDia) {
+  if (!fechamentoAtivo()) return '';
+  const pend = pendentesFechamento(atras, doDia); if (!pend.length) return '';
+  return '<div class="fc-faixa" role="status"><div class="fc-t"><i class="fa-solid fa-moon" aria-hidden="true"></i><span>Fechar o dia: <b>' + pend.length + '</b> ' + (pend.length === 1 ? 'tarefa pendente' : 'tarefas pendentes') + '</span></div>'
+    + '<div class="fc-b"><button class="btn" data-act="fc-todas-amanha">Tudo para amanhã</button><button class="btn ghost" data-act="fc-todas">Escolher data…</button></div></div>';
+}
+function reagendar(ids, data) {
+  const ant = ids.map(id => { const t = byId('tarefas', id); return t ? { id, v: t.vencimento } : null; }).filter(Boolean);
+  for (const a of ant) dbPatch('tarefas', a.id, { vencimento: data });
+  render({ manterScroll: true, semFade: true });
+  toast(ant.length === 1 ? 'Tarefa reagendada para ' + relData(data) + '.' : ant.length + ' tarefas reagendadas para ' + relData(data) + '.',
+    { icone: '<i class="fa-solid fa-calendar-check" aria-hidden="true"></i>', undo: () => { for (const a of ant) dbPatch('tarefas', a.id, { vencimento: a.v }); render({ manterScroll: true, semFade: true }); } });
+}
+function folhaReagendar(ids, titulo) {
+  const amanha = addDias(spHoje(), 1);
+  modal('<div class="bx-h"><div class="h2"><i class="fa-solid fa-calendar-plus" aria-hidden="true"></i> Reagendar</div><button class="iconbtn" data-act="m-close" aria-label="Fechar"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
+    + '<p class="fc-ti">' + esc(titulo) + '</p>'
+    + '<button class="btn primary fc-am" data-act="fc-amanha"><i class="fa-solid fa-forward" aria-hidden="true"></i> Jogar para amanhã</button>'
+    + '<div class="fc-ou">ou escolher a data</div>'
+    + '<div class="fc-dt"><input type="date" id="fc-data" value="' + amanha + '" min="' + spHoje() + '" aria-label="Nova data"><button class="btn" data-act="fc-salvar">Salvar</button></div>',
+    { onMount: ov => {
+      const fim = fn => () => { closeModal(); fn(); };
+      ov.querySelector('[data-act=fc-amanha]').onclick = fim(() => reagendar(ids, amanha));
+      ov.querySelector('[data-act=fc-salvar]').onclick = () => { const v = ov.querySelector('#fc-data').value; if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return; closeModal(); reagendar(ids, v); };
+    } });
+}
+act('fc-um', el => { const t = byId('tarefas', el.dataset.id); if (t) folhaReagendar([t.id], t.titulo); });
+const idsFechamento = () => { const h = spHoje(), todas = T('tarefas').filter(t => !t.abandonada && aberta(t) && t.vencimento && t.vencimento <= h); return todas.map(t => t.id); };
+act('fc-todas-amanha', () => reagendar(idsFechamento(), addDias(spHoje(), 1)));
+act('fc-todas', () => { const ids = idsFechamento(); folhaReagendar(ids, ids.length + ' tarefas pendentes'); });
+let _fcEstado = null;
+setInterval(() => { try {
+  const a = fechamentoAtivo(); if (_fcEstado === null) { _fcEstado = a; return; }
+  if (a !== _fcEstado) { _fcEstado = a; if (typeof rotaAtual === 'function' && rotaAtual().nome === 'hoje' && !document.hidden) render({ manterScroll: true, semFade: true }); }
+} catch (_) {} }, 30000);
 /* ---- dia ---- */
 function diaHTML() {
   const hoje0 = spHoje(), c = cargaDia(hoje0);
@@ -113,14 +128,14 @@ function diaHTML() {
   const doDia = ordenar(todas.filter(t => t.vencimento === hoje0 || feitaEm(t, hoje0)), t => (t.hora ? '0' + t.hora : '1') + prioDe(t));
   const { dia, itens } = itensDoDia(hoje0);
   const vazio = !dia.length && !itens.length && !doDia.length && !atras.length;
-  const timeline = (dia.length || itens.length) ? '<div class="lt">' + linhaTempoHTML(hoje0) + '</div>' : '<div class="vazio sm"><div class="vazio-t">Nada marcado para hoje.</div></div>';
   return cargaBarraHTML(c) + indicadoresDia(hoje0, c)
     + (vazio && !respondeHTML() ? '<div class="vazio"><div class="vazio-t">Nada marcado para hoje.</div></div>' : '')
-    + '<div class="hj-grid"><div class="hj-l">'
-    + blocoLateral('Atrasadas', atras.length, atras.map(t => linhaTarefa(t)).join(''), 'atras')
-    + blocoLateral('Hoje', doDia.length, doDia.map(t => linhaTarefa(t)).join(''))
+    + fechamentoHTML(atras, doDia)
+    + '<div class="hj-un">'
+    + blocoLateral('Atrasadas', atras.length, atras.map(t => linhaTarefa(t, { reagendar: true })).join(''), 'atras')
+    + blocoLateral('Hoje', doDia.length, doDia.map(t => linhaTarefa(t, { reagendar: fechamentoAtivo() && aberta(t) })).join(''))
     + respondeHTML()
-    + '</div><aside class="hj-r"><h2 class="hj-h">Linha do tempo</h2>' + timeline + '</aside></div>' + paineisHTML();
+    + '</div>' + paineisHTML();
 }
 /* ---- semana ---- */
 function semanaHTML(ref) {
