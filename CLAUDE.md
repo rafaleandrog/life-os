@@ -18,3 +18,4 @@
 
 ## Testes
 - Sincronização: `NODE_PATH=$(npm root -g) node tests/sync.test.js` (servidor estático na porta 8765). Cobre exclusão remota, criado offline, quarentena, falha de rede e troca de conta.
+- Interface: `NODE_PATH=$(npm root -g) node tests/ui.test.js` (servidor estático na porta 8765, dados de `tests/mock.js`). Cobre semana, chips, gaveta, Agenda por frente, fechamento do dia, Geral e Backlog.

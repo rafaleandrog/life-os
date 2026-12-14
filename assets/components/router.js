@@ -37,7 +37,7 @@ const MENU = [
   // telas de tarefas: só três (o resto é painel dentro delas)
   ['hoje','','Principal'], ['agenda','','Agenda'], ['geral','','Geral'],
   // demais módulos
-  ['tarefas','','Editar tarefas'], ['habitos','','Hábitos'], ['treino','','Treino'], ['leitura','','Leitura'],
+  ['habitos','','Hábitos'], ['treino','','Treino'], ['leitura','','Leitura'],
   ['escrita','','Escrita'], ['metas','','Metas'], ['financas','','Finanças'], ['dashboard','','Dashboard'],
   ['retro','','Retro'], ['config','','Config'],
   // rotas internas (abertas de dentro da Principal): fora do menu

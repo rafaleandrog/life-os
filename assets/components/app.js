@@ -1994,18 +1994,17 @@ act('td-save', () => {
 });
 
 /* ---- página TAREFAS ---- */
-reg('tarefas', {
-  titulo: 'Tarefas',
-  render: (params) => {
-    const vista = params[0] ? params.join('/') : 'v/inbox';
-    return '<div class="tar-grid"><aside class="tar-aside card" style="position:sticky;top:14px">'+tarAsideHTML(vista)+'</aside>'
-      + '<div>'+tarVistasMobileHTML(vista)+'<div id="tar-conteudo">'+tarConteudoHTML(vista)+'</div></div></div>';
-  },
-  mount: () => {
-    if (window._qaRefoco) { window._qaRefoco = false; const i = qaInp(qaAtiva()); if (i) i.focus(); }
-    bindTaskDnD();
-  }
-});
+function tarefasLegadoRender(params) {
+  const vista = params[0] ? params.join('/') : 'v/inbox';
+  return '<div class="tar-grid"><aside class="tar-aside card" style="position:sticky;top:14px">'+tarAsideHTML(vista)+'</aside>'
+    + '<div>'+tarVistasMobileHTML(vista)+'<div id="tar-conteudo">'+tarConteudoHTML(vista)+'</div></div></div>';
+}
+function tarefasLegadoMount() {
+  if (window._qaRefoco) { window._qaRefoco = false; const i = qaInp(qaAtiva()); if (i) i.focus(); }
+  bindTaskDnD();
+}
+/* Links antigos #/tarefas/... continuam funcionando: vão para #/geral/... */
+reg('tarefas', { titulo: 'Geral', render: (params) => { setTimeout(() => nav(['geral'].concat(params).join('/')), 0); return ''; } });
 /* Emoji do filtro (#31): guardado dentro de `criterios` (jsonb) para não exigir
    migração de schema — `avaliarFiltro` só lê as chaves de critério que conhece. */
 const iconeFiltro = f => (f && f.criterios && f.criterios.icone) || '🔍';
@@ -2029,9 +2028,10 @@ function contagensTarefas() {
 }
 function tarAsideHTML(vista) {
   const c = contagensTarefas();
-  const li = (rota, em, nome, n) => '<button class="navit'+(vista===rota?' on':'')+'" data-act="nav" data-r="tarefas/'+rota+'"><span class="em">'+em+'</span><span style="flex:1">'+nome+'</span>'+(n?'<span class="badge">'+n+'</span>':'')+'</button>';
-  let html = li('v/inbox','📥','Caixa de entrada',c.inbox) + li('v/hoje','☀️','Hoje',c.hoje)
-    + li('v/semana','📆','Próximos 7 dias',c.semana) + li('v/feitas','✔️','Concluídas',c.feitas);
+  const li = (rota, em, nome, n) => '<button class="navit'+(vista===rota?' on':'')+'" data-act="nav" data-r="geral/'+rota+'"><span class="em">'+em+'</span><span style="flex:1">'+nome+'</span>'+(n?'<span class="badge">'+n+'</span>':'')+'</button>';
+  let html = li('', '<i class="fa-solid fa-folder-tree" aria-hidden="true"></i>', 'Pastas', 0) + li('b', '<i class="fa-solid fa-inbox" aria-hidden="true"></i>', 'Backlog', T('tarefas').filter(ehBacklog).length) + li('c', '<i class="fa-solid fa-circle-check" aria-hidden="true"></i>', 'Concluídas', c.feitas)
+    + li('v/inbox','<i class="fa-solid fa-arrow-right-to-bracket" aria-hidden="true"></i>','Sem projeto',c.inbox) + li('v/hoje','<i class="fa-solid fa-sun" aria-hidden="true"></i>','Hoje',c.hoje)
+    + li('v/semana','<i class="fa-solid fa-calendar-week" aria-hidden="true"></i>','Próximos 7 dias',c.semana);
   const filtros = ordenar(T('filtros'), f => f.ordem||0);
   html += '<div class="sec-head">Filtros <span class="sp"></span><button class="iconbtn" data-act="filtro-add" title="novo filtro">＋</button></div>';
   html += filtros.map(f => li('filtro/'+f.id, iconeFiltro(f), esc(f.nome), c.filtro(f))).join('') || '<span class="tiny muted" style="padding:0 12px">crie filtros salvos</span>';
@@ -2052,21 +2052,21 @@ function tarAsideHTML(vista) {
 const cntHTML = n => n ? ' <span class="badge">'+n+'</span>' : '';
 function tarVistasMobileHTML(vista) {
   const c = contagensTarefas();
-  const chip = (rota, l, n) => '<span class="chip'+(vista===rota?' sel':'')+'" data-act="nav" data-r="tarefas/'+rota+'">'+l+cntHTML(n)+'</span>';
-  return '<div class="tar-vistas">'+chip('v/inbox','<i class="fa-solid fa-inbox" aria-hidden="true"></i> Inbox',c.inbox)+chip('v/hoje','<i class="fa-solid fa-sun" aria-hidden="true"></i> Hoje',c.hoje)+chip('v/semana','<i class="fa-solid fa-calendar-days" aria-hidden="true"></i> 7 dias',c.semana)
-    + '<span class="chip" data-act="tar-projetos-sheet"><i class="fa-solid fa-folder" aria-hidden="true"></i> Projetos</span><span class="chip" data-act="tar-mais-sheet">⋯</span>'+chip('v/feitas','<i class="fa-solid fa-check" aria-hidden="true"></i> Feitas',c.feitas)+'</div>';
+  const chip = (rota, l, n) => '<span class="chip'+(vista===rota?' sel':'')+'" data-act="nav" data-r="geral/'+rota+'">'+l+cntHTML(n)+'</span>';
+  return '<div class="tar-vistas">'+chip('', '<i class="fa-solid fa-folder-tree" aria-hidden="true"></i> Pastas', 0)+chip('b', '<i class="fa-solid fa-box-archive" aria-hidden="true"></i> Backlog', 0)+chip('c', '<i class="fa-solid fa-circle-check" aria-hidden="true"></i> Concluídas', c.feitas)+chip('v/inbox','<i class="fa-solid fa-inbox" aria-hidden="true"></i> Inbox',c.inbox)+chip('v/hoje','<i class="fa-solid fa-sun" aria-hidden="true"></i> Hoje',c.hoje)+chip('v/semana','<i class="fa-solid fa-calendar-days" aria-hidden="true"></i> 7 dias',c.semana)
+    + '<span class="chip" data-act="tar-projetos-sheet"><i class="fa-solid fa-folder" aria-hidden="true"></i> Projetos</span><span class="chip" data-act="tar-mais-sheet">⋯</span>'+'</div>';
 }
 act('tar-projetos-sheet', () => {
   const c = contagensTarefas();
   modal('<div class="bx-h"><div class="h2">Projetos</div><button class="btn small" data-act="proj-add"><i class="fa-solid fa-plus" aria-hidden="true"></i> Novo</button></div><div class="list">'
-    + T('projetos').filter(p => p.status !== 'arquivado').map(p => '<div class="item" data-act="nav-close" data-r="tarefas/projeto/'+p.id+'"><span>'+projIconeHTML(p)+'</span><div class="grow"><div class="ttl">'+esc(p.nome)+'</div><div class="sub">'+(areaDe(p.area_id)?areaChipHTML(p.area_id):'')+'</div></div><span class="badge">'+c.projeto(p.id)+'</span></div>').join('')
+    + T('projetos').filter(p => p.status !== 'arquivado').map(p => '<div class="item" data-act="nav-close" data-r="geral/projeto/'+p.id+'"><span>'+projIconeHTML(p)+'</span><div class="grow"><div class="ttl">'+esc(p.nome)+'</div><div class="sub">'+(areaDe(p.area_id)?areaChipHTML(p.area_id):'')+'</div></div><span class="badge">'+c.projeto(p.id)+'</span></div>').join('')
     + '</div>');
 });
 act('tar-mais-sheet', () => {
   const c = contagensTarefas();
   modal('<div class="bx-h"><div class="h2">Etiquetas e filtros</div><button class="btn small" data-act="filtro-add"><i class="fa-solid fa-plus" aria-hidden="true"></i> Filtro</button></div>'
-    + '<div class="h3">Filtros</div><div class="row wrap">'+ (ordenar(T('filtros'), f => f.ordem||0).map(f => '<span class="chip" data-act="nav-close" data-r="tarefas/filtro/'+f.id+'">'+iconeFiltro(f)+' '+esc(f.nome)+cntHTML(c.filtro(f))+'</span>').join('') || '<span class="muted small">nenhum</span>') +'</div><hr class="sep">'
-    + '<div class="h3">Etiquetas</div><div class="row wrap">'+ (T('etiquetas').map(e => '<span class="chip" data-act="nav-close" data-r="tarefas/etiqueta/'+encodeURIComponent(e.nome)+'">@'+esc(e.nome)+cntHTML(c.etiqueta(e.nome))+'</span>').join('') || '<span class="muted small">nenhuma</span>') +'</div>');
+    + '<div class="h3">Filtros</div><div class="row wrap">'+ (ordenar(T('filtros'), f => f.ordem||0).map(f => '<span class="chip" data-act="nav-close" data-r="geral/filtro/'+f.id+'">'+iconeFiltro(f)+' '+esc(f.nome)+cntHTML(c.filtro(f))+'</span>').join('') || '<span class="muted small">nenhum</span>') +'</div><hr class="sep">'
+    + '<div class="h3">Etiquetas</div><div class="row wrap">'+ (T('etiquetas').map(e => '<span class="chip" data-act="nav-close" data-r="geral/etiqueta/'+encodeURIComponent(e.nome)+'">@'+esc(e.nome)+cntHTML(c.etiqueta(e.nome))+'</span>').join('') || '<span class="muted small">nenhuma</span>') +'</div>');
 });
 function tarConteudoHTML(vista) {
   const [tipo, arg] = vista.split('/');
@@ -2256,9 +2256,9 @@ act('filtro-save', el => {
   const anterior = el.dataset.id ? byId('filtros', el.dataset.id) : null;
   const f = dbUpsert('filtros', { id: el.dataset.id || undefined, nome, criterios,
     ordem: anterior ? (anterior.ordem || 0) : T('filtros').length });
-  closeModal(); nav('tarefas/filtro/'+f.id);
+  closeModal(); nav('geral/filtro/'+f.id);
 });
-act('filtro-del', el => { const f = {...byId('filtros', el.dataset.id)}; dbDelete('filtros', el.dataset.id); closeModal(); nav('tarefas');
+act('filtro-del', el => { const f = {...byId('filtros', el.dataset.id)}; dbDelete('filtros', el.dataset.id); closeModal(); nav('geral');
   toast('Filtro excluído.', {undo: () => { dbUpsert('filtros', f); render(); }}); });
 
 /* ---- projetos / seções CRUD ---- */
@@ -2271,7 +2271,7 @@ const projFields = [
 ];
 const resolveOpts = fields => fields.map(f => ({...f, opts: typeof f.opts === 'function' ? f.opts() : f.opts}));
 act('proj-add', () => { closeModal(); editModal({ titulo:'Novo projeto', fields: resolveOpts(projFields),
-  onSave: v => { const p = dbUpsert('projetos', v); nav('tarefas/projeto/'+p.id); } }); });
+  onSave: v => { const p = dbUpsert('projetos', v); nav('geral/projeto/'+p.id); } }); });
 act('proj-edit', el => {
   const p = byId('projetos', el.dataset.id);
   editModal({ titulo:'Editar projeto', fields: resolveOpts(projFields), vals: p,
@@ -2281,7 +2281,7 @@ act('proj-edit', el => {
       T('tarefas').filter(t => t.projeto_id === p.id).forEach(t => dbPatch('tarefas', t.id, {projeto_id:null, secao_id:null}));
       secs.forEach(s => dbDelete('secoes', s.id));
       dbDelete('projetos', p.id);
-      nav('tarefas');
+      nav('geral');
       toast('Projeto excluído. As tarefas foram para a caixa de entrada.');
     } });
 });

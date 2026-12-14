@@ -1,14 +1,19 @@
 'use strict';
 /* ============ TELA: GERAL ============
-   O histórico de tudo, organizado pelas pastas: Área › Frente › Projeto com fim.
-   À esquerda a árvore de pastas (com contagens); à direita as tarefas da pasta escolhida,
-   com estado (Abertas · Backlog · Concluídas · Todas), busca e filtros. Substitui as
-   antigas Lista, Backlog e Projetos. Só leitura. */
+   Módulo completo de tarefas. #/geral = pastas (Área › Frente › Projeto) com estado
+   (Abertas · Backlog · Concluídas · Todas), busca e filtros. Concluídas filtram por período
+   e agrupam por dia; Backlog é agrupado por projeto, com contador colorido e aviso.
+   As vistas do antigo "Editar tarefas" (sem projeto, hoje, 7 dias, filtros salvos, projeto,
+   etiqueta) vivem em #/geral/v/..., #/geral/filtro/..., #/geral/projeto/..., #/geral/etiqueta/...
+   e #/tarefas/... redireciona para cá. */
 const ordLista = t => [prioDe(t), t.vencimento || '9999-99-99', String(t.ordem || 0).padStart(6, '0'), t.titulo].join('|');
 function gFiltro() {
   const f = FILTROS.geral || (FILTROS.geral = {});
   if (f.sel === undefined) f.sel = '';
   if (f.estado === undefined) f.estado = 'abertas';
+  if (f.periodo === undefined) f.periodo = '30d';
+  for (const k of ['de', 'ate']) if (f[k] === undefined) f[k] = '';
+  for (const k of ['ideias', 'semProj']) if (f[k] === undefined) f[k] = false;
   for (const k of ['q', 'prio', 'tipo', 'etq']) if (f[k] === undefined) f[k] = '';
   return f;
 }
@@ -24,10 +29,24 @@ function pastaDe(t) {
   const fr = frenteDe(t), pj = projetoFimDe(t);
   return { a: t.area_id || (fr && fr.area_id) || '', f: fr ? fr.id : '', p: pj ? pj.id : '' };
 }
+const PERIODOS_CONCL = [['hoje', 'Hoje'], ['7d', 'Últimos 7 dias'], ['30d', 'Últimos 30 dias'], ['mes', 'Este mês'], ['tudo', 'Tudo'], ['custom', 'Intervalo…']];
+function noPeriodo(t, f) { // só vale para Concluídas; usa o dia de conclusão em São Paulo
+  if (f.estado !== 'concluidas' || f.periodo === 'tudo') return true;
+  const d = t.concluida_em ? spPartes(t.concluida_em).data : ''; if (!d) return false;
+  const h = spHoje();
+  if (f.periodo === 'hoje') return d === h;
+  if (f.periodo === '7d') return d >= addDias(h, -6);
+  if (f.periodo === '30d') return d >= addDias(h, -29);
+  if (f.periodo === 'mes') return d.slice(0, 7) === h.slice(0, 7);
+  if (f.periodo === 'custom') return (!f.de || d >= f.de) && (!f.ate || d <= f.ate);
+  return true;
+}
 function gBase(f) { // tudo menos a pasta: usado para as contagens da árvore
   const q = norm(f.q || '').trim();
   return T('tarefas').filter(t => {
     if (!passaEstado(t, f.estado)) return false;
+    if (!noPeriodo(t, f)) return false;
+    if (f.estado === 'backlog' && ((f.ideias && !ehIdeia(t)) || (f.semProj && t.projeto_id))) return false;
     if (f.prio && String(prioDe(t)) !== f.prio) return false;
     if (f.tipo && t.tipo_acao !== f.tipo) return false;
     if (f.etq && !(t.etiquetas || []).includes(f.etq)) return false;
@@ -123,37 +142,103 @@ function cabecaPasta(f, lista) {
     + '<div><dt>Abertas</dt><dd>' + ab.length + '</dd></div><div><dt>Próximo vencimento</dt><dd class="' + (pv && pv < spHoje() ? 'err' : '') + '">' + (pv ? relData(pv) : '—') + '</dd></div></div>';
 }
 function proximoVenc(lista) { return lista.filter(t => aberta(t) && t.vencimento).map(t => t.vencimento).sort()[0] || null; }
+/* ---- Concluídas: agrupadas pelo dia da conclusão (mais recente primeiro) ---- */
+function listaConcluidas(lista) {
+  const porDia = new Map();
+  for (const t of ordenar(lista, t => t.concluida_em || '', true)) {
+    const d = t.concluida_em ? spPartes(t.concluida_em).data : '';
+    if (!porDia.has(d)) porDia.set(d, []); porDia.get(d).push(t);
+  }
+  return [...porDia].map(([d, ts]) => '<section class="cc-d"><h3 class="day-head">' + (d ? esc(relData(d)) + ' · ' + fmtDM(d) : 'Sem data') + '<span class="cc-n">' + ts.length + '</span></h3>'
+    + ts.map(t => linhaTarefa(t, { semProjeto: false })).join('') + '</section>').join('');
+}
+/* ---- Backlog (#61): contador colorido, aviso, agrupado por projeto, "Direcionar" ---- */
+const faixaBacklog = n => n === 0 ? 'ok' : n <= 10 ? 'acc' : n <= 25 ? 'warn' : 'err';
+function backlogTopoHTML(f) {
+  const todos = T('tarefas').filter(ehBacklog), n = todos.length, sem = todos.filter(t => !t.projeto_id).length;
+  return '<div class="bk-top"><h2 class="bk-t"><i class="fa-solid fa-box-archive" aria-hidden="true"></i> Backlog · <span class="bk-n ' + faixaBacklog(n) + '" aria-label="' + n + ' itens">' + n + '</span></h2>'
+    + (n ? '<p class="bk-av" role="status"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> ' + n + (n === 1 ? ' item sem destino' : ' itens sem destino') + ' — direcione cada um para um projeto e uma data.</p>' : '<p class="bk-av ok" role="status"><i class="fa-solid fa-circle-check" aria-hidden="true"></i> Nada pendente de direcionamento.</p>')
+    + '<div class="bk-f">' + (sem ? '<button class="btn' + (f.semProj ? ' primary' : '') + '" data-act="bk-sem" aria-pressed="' + f.semProj + '"><i class="fa-solid fa-location-arrow" aria-hidden="true"></i> Direcionar · ' + sem + ' sem projeto</button>' : '')
+    + '<button class="btn' + (f.ideias ? ' primary' : ' ghost') + '" data-act="bk-ideias" aria-pressed="' + f.ideias + '"><i class="fa-solid fa-lightbulb" aria-hidden="true"></i> Só ideias</button></div></div>';
+}
+act('bk-sem', () => { const f = gFiltro(); f.semProj = !f.semProj; render({ manterScroll: true, semFade: true }); });
+act('bk-ideias', () => { const f = gFiltro(); f.ideias = !f.ideias; render({ manterScroll: true, semFade: true }); });
+function listaBacklog(lista) {
+  const grupos = new Map();
+  for (const t of lista) { const pj = projetoFimDe(t) || frenteDe(t), k = pj ? pj.id : ''; if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(t); }
+  const ord = t => (silenciadoAte(t) ? '1' : '0') + String(9e15 - new Date(t.criado_em || 0).getTime());
+  const linhas = ts => ordenar(ts, ord).map(t => linhaTarefa(t, { semFrente: true, semProjeto: true, links: true, direcionar: true })).join('');
+  let html = '';
+  if (grupos.has('')) html += grupoHTML('bk-sp', 'Sem projeto', grupos.get('').length, linhas(grupos.get('')), { cor: 'var(--warn)' });
+  const chaves = ordenar([...grupos.keys()].filter(k => k), k => { const p = byId('projetos', k), a = p && areaDe(p.area_id); return (a ? (norm(a.nome) === 'trabalho' ? '0' : '1' + String(a.ordem || 0).padStart(3, '0')) : '9') + norm(p ? p.nome : ''); });
+  for (const k of chaves) {
+    const p = byId('projetos', k), a = p && areaDe(p.area_id);
+    html += grupoHTML('bk-' + k, (a ? esc(a.nome) + ' › ' : '') + esc(p ? p.nome : '?'), grupos.get(k).length, linhas(grupos.get(k)), { cor: a ? a.cor : null });
+  }
+  return html;
+}
+act('bk-dir', el => {
+  const t = byId('tarefas', el.dataset.id); if (!t) return;
+  const projs = ordenar(T('projetos').filter(p => p.status !== 'arquivado'), p => norm(p.nome));
+  const opt = p => { const a = areaDe(p.area_id), pai = p.pai_id && byId('projetos', p.pai_id); return '<option value="' + p.id + '"' + (t.projeto_id === p.id ? ' selected' : '') + '>' + esc((a ? a.nome + ' › ' : '') + (pai ? pai.nome + ' › ' : '') + p.nome) + '</option>'; };
+  modal('<div class="bx-h"><div class="h2"><i class="fa-solid fa-location-arrow" aria-hidden="true"></i> Direcionar</div><button class="iconbtn" data-act="m-close" aria-label="Fechar"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
+    + '<p class="fc-ti">' + esc(t.titulo) + '</p>'
+    + '<label class="flt"><span class="flt-l">Projeto</span><select class="flt-s" id="bk-proj"><option value="">Sem projeto</option>' + projs.map(opt).join('') + '</select></label>'
+    + '<label class="flt"><span class="flt-l">Data (opcional)</span><input type="date" id="bk-data" class="flt-i" min="' + spHoje() + '" value=""></label>'
+    + '<div class="bx-foot"><button class="btn ghost" data-act="m-close">Cancelar</button><button class="btn primary" data-act="bk-salvar">Salvar</button></div>',
+    { onMount: ov => { ov.querySelector('[data-act=bk-salvar]').onclick = () => {
+      const pid = ov.querySelector('#bk-proj').value, data = ov.querySelector('#bk-data').value;
+      const ant = { projeto_id: t.projeto_id, area_id: t.area_id, vencimento: t.vencimento };
+      const pj = pid && byId('projetos', pid), patch = { projeto_id: pid || null };
+      if (pj && pj.area_id) patch.area_id = pj.area_id;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(data)) patch.vencimento = data;
+      closeModal(); dbPatch('tarefas', t.id, patch); render({ manterScroll: true, semFade: true });
+      toast('Tarefa direcionada.', { icone: '<i class="fa-solid fa-location-arrow" aria-hidden="true"></i>', undo: () => { dbPatch('tarefas', t.id, ant); render({ manterScroll: true, semFade: true }); } });
+    }; } });
+});
 function gCorpoHTML(f, base) {
   if (TelaEstado.carregando && !T('tarefas').length) return esqueletoHTML(8);
   const lista = base.filter(t => naPasta(t, f.sel));
   if (!lista.length) return vazioHTML(f.estado === 'backlog' ? 'Backlog vazio nessa pasta.' : 'Nada por aqui.', f.q ? 'Tente outra busca.' : 'Troque a pasta ou o estado.');
-  if (f.estado === 'backlog') {
-    const ideias = lista.filter(ehIdeia), resto = lista.filter(t => !ehIdeia(t));
-    const sec = (tit, l, pre) => l.length ? '<section class="bk-sec"><h2 class="bk-h">' + tit + '<span>' + l.length + '</span></h2>' + listaPastas(l, f, { backlog: true, pre }) + '</section>' : '';
-    return sec('Ideias', ideias, 'i-') + sec('Para fazer ou ler', resto, 'r-');
-  }
+  if (f.estado === 'backlog') return listaBacklog(lista);
+  if (f.estado === 'concluidas') return listaConcluidas(lista);
   return listaPastas(lista, f, {});
 }
 act('g-busca', el => { const f = gFiltro(); f.q = el.value; const base = gBase(f); const c = $('#g-corpo'); if (c) c.innerHTML = gCorpoHTML(f, base); const a = $('#g-arvore'); if (a) a.innerHTML = arvorePastas(base, f); });
+const VISTAS_LEGADO = ['v', 'filtro', 'projeto', 'etiqueta'];
+act('g-de', el => { gFiltro().de = el.value; render({ manterScroll: true, semFade: true }); });
+act('g-ate', el => { gFiltro().ate = el.value; render({ manterScroll: true, semFade: true }); });
 reg('geral', {
   titulo: 'Geral',
   render: (params) => {
     garantirCarga();
+    if (VISTAS_LEGADO.includes(params[0]) && !(params[0] === 'v' && params[1] === 'feitas')) return tarefasLegadoRender(params);
     const f = gFiltro();
     if (params[0] && /^[afp]:/.test(params[0])) f.sel = params[0];
+    if (params[0] === 'b') f.estado = 'backlog';
+    if (params[0] === 'c' || (params[0] === 'v' && params[1] === 'feitas')) f.estado = 'concluidas';
     const etqs = [...new Set(T('tarefas').flatMap(t => etiquetasVisiveis(t)))].sort((a, b) => norm(a).localeCompare(norm(b)));
     const base = gBase(f), lista = base.filter(t => naPasta(t, f.sel));
     const nBack = T('tarefas').filter(ehBacklog).length;
-    return '<div class="pg g-pg">' + cabecalhoTela('Geral', lista.length + (lista.length === 1 ? ' tarefa' : ' tarefas'))
+    const periodo = f.estado === 'concluidas'
+      ? selectHTML('periodo', 'Período', PERIODOS_CONCL, f.periodo, 'geral')
+        + (f.periodo === 'custom' ? '<label class="flt"><span class="flt-l">De</span><input type="date" class="flt-i" value="' + esc(f.de) + '" data-chg="g-de" aria-label="Concluídas a partir de"></label><label class="flt"><span class="flt-l">Até</span><input type="date" class="flt-i" value="' + esc(f.ate) + '" data-chg="g-ate" aria-label="Concluídas até"></label>' : '') : '';
+    const vistas = '<div class="g-vistas" role="group" aria-label="Outras vistas"><button class="chip" data-act="nav" data-r="geral/v/inbox"><i class="fa-solid fa-arrow-right-to-bracket" aria-hidden="true"></i> Sem projeto</button>'
+      + '<button class="chip" data-act="nav" data-r="geral/v/hoje"><i class="fa-solid fa-sun" aria-hidden="true"></i> Hoje</button>'
+      + '<button class="chip" data-act="nav" data-r="geral/v/semana"><i class="fa-solid fa-calendar-week" aria-hidden="true"></i> Próximos 7 dias</button>'
+      + '<button class="chip" data-act="tar-mais-sheet"><i class="fa-solid fa-filter" aria-hidden="true"></i> Filtros e etiquetas</button></div>';
+    return '<div class="pg g-pg">' + cabecalhoTela('Geral', lista.length + (lista.length === 1 ? ' tarefa' : ' tarefas')) + vistas
       + '<div class="filtros"><div class="seg" role="tablist" aria-label="Estado">' + ESTADOS.map(([v, l]) => '<button role="tab" aria-selected="' + (f.estado === v) + '" class="' + (f.estado === v ? 'on' : '') + '" data-act="g-estado" data-e="' + v + '">' + l + (v === 'backlog' ? ' <span class="c">' + nBack + '</span>' : '') + '</button>').join('') + '</div>'
-      + seletorPastasMobile(f)
+      + seletorPastasMobile(f) + periodo
       + selectHTML('prio', 'Prioridade', [['', 'Todas'], ['1', 'P1'], ['2', 'P2'], ['3', 'P3'], ['4', 'P4']], f.prio, 'geral')
       + selectHTML('tipo', 'Ação', [['', 'Todas']].concat(Object.entries(TIPO_ACAO)), f.tipo, 'geral')
       + selectHTML('etq', 'Etiqueta', [['', 'Todas']].concat(etqs.map(e => [e, e])), f.etq, 'geral')
       + '<label class="flt busca"><span class="vh">Buscar</span>' + ICO.search + '<input type="search" class="flt-i" placeholder="Buscar em tudo" value="' + esc(f.q) + '" data-inp="g-busca" aria-label="Buscar tarefas"></label></div>'
+      + (f.estado === 'backlog' ? backlogTopoHTML(f) : '')
       + '<div class="g-cols"><nav class="pt" id="g-arvore" aria-label="Pastas">' + arvorePastas(base, f) + '</nav>'
       + '<div class="g-main">' + cabecaPasta(f, lista) + '<div id="g-corpo" class="lst">' + gCorpoHTML(f, base) + '</div></div></div></div>';
-  }
+  },
+  mount: (params) => { if (VISTAS_LEGADO.includes(params[0]) && !(params[0] === 'v' && params[1] === 'feitas')) tarefasLegadoMount(); }
 });
 /* rotas antigas continuam funcionando */
 for (const r of ['lista', 'backlog', 'projetos']) reg(r, { titulo: 'Geral', render: () => { setTimeout(() => nav('geral'), 0); return ''; } });
