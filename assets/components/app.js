@@ -513,28 +513,83 @@ function mesclarPendentes(novo) {
     else if (it.op === 'del' && novo[it.t]) novo[it.t] = novo[it.t].filter(x => x[TABLES[it.t]] !== it.id);
   }
   // recusados (não salvos) continuam visíveis localmente para o usuário resolver
-  for (const it of S.deadQueue) if (it.op === 'up' && it.rows) sobre(it.t, it.rows);
+  for (const it of S.deadQueue) if (it.op === 'up' && it.rows && !quarentenaVelha(it)) sobre(it.t, it.rows);
 }
-async function pullAll(silencioso) {
-  if (!CFG.url || !CFG.key || !usuarioAutenticado()) return false;
-  await flush();
-  if (!navigator.onLine) return false; // offline: não lê; pendências ficam na fila
+/* ---- Exclusão remota: a nuvem manda nos dados já sincronizados ----
+   Guardamos os ids vistos na nuvem no último pull. Se um id some do próximo snapshot, foi
+   apagado fora do app: sai do cache local e qualquer envio pendente dele é descartado
+   (senão o flush recriaria a linha no banco). Linhas nunca vistas na nuvem (criadas offline,
+   ainda não enviadas) são preservadas. */
+const QUARENTENA_DIAS = 7;
+function quarentenaVelha(it) { return !!it.quando && (Date.now() - new Date(it.quando).getTime()) > QUARENTENA_DIAS * 86400000; }
+async function baixarTudo() {
   const novo = {};
-  try {
-    for (const t of Object.keys(TABLES)) {
-      try { novo[t] = await pullTable(t); }
-      catch (e) { if (e && e.tipo === 'tabela') novo[t] = (S.data[t] || []).slice(); else throw e; } // tabela ainda não criada: preserva local, não trava o resto
-    }
-  } catch (e) { S.syncErr = e.msg || String(e); atualizarSyncUI(); return false; } // blip de rede: não sobrescreve
-  // dedup defensivo por id no que veio da nuvem (cache nunca recebe id repetido)
   for (const t of Object.keys(TABLES)) {
+    try { novo[t] = await pullTable(t); }
+    catch (e) { if (e && e.tipo === 'tabela') novo[t] = (S.data[t] || []).slice(); else throw e; } // tabela ainda não criada: preserva local
+  }
+  for (const t of Object.keys(TABLES)) { // dedup defensivo por id
     const pk = TABLES[t], m = new Map();
     for (const r of novo[t]) if (r[pk] != null) m.set(r[pk], r);
     if (m.size !== novo[t].length) novo[t] = Array.from(m.values());
   }
+  return novo;
+}
+function detectarExcluidosNaNuvem(novo) {
+  const uid = (usuarioAtual() || {}).id || null;
+  if (S.vistos.uid !== uid) { S.vistos = { uid, t: {} }; return {}; }      // outra conta: recomeça sem apagar nada
+  const out = {};
+  for (const t of Object.keys(TABLES)) {
+    const antes = S.vistos.t[t]; if (!antes || !antes.length) continue;
+    const pk = TABLES[t], agora = new Set(novo[t].map(r => r[pk]));
+    if (!agora.size) continue;                                              // tabela vazia na resposta: não é prova de exclusão
+    const sumiu = antes.filter(id => !agora.has(id));
+    if (sumiu.length) out[t] = new Set(sumiu);
+  }
+  return out;
+}
+function aplicarExclusoesRemotas(excl) {
+  let n = 0;
+  for (const t of Object.keys(excl)) {
+    const pk = TABLES[t], ids = excl[t];
+    const antes = (S.data[t] || []).length;
+    S.data[t] = (S.data[t] || []).filter(r => !ids.has(r[pk]));
+    n += antes - S.data[t].length;
+    for (const it of S.queue.slice()) {
+      if (it.t !== t) continue;
+      if (it.op === 'up' && it.rows) { it.rows = it.rows.filter(r => !ids.has(r[pk])); if (!it.rows.length) removerDaFila(it); }
+      else if (it.op === 'del' && ids.has(it.id)) removerDaFila(it);
+    }
+    S.deadQueue = S.deadQueue.filter(it => !(it.t === t && it.op === 'up' && it.rows && it.rows.every(r => ids.has(r[pk]))));
+  }
+  saveQueue(); saveDead();
+  if (n) { FLAGS.removidosNuvem = { quando: nowISO(), n: (FLAGS.removidosNuvem && FLAGS.removidosNuvem.n || 0) + n }; saveFlags(); }
+  return n;
+}
+function memorizarVistos(novo) {
+  const uid = (usuarioAtual() || {}).id || null;
+  S.vistos = { uid, t: Object.fromEntries(Object.keys(TABLES).map(t => [t, novo[t].map(r => r[TABLES[t]])])) };
+  saveVistos();
+}
+async function pullAll(silencioso) {
+  if (!CFG.url || !CFG.key || !usuarioAutenticado()) return false;
+  if (!navigator.onLine) return false; // offline: não lê; pendências ficam na fila
+  let novo;
+  try {
+    novo = await baixarTudo();
+    // 1) exclusões feitas fora do app: limpa cache e fila ANTES de enviar qualquer coisa
+    const excl = detectarExcluidosNaNuvem(novo);
+    if (Object.keys(excl).length) aplicarExclusoesRemotas(excl);
+    // 2) quarentena velha deixa de existir (nunca é reenviada sozinha)
+    const vivos = S.deadQueue.filter(it => !quarentenaVelha(it));
+    if (vivos.length !== S.deadQueue.length) { S.deadQueue = vivos; saveDead(); }
+    // 3) envia o que sobrou e, se enviou algo, baixa de novo para o snapshot incluir o enviado
+    if (S.queue.length) { await flush(); if (!S.queue.length) novo = await baixarTudo(); }
+  } catch (e) { S.syncErr = e.msg || String(e); atualizarSyncUI(); return false; } // blip de rede: não sobrescreve
   const totalNuvem = Object.values(novo).reduce((a, arr) => a + arr.length, 0);
   const totalLocal = Object.values(S.data).reduce((a, arr) => a + arr.length, 0);
-  if (!totalNuvem && totalLocal && !S.queue.length && !S.deadQueue.length) return 'vazio'; // nuvem vazia p/ esta conta
+  if (!totalNuvem && totalLocal) return 'vazio'; // resposta vazia nunca apaga o aparelho (RLS/sessão expirada devolve []); o chamador reenvia o local
+  memorizarVistos(novo);                // ids confirmados na nuvem (antes de misturar pendências locais)
   // RECONCILIAÇÃO: nunca remover da UI um item ainda pendente/otimista (criado antes ou DURANTE o pull)
   mesclarPendentes(novo);
   S.lastPull = nowISO(); S.syncErr = null;
@@ -670,8 +725,7 @@ async function sincronizarNuvemInicial(silencioso) {
     // banco ainda sem proteção por usuário? guia a migração e não tenta sincronizar
     const chk = await verificarTabelas().catch(() => null);
     if (chk && (chk.faltando.length || chk.precisaMigrar)) { atualizarSyncUI(); modalMigracao(chk); render(); return false; }
-    await flush();
-    const ok = await pullAll(true);
+    const ok = await pullAll(true);   // pullAll envia a fila DEPOIS de detectar exclusões remotas
     let precisaRender = (ok === true); // só re-renderiza quando os dados realmente mudaram (anti-piscar)
     if (ok === 'vazio') { // nuvem vazia para esta conta e há dados locais → envia tudo (idempotente)
       await fullPush();
@@ -1120,6 +1174,7 @@ async function rodarSaude() {
     ? fila + ' alterações aguardando envio.' + (S.syncErr && !S.syncPausado ? ' Último erro: ' + esc(S.syncErr) : '')
     : 'Nada pendente. Última sincronização: ' + fmtDataHoraBR(FLAGS.lastSync),
     fila && !S.syncPausado ? '<div class="row" style="margin-top:8px"><button class="btn small primary" data-act="sync-agora">Enviar agora</button></div>' : '');
+  if (FLAGS.removidosNuvem && FLAGS.removidosNuvem.n) html += linha('ok', FLAGS.removidosNuvem.n + ' registro(s) removido(s) porque foram apagados na nuvem', 'Última vez: ' + fmtDataHoraBR(FLAGS.removidosNuvem.quando) + '. O aparelho segue a nuvem para o que já tinha sido sincronizado.');
   if (S.deadQueue.length) {
     const itens = S.deadQueue.map((d, i) => {
       const qtd = d.op === 'up' ? (d.rows ? d.rows.length : 1) + ' registro(s)' : 'exclusão';
@@ -1197,7 +1252,7 @@ reg('config', {
       + '<p class="small muted" style="margin:0 0 10px">Projeto Supabase já configurado: <b>'+esc((CFG.url||'').replace(/^https:\/\//,'').split('.')[0]||'Life OS')+'</b>. Não é necessário colar URL nem chave pública.</p>'
       + '<div class="row wrap">'
       + '<button class="btn primary" data-act="nav" data-r="saude"><i class="fa-solid fa-stethoscope" aria-hidden="true"></i> Saúde do Sistema</button>'
-      + (CFG.url ? '<button class="btn" data-act="cfg-pull"><i class="fa-solid fa-download" aria-hidden="true"></i> Recarregar da nuvem</button><button class="btn" data-act="sync-agora"><i class="fa-solid fa-upload" aria-hidden="true"></i> Sincronizar agora</button><button class="btn" data-act="cfg-rebuild"><i class="fa-solid fa-screwdriver-wrench" aria-hidden="true"></i> Reconstruir do banco</button>' : '')
+      + (CFG.url ? '<button class="btn" data-act="cfg-reset-local"><i class="fa-solid fa-broom" aria-hidden="true"></i> Descartar pendências locais e recarregar</button><button class="btn" data-act="cfg-pull"><i class="fa-solid fa-download" aria-hidden="true"></i> Recarregar da nuvem</button><button class="btn" data-act="sync-agora"><i class="fa-solid fa-upload" aria-hidden="true"></i> Sincronizar agora</button><button class="btn" data-act="cfg-rebuild"><i class="fa-solid fa-screwdriver-wrench" aria-hidden="true"></i> Reconstruir do banco</button>' : '')
       + '<button class="btn ghost" data-act="copiar-sql"><i class="fa-solid fa-clipboard-list" aria-hidden="true"></i> Copiar SQL</button></div></div>'
     + '<div class="card"><div class="card-h"><div class="h2"><i class="fa-solid fa-sliders" aria-hidden="true"></i> Preferências</div></div><div id="cfg-prefs">'
       + formHTML(prefsFields(), prefsVals()) + '</div>'
@@ -1250,6 +1305,15 @@ act('cfg-conectar', () => {
     + '<p class="small muted">Para acessar seus dados, use o botão <b>Entrar com Google</b>. A sincronização começa automaticamente após a sessão ser restaurada.</p>'
     + '<div class="bx-foot"><button class="btn primary" data-act="m-close">Entendi</button></div>');
 });
+act('cfg-reset-local', () => confirmBox('Descartar TUDO que este aparelho guarda (cache, fila de envio e itens recusados) e baixar de novo da nuvem? Alterações que ainda não foram enviadas serão perdidas.', async () => {
+  if (!usuarioAutenticado()) { toast('Entre com Google para recarregar da nuvem.', {icone:'<i class="fa-solid fa-lock" aria-hidden="true"></i>'}); return; }
+  const bk = { data: S.data, queue: S.queue, dead: S.deadQueue, vistos: S.vistos };
+  S.data = tabelasVazias(); S.queue = []; S.deadQueue = []; S.vistos = { uid: null, t: {} };
+  saveQueue(); saveDead(); saveVistos(); saveLocal();
+  const ok = await pullAll(true);
+  if (ok === false) { S.data = bk.data; S.queue = bk.queue; S.deadQueue = bk.dead; S.vistos = bk.vistos; saveQueue(); saveDead(); saveVistos(); saveLocal(); toast('Não consegui baixar da nuvem agora; nada foi descartado.', {icone:'<i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>'}); return; }
+  render(); toast('Aparelho alinhado com a nuvem.', {icone:'<i class="fa-solid fa-circle-check" aria-hidden="true"></i>'});
+}));
 act('cfg-pull', () => confirmBox('Recarregar tudo da nuvem? Alterações locais já sincronizadas são mantidas; pendências na fila são preservadas.', async () => {
   if (!usuarioAutenticado()) { toast('Entre com Google para recarregar da nuvem.', {icone:'<i class="fa-solid fa-lock" aria-hidden="true"></i>'}); return; }
   try { const ok = await pullAll(); if (ok) render(); else toast('Há pendências na fila — envie antes (Saúde do Sistema).', {icone:'<i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>'}); }
@@ -1452,12 +1516,9 @@ BootHooks.push(() => {
     saveFlags();
   }
   sincronizarNuvemInicial(true).catch(e => { S.syncErr = e.msg || String(e); atualizarSyncUI(); });
-  setInterval(() => sincronizarNuvemInicial(true).catch(() => {}), 45000);
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && (!S.lastPull || Date.now() - new Date(S.lastPull).getTime() > 10*60*1000)) {
-      sincronizarNuvemInicial(true).catch(() => {});
-    }
-  });
+  const sincSePrecisar = (minSeg) => { if (!document.hidden && (!S.lastPull || Date.now() - new Date(S.lastPull).getTime() > minSeg * 1000)) sincronizarNuvemInicial(true).catch(() => {}); };
+  setInterval(() => sincSePrecisar(25), 30000);                                  // aberto e visível: a cada 30 s
+  ['visibilitychange', 'focus', 'pageshow'].forEach(ev => (ev === 'focus' || ev === 'pageshow' ? window : document).addEventListener(ev, () => sincSePrecisar(15)));
 });
 /* ════════════════ ETAPA 3 — TAREFAS (Todoist completo) ════════════════ */
 function addCSS(css) { const s = document.createElement('style'); s.textContent = css; document.head.appendChild(s); }
