@@ -15,3 +15,6 @@
 
 ## Fluxo
 - Não criar PR sem o usuário pedir. Desenvolver na branch indicada pela sessão. Responder em português do Brasil.
+
+## Testes
+- Sincronização: `NODE_PATH=$(npm root -g) node tests/sync.test.js` (servidor estático na porta 8765). Cobre exclusão remota, criado offline, quarentena, falha de rede e troca de conta.

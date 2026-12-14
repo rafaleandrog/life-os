@@ -115,11 +115,12 @@ const COLS = {
 };
 
 /* ---- Estado local (offline-first, regra 12) ---- */
-const LSK = { data:'lifeos.dados', queue:'lifeos.fila', cfg:'lifeos.supabase', flags:'lifeos.flags', dead:'lifeos.fila_erros' };
+const LSK = { data:'lifeos.dados', queue:'lifeos.fila', cfg:'lifeos.supabase', flags:'lifeos.flags', dead:'lifeos.fila_erros', vistos:'lifeos.vistos' };
 const appSupabaseConfig = () => window.LifeOSSupabase ? { url: window.LifeOSSupabase.url, key: window.LifeOSSupabase.anonKey } : {};
 function tabelasVazias(){ return Object.fromEntries(Object.keys(TABLES).map(t => [t, []])); }
 const S = { data: tabelasVazias(), queue: [], deadQueue: [], flushing: false, sincronizando: false,
-  syncErr: null, syncPausado: false, retry: 0, retryTimer: null, lastPull: null };
+  syncErr: null, syncPausado: false, retry: 0, retryTimer: null, lastPull: null,
+  vistos: { uid: null, t: {} } };   // ids confirmados na nuvem no último pull (detecta exclusão remota)
 let CFG = {};
 let FLAGS = {};
 function loadLocal() {
@@ -134,6 +135,7 @@ function loadLocal() {
   dedupPorId(); // consolida qualquer id repetido herdado de cache corrompido
   try { S.queue = JSON.parse(localStorage.getItem(LSK.queue) || '[]'); } catch(_) { S.queue = []; }
   try { S.deadQueue = JSON.parse(localStorage.getItem(LSK.dead) || '[]'); } catch(_) { S.deadQueue = []; }
+  try { const v = JSON.parse(localStorage.getItem(LSK.vistos) || 'null'); if (v && v.t) S.vistos = v; } catch(_) {}
 }
 /* Deduplicação defensiva: nunca manter dois registros com a MESMA chave primária
    no cache local (realimentaria o loop). Mantém a última ocorrência. */
@@ -147,6 +149,7 @@ function dedupPorId() {
 }
 const saveLocal = debounce(() => { try { localStorage.setItem(LSK.data, JSON.stringify(S.data)); } catch(e) { toast('Atenção: armazenamento local cheio.', {icone:'<i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>'}); } }, 250);
 const saveQueue = () => { try { localStorage.setItem(LSK.queue, JSON.stringify(S.queue)); } catch(_) {} };
+const saveVistos = () => { try { localStorage.setItem(LSK.vistos, JSON.stringify(S.vistos)); } catch(_) {} };
 const saveDead = () => { try { localStorage.setItem(LSK.dead, JSON.stringify(S.deadQueue)); } catch(_) {} };
 const saveFlags = () => localStorage.setItem(LSK.flags, JSON.stringify(FLAGS));
 const saveCfg = () => localStorage.setItem(LSK.cfg, JSON.stringify(CFG));
