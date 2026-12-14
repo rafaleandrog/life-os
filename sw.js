@@ -5,7 +5,7 @@
    o activate apaga caches antigos e assume o controle sem travar. */
 'use strict';
 
-const VERSION = 'lifeos-v5.3.0';
+const VERSION = 'lifeos-v5.4.0';
 const CORE = [
   './',
   './index.html',

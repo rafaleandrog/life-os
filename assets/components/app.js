@@ -901,11 +901,11 @@ function detUUID(seed) {
 function seedData() {
   if (FLAGS.seeded || T('areas').length) return;   // semeia UMA única vez por dispositivo
   FLAGS.seeded = true; saveFlags();
-  const aP = dbUpsert('areas', {id:detUUID('area:pessoal'),  nome:'Pessoal',  cor:'#7C5CFC', icone:'🏠', ordem:0});
-  const aT = dbUpsert('areas', {id:detUUID('area:trabalho'), nome:'Trabalho', cor:'#5CC8FC', icone:'💼', ordem:1});
-  const aS = dbUpsert('areas', {id:detUUID('area:saude'),    nome:'Saúde',    cor:'#3DDC97', icone:'🏃', ordem:2});
-  const aM = dbUpsert('areas', {id:detUUID('area:mente'),    nome:'Mente',    cor:'#FFB454', icone:'📚', ordem:3});
-  const aF = dbUpsert('areas', {id:detUUID('area:financas'), nome:'Finanças', cor:'#F472B6', icone:'💰', ordem:4});
+  const aP = dbUpsert('areas', {id:detUUID('area:pessoal'),  nome:'Pessoal',  cor:'#7C5CFC', icone:'<i class="fa-solid fa-house" aria-hidden="true"></i>', ordem:0});
+  const aT = dbUpsert('areas', {id:detUUID('area:trabalho'), nome:'Trabalho', cor:'#5CC8FC', icone:'<i class="fa-solid fa-briefcase" aria-hidden="true"></i>', ordem:1});
+  const aS = dbUpsert('areas', {id:detUUID('area:saude'),    nome:'Saúde',    cor:'#3DDC97', icone:'<i class="fa-solid fa-person-running" aria-hidden="true"></i>', ordem:2});
+  const aM = dbUpsert('areas', {id:detUUID('area:mente'),    nome:'Mente',    cor:'#FFB454', icone:'<i class="fa-solid fa-book" aria-hidden="true"></i>', ordem:3});
+  const aF = dbUpsert('areas', {id:detUUID('area:financas'), nome:'Finanças', cor:'#F472B6', icone:'<i class="fa-solid fa-sack-dollar" aria-hidden="true"></i>', ordem:4});
   dbUpsert('etiquetas', {id:detUUID('etq:urgente'), nome:'urgente', cor:'#FF5C7A'});
   dbUpsert('etiquetas', {id:detUUID('etq:casa'), nome:'casa', cor:'#3DDC97'});
   dbUpsert('etiquetas', {id:detUUID('etq:rapido'), nome:'rápido', cor:'#5CC8FC'});
@@ -922,11 +922,11 @@ function seedData() {
   dbUpsert('tarefas', {titulo:'Explorar a tela Hoje', projeto_id:proj.id, area_id:aP.id, vencimento:hoje(), prioridade:2, estimativa_min:10, ordem:0});
   dbUpsert('tarefas', {titulo:'Criar meu primeiro hábito', projeto_id:proj.id, area_id:aP.id, vencimento:hoje(), prioridade:3, estimativa_min:5, ordem:1});
   dbUpsert('tarefas', {titulo:'Fazer um backup (Config → Exportar)', projeto_id:proj.id, area_id:aP.id, vencimento:addDias(hoje(), 7), prioridade:4, estimativa_min:5, ordem:2});
-  dbUpsert('habitos', {nome:'Beber água', icone:'💧', area_id:aS.id, tipo:'quantidade', meta_quantidade:8, unidade:'copos'});
-  dbUpsert('habitos', {nome:'Meditar', icone:'🧘', area_id:aM.id, tipo:'diario'});
-  dbUpsert('habitos', {nome:'Treinar', icone:'🏋️', area_id:aS.id, tipo:'semanal', freq_semanal:3, fonte_auto:'treino'});
-  dbUpsert('habitos', {nome:'Correr', icone:'🏃', area_id:aS.id, tipo:'semanal', freq_semanal:2, fonte_auto:'corrida'});
-  dbUpsert('habitos', {nome:'Ler', icone:'📖', area_id:aM.id, tipo:'quantidade', meta_quantidade:10, unidade:'páginas', fonte_auto:'leitura'});
+  dbUpsert('habitos', {nome:'Beber água', icone:'<i class="fa-solid fa-droplet" aria-hidden="true"></i>', area_id:aS.id, tipo:'quantidade', meta_quantidade:8, unidade:'copos'});
+  dbUpsert('habitos', {nome:'Meditar', icone:'<i class="fa-solid fa-spa" aria-hidden="true"></i>', area_id:aM.id, tipo:'diario'});
+  dbUpsert('habitos', {nome:'Treinar', icone:'<i class="fa-solid fa-dumbbell" aria-hidden="true"></i>', area_id:aS.id, tipo:'semanal', freq_semanal:3, fonte_auto:'treino'});
+  dbUpsert('habitos', {nome:'Correr', icone:'<i class="fa-solid fa-person-running" aria-hidden="true"></i>', area_id:aS.id, tipo:'semanal', freq_semanal:2, fonte_auto:'corrida'});
+  dbUpsert('habitos', {nome:'Ler', icone:'<i class="fa-solid fa-book-open" aria-hidden="true"></i>', area_id:aM.id, tipo:'quantidade', meta_quantidade:10, unidade:'páginas', fonte_auto:'leitura'});
   const plA = dbUpsert('treino_planilhas', {nome:'Treino A — Peito/Tríceps', ordem:0});
   [['Supino reto','Peito',4],['Supino inclinado c/ halteres','Peito',3],['Crucifixo','Peito',3],['Tríceps testa','Tríceps',3],['Tríceps corda','Tríceps',3]]
     .forEach(([n,g,s],i) => dbUpsert('treino_exercicios', {planilha_id:plA.id, nome:n, grupo_muscular:g, series_alvo:s, ordem:i}));
@@ -1585,7 +1585,7 @@ function parseNL(txt) {
   eat(/\bdepois de amanh[ãa]\b/i, m => setData(addDias(hoje(),2), 'depois de amanhã', m[0])) ||
   eat(/\bamanh[ãa]\b/i, m => setData(addDias(hoje(),1), 'amanhã', m[0])) ||
   eat(/\bhoje\b/i, m => setData(hoje(), 'hoje', m[0])) ||
-  eat(/\bpr[óo]xima semana\b/i, m => setData(addDias(inicioSemana(hoje()),7), 'próx. semana', m[0])) ||
+  eat(/\bpr[óo]xima semana\b/i, m => setData(addDias(inicioSemana(hoje()),8), 'próx. semana', m[0])) ||
   eat(/\bem (\d{1,3}) dias?\b/i, m => setData(addDias(hoje(), Number(m[1])), 'em '+m[1]+' dias', m[0])) ||
   eat(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/, m => {
     let y = m[3] ? (m[3].length === 2 ? 2000+Number(m[3]) : Number(m[3])) : new Date().getFullYear();
@@ -1748,7 +1748,7 @@ function ofereceCriarProjeto(p, depois) {
     + '<button class="btn primary" data-act="qa-criaproj">Criar projeto</button></div>');
   Actions['qa-semproj'] = () => { closeModal(); p.projeto_id = null; p.projetoDesconhecido = null; depois(); };
   Actions['qa-criaproj'] = () => { closeModal();
-    editModal({ titulo:'Novo projeto', fields: resolveOpts(projFields), vals:{ nome: ucfirst(nome), icone:'📁', status:'ativo' },
+    editModal({ titulo:'Novo projeto', fields: resolveOpts(projFields), vals:{ nome: ucfirst(nome), icone:'<i class="fa-solid fa-folder" aria-hidden="true"></i>', status:'ativo' },
       onSave: v => { const np = dbUpsert('projetos', v); p.projeto_id = np.id; p.projetoDesconhecido = null; depois(); } });
   };
 }
@@ -1835,7 +1835,7 @@ function concluirTarefa(id) {
   }
   if (window.aoConcluirTarefa) aoConcluirTarefa(t);
   toast(t.recorrencia ? 'Feita! Próxima: '+fmtData(prox.vencimento)+'' : 'Tarefa concluída', {
-    icone:'🎉',
+    icone:'<i class="fa-solid fa-champagne-glasses" aria-hidden="true"></i>',
     undo: () => { dbPatch('tarefas', id, {concluida:false, concluida_em:null}); if (prox) dbDelete('tarefas', prox.id); render(); }
   });
   if (window.checkConquistas) checkConquistas('tarefa');
@@ -2141,13 +2141,13 @@ function vistaFeitasHTML() {
    que a seção significa agora).
    `destino` = nova data ao soltar a tarefa ali; null = seção não recebe solturas. */
 const SECOES_PADRAO = [
-  { id:'atrasadas', icone:'⏰', nome:'Atrasadas', cls:'err', regra:'venceram antes de hoje',
+  { id:'atrasadas', icone:'<i class="fa-solid fa-alarm-clock" aria-hidden="true"></i>', nome:'Atrasadas', cls:'err', regra:'venceram antes de hoje',
     teste: t => !!t.vencimento && t.vencimento < hoje(), destino: null },
-  { id:'hoje', icone:'☀️', nome:'Hoje', cls:'ok', regra:'vencem hoje',
+  { id:'hoje', icone:'<i class="fa-solid fa-sun" aria-hidden="true"></i>', nome:'Hoje', cls:'ok', regra:'vencem hoje',
     teste: t => t.vencimento === hoje(), destino: () => hoje() },
-  { id:'proximos', icone:'📆', nome:'Próximos dias', cls:'', regra:'vencem depois de hoje',
+  { id:'proximos', icone:'<i class="fa-solid fa-calendar-days" aria-hidden="true"></i>', nome:'Próximos dias', cls:'', regra:'vencem depois de hoje',
     teste: t => !!t.vencimento && t.vencimento > hoje(), destino: t => (t.vencimento && t.vencimento > hoje()) ? t.vencimento : addDias(hoje(), 1) },
-  { id:'backlog', icone:'📥', nome:'Backlog', cls:'muted', regra:'sem data — entram aqui sozinhas',
+  { id:'backlog', icone:'<i class="fa-solid fa-inbox" aria-hidden="true"></i>', nome:'Backlog', cls:'muted', regra:'sem data — entram aqui sozinhas',
     teste: t => !t.vencimento, destino: () => null }
 ];
 /* Texto único das regras, usado no projeto e onde mais precisar explicar a divisão. */
@@ -4155,9 +4155,9 @@ act('livro-abrir', el => {
    Cada tipo tem cor própria (barra lateral + ícone + chip selecionado) para ser
    reconhecido de relance; sem cor, os três tipos ficavam visualmente idênticos. */
 const NOTA_TIPOS = [
-  { v:'citacao',  icone:'❝',  rotulo:'citação',  plural:'citações',  cor:'#5CC8FC', soft:'rgba(92,200,252,.14)' },
-  { v:'anotacao', icone:'📝', rotulo:'anotação', plural:'anotações', cor:'#FFB454', soft:'rgba(255,180,84,.14)' },
-  { v:'insight',  icone:'💡', rotulo:'insight',  plural:'insights',  cor:'#7C5CFC', soft:'rgba(124,92,252,.16)' }
+  { v:'citacao',  icone:'<i class="fa-solid fa-quote-left" aria-hidden="true"></i>',  rotulo:'citação',  plural:'citações',  cor:'#5CC8FC', soft:'rgba(92,200,252,.14)' },
+  { v:'anotacao', icone:'<i class="fa-solid fa-note-sticky" aria-hidden="true"></i>', rotulo:'anotação', plural:'anotações', cor:'#FFB454', soft:'rgba(255,180,84,.14)' },
+  { v:'insight',  icone:'<i class="fa-solid fa-lightbulb" aria-hidden="true"></i>', rotulo:'insight',  plural:'insights',  cor:'#7C5CFC', soft:'rgba(124,92,252,.16)' }
 ];
 const notaTipo = v => NOTA_TIPOS.find(t => t.v === v) || NOTA_TIPOS[2];
 addCSS('.nota-item{border-left:3px solid var(--border);padding-left:11px!important;border-radius:0 8px 8px 0}'
@@ -4861,7 +4861,7 @@ function relatorioTabHTML(ini) {
   const focoSessoes = blocosSemana.filter(b => b.foco && b.tempo_real_min);
   const focoMin = sum(focoSessoes.map(b => b.tempo_real_min));
   const linhas = Object.entries(porArea).map(([k, v]) => {
-    const a = k === 'sem' ? { nome:'— sem área', cor:'#9AA0B0', icone:'▫️' } : (areaDe(k) || { nome:'?', cor:'#9AA0B0', icone:'▫️' });
+    const a = k === 'sem' ? { nome:'— sem área', cor:'#9AA0B0', icone:'<i class="fa-solid fa-square" aria-hidden="true"></i>' } : (areaDe(k) || { nome:'?', cor:'#9AA0B0', icone:'<i class="fa-solid fa-square" aria-hidden="true"></i>' });
     return { a, ...v };
   }).sort((x, y) => y.plan - x.plan);
   return '<div class="row" style="margin-bottom:10px"><button class="btn small" data-act="nav" data-r="agenda/relatorio/'+addDias(ini,-7)+'"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i></button>'
