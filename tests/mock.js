@@ -15,6 +15,7 @@ const tarefas=[
  T({titulo:'Pesquisar benchmarks de PPP em habitação',projeto_id:'p-pitch',prioridade:3,vencimento:add(hojeSP,3),tipo_acao:'pesquisar',urgencia:'media',estimativa_min:60,ordem:0,concluida:true,concluida_em:new Date().toISOString()}),
  T({titulo:'Acompanhar aprovação do alvará da obra',projeto_id:'f-urb',prioridade:3,vencimento:hojeSP,tipo_acao:'acompanhar',urgencia:'baixa',responder_a:'Roberto',estimativa_min:10}),
  T({titulo:'Reunião de alinhamento com a equipe Nobi',projeto_id:'f-nobi',prioridade:3,vencimento:hojeSP,hora:'14:00:00',estimativa_min:60,tipo_acao:'reuniao'}),
+ T({titulo:'Entregar weekly report da Tipolis',projeto_id:'f-tip',prioridade:2,vencimento:hojeSP,hora:'10:00:00',tipo_acao:'enviar',urgencia:'alta'}),
  T({titulo:'Pagar IPTU do apartamento',area_id:A.fin,projeto_id:null,prioridade:2,vencimento:add(hojeSP,1),tipo_acao:'pagar',urgencia:'alta',estimativa_min:5}),
  T({titulo:'Franquias de incorporadoras: modelo escalável para expansão regional',projeto_id:'f-urb',tipo_acao:'ler',etiquetas:['triagem'],links:[{url:'https://www.portalvgv.com.br/franquias-de-incorporadoras-modelo-escalavel/',titulo:'https://www.portalvgv.com.br/franquias-de-incorporadoras-modelo-escalavel/'}]}),
  T({titulo:'Search Fund (Entrepreneurship Through Acquisition)',area_id:A.men,etiquetas:['triagem','Ideia']}),

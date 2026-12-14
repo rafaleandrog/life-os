@@ -234,7 +234,9 @@ function linhaTarefa(t, o) {
       + (sil ? '<span class="sil">silenciado até ' + fmtDM(sil) + '</span>' : '') + '</div>' : '')
     + (o.links && temLink(t) ? '<div class="tr-l">' + linksDe(t).slice(0, 3).map(l => '<a class="bk-link" href="' + esc(l.url) + '" target="_blank" rel="noopener noreferrer">' + ICO.link
       + '<span>' + esc(hostDe(l.url)) + '</span></a>').join('') + '</div>' : '')
-    + '</div></div>';
+    + '</div>'
+    + (o.reagendar ? '<button type="button" class="tr-rg" data-act="fc-um" data-id="' + t.id + '" aria-label="Reagendar tarefa" title="Reagendar"><i class="fa-solid fa-calendar-plus" aria-hidden="true"></i></button>' : '')
+    + '</div>';
 }
 /* link dentro da linha abre a página, sem abrir a gaveta */
 document.addEventListener('click', e => { if (e.target.closest && e.target.closest('a.bk-link')) e.stopPropagation(); }, true);
@@ -348,6 +350,10 @@ function eventosDoDia(data, lista) {
   return { dia, timed };
 }
 const tarefasAbertasDoDia = data => T('tarefas').filter(t => aberta(t) && t.vencimento === data);
+function prazoDeTarefa(t) { // tarefa com hora e sem estimativa = marcador de prazo ("até 10h")
+  if (!t.vencimento || !t.hora || duracaoMin(t)) return null;
+  const ini = hmParaMin(t.hora); return { t, ini, fim: Math.min(1440, ini + 30) };
+}
 function blocoDeTarefa(t) { // só tarefa com vencimento + hora + estimativa vira bloco na grade
   if (!t.vencimento || !t.hora || !duracaoMin(t)) return null;
   const ini = hmParaMin(t.hora); return { t, ini, fim: Math.min(1440, ini + duracaoMin(t)) };
@@ -365,25 +371,24 @@ function cargaDia(data) {
 }
 const textoCarga = c => (c.sobrecarga ? 'Dia carregado: ' : '') + fmtHoras(c.total) + ' de ' + fmtHoras(c.janela);
 
-/* Cor por calendário/conta: usa o mapeamento triagem_calendarios quando existir */
-const COR_CAL = { 'Tipolis': '#5B9DF5', 'Urbitá': '#E0894B', 'Pessoal': '#B38AF0' };
-const COR_CAL_EXTRA = ['#4FB8A8', '#D4B24A', '#E5718F', '#8FB75A', '#6C8CE0'];
-function chaveCalendario(e) {
-  const cfg = getCfg('triagem_calendarios', []);
-  const m = Array.isArray(cfg) ? cfg.find(c => c.calendario === e.calendario && (!c.conta || !e.conta || c.conta === e.conta)) : null;
-  if (m && m.projeto) return m.projeto;
-  if (m && m.calendario && COR_CAL[m.calendario]) return m.calendario;
-  if (COR_CAL[e.calendario]) return e.calendario;
-  const pj = e.projeto_id && byId('projetos', e.projeto_id); if (pj && COR_CAL[pj.nome]) return pj.nome;
-  const ar = e.area_id && areaDe(e.area_id); if (ar && COR_CAL[ar.nome]) return ar.nome;
-  return e.calendario || e.conta || 'Outros';
+/* Cor por frente (= projeto): Tipolis, Urbitá, Nobi. Eventos e tarefas usam o projeto_id.
+   Projeto filho herda a frente do pai (pai_id). Sem projeto → "Sem frente" (cinza). */
+const COR_CAL = { 'Tipolis': '#5B9DF5', 'Urbitá': '#E0894B', 'Nobi': '#B38AF0' };
+const FRENTES_AGENDA = Object.keys(COR_CAL), SEM_FRENTE = 'Sem frente', COR_SEM_FRENTE = '#8A9490';
+const semAcento = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+function frenteDeProjeto(projetoId) {
+  let p = projetoId && byId('projetos', projetoId), n = 0;
+  while (p && n++ < 6) {
+    const f = FRENTES_AGENDA.find(x => semAcento(x) === semAcento(p.nome)); if (f) return f;
+    p = p.pai_id && byId('projetos', p.pai_id);
+  }
+  return null;
 }
-function corCalendario(chave) {
-  if (COR_CAL[chave]) return COR_CAL[chave];
-  let h = 0; for (const c of String(chave)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  return COR_CAL_EXTRA[h % COR_CAL_EXTRA.length];
-}
+const chaveCalendario = e => frenteDeProjeto(e.projeto_id) || SEM_FRENTE;
+const chaveTarefa = t => frenteDeProjeto(t.projeto_id) || SEM_FRENTE;
+const corCalendario = chave => COR_CAL[chave] || COR_SEM_FRENTE;
 const corEvento = e => corCalendario(chaveCalendario(e));
+const corTarefa = t => corCalendario(chaveTarefa(t));
 /* Sobreposição lado a lado (como no Google Agenda): devolve cada bloco com col/cols */
 function layoutBlocos(blocos) {
   const o = blocos.slice().sort((a, b) => a.ini - b.ini || b.fim - a.fim); const out = []; let cluster = [], fimCluster = -1;

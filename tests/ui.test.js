@@ -39,6 +39,52 @@ let falhas = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : 'FALHA ') + m)
   ok(await pg.$('#gaveta [data-act=tt-editar]') !== null, '#56 gaveta tem botão Editar');
   await pg.keyboard.press('Escape'); await pg.waitForTimeout(300);
 
+  // PR C — #58 Principal sem linha do tempo
+  await ir('hoje');
+  ok(await pg.$('.hj-r') === null && await pg.$('.lt') === null && await pg.$('.hj-un') !== null, '#58 Principal › Dia sem coluna/linha do tempo');
+  ok(await pg.$('.fc-faixa') === null && await pg.$('.hj-s:not(.atras) .tr-rg') === null, '#59 antes das 19h não há faixa nem botão nas tarefas de hoje');
+  const larg = await pg.$eval('.hj-un', e => e.getBoundingClientRect().width);
+  ok(larg > 700, '#58 lista em largura única (' + Math.round(larg) + 'px)');
+
+  // #57 Agenda por frente
+  await ir('agenda/semana/2026-12-14');
+  const leg = await pg.$$eval('.ag-lg', e => e.map(x => x.textContent.trim()));
+  ok(['Tipolis', 'Urbitá', 'Nobi'].every(k => leg.includes(k)) && !leg.includes('Tarefas'), '#57 legenda = frentes, sem "Tarefas" (' + leg.join(',') + ')');
+  const abas = await pg.$$eval('.seg button', e => e.map(x => x.textContent.trim()));
+  ok(abas.filter(x => x === 'Agenda').length === 0, '#57 sem "Agenda" repetida dentro da Agenda (' + abas.join(',') + ')');
+  const corFr = await pg.evaluate(() => { const t = T('tarefas').find(x => /weekly/.test(x.titulo)), e = T('eventos').find(x => x.projeto_id === t.projeto_id); return { ct: corTarefa(t), ce: e ? corEvento(e) : null }; });
+  ok(corFr.ce === null || corFr.ct === corFr.ce, '#57 tarefa e evento da mesma frente têm a mesma cor (' + corFr.ct + ')');
+  ok(await pg.$('.ag-pz') !== null, '#57 tarefa com hora e sem estimativa aparece como marcador de prazo');
+  ok(await pg.$('.ag-ta') !== null && await pg.$eval('.ag-ta', e => getComputedStyle(e).borderTopStyle) === 'dashed', '#57 tarefa distinguida por forma (borda tracejada)');
+  const nPz = await pg.$$eval('.ag-pz', e => e.length);
+  await pg.click('.ag-lg[data-k="Tipolis"]'); await pg.waitForTimeout(300);
+  ok((await pg.$$eval('.ag-pz', e => e.length)) < nPz, '#57 ocultar a frente esconde também suas tarefas');
+
+  // #59 Fechamento do dia (22h30 em SP)
+  const pg2 = await ctx.newPage(); const erros2 = [];
+  pg2.on('pageerror', e => erros2.push(e.message));
+  await pg2.route(/^https?:\/\/(?!localhost)/, r => r.abort());
+  await pg2.clock.install({ time: new Date('2026-12-14T22:30:00-03:00') });
+  await pg2.addInitScript(fs.readFileSync(path.join(__dirname, 'mock.js'), 'utf8') + `;const d={};for(const k of Object.keys(window.__MOCK))d[k]=window.__MOCK[k];localStorage.setItem('lifeos.dados',JSON.stringify(d));localStorage.setItem('lifeos.flags',JSON.stringify({onboarded:true,seeded:true}));`);
+  await pg2.goto(BASE + '#/hoje'); await pg2.waitForTimeout(900);
+  ok(await pg2.$('.fc-faixa') !== null, '#59 às 22h30 a faixa "Fechar o dia" aparece');
+  const nRg = await pg2.$$eval('.tr-rg', e => e.length);
+  ok(nRg >= 2, '#59 botão Reagendar nas tarefas pendentes (' + nRg + ')');
+  const idT = await pg2.$eval('.tr-rg', e => e.dataset.id);
+  const antes = await pg2.evaluate(id => byId('tarefas', id).vencimento, idT);
+  await pg2.click('.tr-rg[data-id="' + idT + '"]'); await pg2.waitForSelector('.fc-am');
+  await pg2.click('.fc-am'); await pg2.waitForTimeout(400);
+  const dep = await pg2.evaluate(id => ({ v: byId('tarefas', id).vencimento, a: addDias(spHoje(), 1) }), idT);
+  ok(dep.v === dep.a, '#59 "Jogar para amanhã" move o vencimento para D+1 (' + antes + ' → ' + dep.v + ')');
+  await pg2.click('.toast button'); await pg2.waitForTimeout(300);
+  ok(await pg2.evaluate(([id, v]) => byId('tarefas', id).vencimento === v, [idT, antes]), '#59 Desfazer restaura a data');
+  await pg2.click('.tr-rg[data-id="' + idT + '"]'); await pg2.waitForSelector('#fc-data');
+  await pg2.fill('#fc-data', '2026-12-30'); await pg2.click('[data-act=fc-salvar]'); await pg2.waitForTimeout(300);
+  ok(await pg2.evaluate(id => byId('tarefas', id).vencimento === '2026-12-30', idT), '#59 "Escolher data" move para a data escolhida');
+  await pg2.click('[data-act=fc-todas-amanha]'); await pg2.waitForTimeout(400);
+  ok(await pg2.evaluate(() => T('tarefas').filter(t => aberta(t) && t.vencimento && t.vencimento <= spHoje()).length === 0), '#59 "Tudo para amanhã" zera as pendências de hoje e atrasadas');
+  ok(erros2.length === 0, 'sem erros de JavaScript no fechamento' + (erros2.length ? ': ' + erros2[0] : ''));
+
   // sem emoji / glifo na tela
   const gl = await pg.evaluate(() => /[←-⇿⌀-⏿■-➿⬀-⯿\u{1F000}-\u{1FFFF}]/u.test(document.body.innerText));
   ok(!gl, 'sem emoji ou glifo Unicode na tela');

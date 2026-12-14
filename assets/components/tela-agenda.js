@@ -24,18 +24,20 @@ function tituloPeriodo(visao, data) {
 }
 function passoAgenda(visao) { return visao === 'dia' ? 1 : 7; }
 function legendaAgenda() {
-  const chaves = [...new Set(eventosAtivos().map(chaveCalendario))];
-  for (const k of Object.keys(COR_CAL)) if (!chaves.includes(k)) chaves.push(k);
-  chaves.sort((a, b) => { const ia = Object.keys(COR_CAL).indexOf(a), ib = Object.keys(COR_CAL).indexOf(b); return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b); });
-  return '<div class="ag-leg" role="group" aria-label="Calendários">' + chaves.map(k => {
+  const chaves = FRENTES_AGENDA.slice();
+  const temSem = eventosAtivos().some(e => chaveCalendario(e) === SEM_FRENTE) || T('tarefas').some(t => aberta(t) && t.vencimento && chaveTarefa(t) === SEM_FRENTE);
+  if (temSem) chaves.push(SEM_FRENTE);
+  return '<div class="ag-leg" role="group" aria-label="Frentes">' + chaves.map(k => {
     const off = AG.ocultos.has(k);
     return '<button class="ag-lg' + (off ? ' off' : '') + '" data-act="ag-leg" data-k="' + esc(k) + '" aria-pressed="' + !off + '"><i style="--c:' + corCalendario(k) + '"></i>' + esc(k) + '</button>';
-  }).join('') + '<button class="ag-lg tarefa" disabled title="Tarefas aparecem com borda"><i></i>Tarefas</button></div>';
+  }).join('') + '</div>';
 }
 act('ag-leg', el => { const k = el.dataset.k; if (AG.ocultos.has(k)) AG.ocultos.delete(k); else AG.ocultos.add(k); render({ manterScroll: true, semFade: true }); });
 const visivel = e => !AG.ocultos.has(chaveCalendario(e));
+const tarefaVisivel = t => !AG.ocultos.has(chaveTarefa(t));
+const tarefasDoDiaAg = d => tarefasAbertasDoDia(d).filter(tarefaVisivel);
 function cabecalhoAgenda(visao, data) {
-  const seg = [['dia', 'Dia'], ['semana', 'Semana'], ['agenda', 'Agenda']];
+  const seg = [['dia', 'Dia'], ['semana', 'Semana'], ['agenda', 'Lista']];
   return '<header class="ag-h"><div class="ag-nav">'
     + '<button class="btn" data-act="nav" data-r="' + hrefAg(visao, spHoje()) + '">Hoje</button>'
     + '<button class="iconbtn" data-act="nav" data-r="' + hrefAg(visao, addDias(data, -passoAgenda(visao))) + '" aria-label="Anterior">' + ICO.chevL + '</button>'
@@ -49,15 +51,15 @@ function totalDiaHTML(c) { if (!c.total) return '<span class="ag-tot">&nbsp;</sp
 /* faixa "dia inteiro" + "sem horário" */
 function faixaDia(data) {
   const ev = eventosDoDia(data, eventosAtivos().filter(visivel)).dia;
-  const semHora = tarefasAbertasDoDia(data).filter(t => !blocoDeTarefa(t));
+  const semHora = tarefasDoDiaAg(data).filter(t => !blocoDeTarefa(t) && !prazoDeTarefa(t));
   return ev.map(x => '<div class="ag-ad" style="--c:' + corEvento(x.e) + '" title="' + esc(x.e.titulo) + '">' + esc(x.e.titulo) + '</div>').join('')
-    + semHora.map(t => '<button class="ag-sh" data-act="tt-abrir" data-id="' + t.id + '" title="' + esc(t.titulo) + '">' + (t.hora ? '<b>' + fmtHora(t.hora) + '</b>' : '') + esc(t.titulo) + '</button>').join('');
+    + semHora.map(t => '<button class="ag-sh" style="--c:' + corTarefa(t) + '" data-act="tt-abrir" data-id="' + t.id + '" title="' + esc(t.titulo) + '"><i class="fa-solid fa-check" aria-hidden="true"></i>' + esc(t.titulo) + '</button>').join('');
 }
 function blocosAgendaDia(data) {
-  const blocos = [];
+  const blocos = [], pz = [];
   for (const x of eventosDoDia(data, eventosAtivos().filter(visivel)).timed) blocos.push({ tipo: 'ev', ini: x.ini, fim: x.fim, e: x.e });
-  for (const t of tarefasAbertasDoDia(data)) { const b = blocoDeTarefa(t); if (b) blocos.push({ tipo: 'ta', ini: b.ini, fim: b.fim, t }); }
-  return layoutBlocos(blocos);
+  for (const t of tarefasDoDiaAg(data)) { const b = blocoDeTarefa(t); if (b) blocos.push({ tipo: 'ta', ini: b.ini, fim: b.fim, t }); else { const z = prazoDeTarefa(t); if (z) pz.push({ tipo: 'pz', ini: z.ini, fim: z.fim, t, col: 0, cols: 1 }); } }
+  return layoutBlocos(blocos).concat(pz);
 }
 function blocoHTML(b) {
   const top = b.ini / 60 * PXH_AG, h = Math.max(18, (b.fim - b.ini) / 60 * PXH_AG - 2);
@@ -70,7 +72,8 @@ function blocoHTML(b) {
       + '<b>' + esc(e.titulo) + '</b>' + (curto ? '<span>' + minParaHM(b.ini) + '</span>' : '<span>' + hm + '</span>' + (e.local && h > 52 ? '<span>' + esc(e.local) + '</span>' : '')) + '</div>';
   }
   const t = b.t, curto = (b.fim - b.ini) <= 30;
-  return '<button class="ag-ev ag-ta' + (curto ? ' curto' : '') + '" style="' + pos + '" data-act="tt-abrir" data-id="' + t.id + '" title="' + esc('Tarefa: ' + t.titulo + ' · ' + hm) + '"><b>' + esc(t.titulo) + '</b><span>' + (curto ? minParaHM(b.ini) : 'Tarefa · ' + hm) + '</span></button>';
+  if (b.tipo === 'pz') return '<button class="ag-ev ag-pz curto" style="top:' + (top - 11).toFixed(1) + 'px;--c:' + corTarefa(t) + '" data-act="tt-abrir" data-id="' + t.id + '" title="' + esc('Prazo ' + minParaHM(b.ini) + ': ' + t.titulo) + '"><i class="fa-solid fa-flag" aria-hidden="true"></i><b>' + minParaHM(b.ini) + ' · ' + esc(t.titulo) + '</b></button>';
+  return '<button class="ag-ev ag-ta' + (curto ? ' curto' : '') + '" style="' + pos + ';--c:' + corTarefa(t) + '" data-act="tt-abrir" data-id="' + t.id + '" title="' + esc('Tarefa: ' + t.titulo + ' · ' + hm) + '"><b><i class="fa-solid fa-check" aria-hidden="true"></i> ' + esc(t.titulo) + '</b><span>' + (curto ? minParaHM(b.ini) : hm) + '</span></button>';
 }
 function colunaDia(data) {
   const grid = Array.from({ length: 24 }, (_, i) => '<i style="top:' + i * PXH_AG + 'px"></i>').join('');
@@ -94,11 +97,11 @@ function listaAgendaHTML(data) {
   let html = '', alguma = false;
   for (const d of dias) {
     const { dia, timed } = eventosDoDia(d, eventosAtivos().filter(visivel));
-    const ts = tarefasAbertasDoDia(d), c = cargaDia(d);
+    const ts = tarefasDoDiaAg(d), c = cargaDia(d);
     const linhas = [];
-    for (const x of dia) linhas.push({ k: -1, h: '<div class="al-i"><span class="al-h">Dia inteiro</span><i class="al-b" style="--c:' + corEvento(x.e) + '"></i><div class="al-c"><b>' + esc(x.e.titulo) + '</b><small>' + esc(x.e.calendario) + '</small></div></div>' });
-    for (const x of timed) linhas.push({ k: x.ini, h: '<div class="al-i' + (x.e.status === 'provisorio' ? ' prov' : '') + '"><span class="al-h">' + minParaHM(x.ini) + '<small>' + minParaHM(x.fim >= 1440 ? 0 : x.fim) + '</small></span><i class="al-b" style="--c:' + corEvento(x.e) + '"></i><div class="al-c"><b>' + esc(x.e.titulo) + '</b><small>' + esc(x.e.calendario) + (x.e.local ? ' · ' + esc(x.e.local) : '') + (x.e.status === 'provisorio' ? ' · provisório' : '') + '</small></div></div>' });
-    for (const t of ts) linhas.push({ k: t.hora ? hmParaMin(t.hora) : 2000, h: '<div class="al-i ta" role="button" tabindex="0" data-act="tt-abrir" data-id="' + t.id + '"><span class="al-h">' + (t.hora ? fmtHora(t.hora) : 'Sem horário') + '</span><i class="al-b tarefa"></i><div class="al-c"><b>' + esc(t.titulo) + '</b><small>Tarefa · P' + prioDe(t) + (duracaoMin(t) ? ' · ' + fmtHoras(duracaoMin(t)) : '') + '</small></div></div>' });
+    for (const x of dia) linhas.push({ k: -1, h: '<div class="al-i"><span class="al-h">Dia inteiro</span><i class="al-b" style="--c:' + corEvento(x.e) + '"></i><div class="al-c"><b>' + esc(x.e.titulo) + '</b><small>' + esc(chaveCalendario(x.e)) + '</small></div></div>' });
+    for (const x of timed) linhas.push({ k: x.ini, h: '<div class="al-i' + (x.e.status === 'provisorio' ? ' prov' : '') + '"><span class="al-h">' + minParaHM(x.ini) + '<small>' + minParaHM(x.fim >= 1440 ? 0 : x.fim) + '</small></span><i class="al-b" style="--c:' + corEvento(x.e) + '"></i><div class="al-c"><b>' + esc(x.e.titulo) + '</b><small>' + esc(chaveCalendario(x.e)) + (x.e.local ? ' · ' + esc(x.e.local) : '') + (x.e.status === 'provisorio' ? ' · provisório' : '') + '</small></div></div>' });
+    for (const t of ts) linhas.push({ k: t.hora ? hmParaMin(t.hora) : 2000, h: '<div class="al-i ta" role="button" tabindex="0" data-act="tt-abrir" data-id="' + t.id + '"><span class="al-h">' + (t.hora ? fmtHora(t.hora) : 'Sem horário') + '</span><i class="al-b tarefa" style="--c:' + corTarefa(t) + '"></i><div class="al-c"><b>' + esc(t.titulo) + '</b><small>' + ICO.revisar + ' ' + esc(chaveTarefa(t)) + (duracaoMin(t) ? ' · ' + fmtHoras(duracaoMin(t)) : (t.hora ? ' · prazo' : '')) + '</small></div></div>' });
     if (!linhas.length && d !== data) continue;
     alguma = alguma || linhas.length > 0;
     const dt = pDate(d);
