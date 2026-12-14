@@ -7,7 +7,7 @@ let falhas = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : 'FALHA ') + m)
   const b = await chromium.launch();
   const ctx = await b.newContext({ viewport: { width: 1440, height: 900 }, timezoneId: 'America/Sao_Paulo', locale: 'pt-BR' });
   const pg = await ctx.newPage(); const erros = [];
-  pg.on('pageerror', e => erros.push(e.message));
+  pg.on('pageerror', e => { if (!/Access is denied/.test(e.message)) erros.push(e.message); }); // iframe do Spotify bloqueado no teste
   await pg.route(/^https?:\/\/(?!localhost)/, r => r.abort());
   await pg.addInitScript(fs.readFileSync(path.join(__dirname, 'mock.js'), 'utf8') + `;const d={};for(const k of Object.keys(window.__MOCK))d[k]=window.__MOCK[k];localStorage.setItem('lifeos.dados',JSON.stringify(d));localStorage.setItem('lifeos.flags',JSON.stringify({onboarded:true,seeded:true}));`);
   const ir = async r => { await pg.goto(BASE + '#/' + r); await pg.reload(); await pg.waitForTimeout(700); };
@@ -152,6 +152,25 @@ let falhas = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : 'FALHA ') + m)
   ok(await pg.evaluate(id => byId('tarefas', id).recorrencia === null, idN), '#62 "Parar de repetir" encerra a série');
   const fimSerie = await pg.evaluate(() => { const t = dbUpsert('tarefas', { titulo: 'Série curta', vencimento: spHoje(), recorrencia: { tipo: 'diaria', ate: spHoje() }, subtarefas: [], etiquetas: [] }); concluirTarefa(t.id); return T('tarefas').filter(x => x.titulo === 'Série curta').length; });
   ok(fimSerie === 1, '#62 série com data final não gera ocorrência depois dela');
+
+  // PR F — #64 Foco: Pomodoro geral + Spotify
+  await ir('geral');
+  ok(await pg.$('.foco-card') !== null, '#64 card Foco no topo do Geral');
+  const sp = await pg.$eval('.foco-card a.btn', e => e.getAttribute('href'));
+  ok(sp === 'https://open.spotify.com/playlist/0vvXsWCC9xrXsKd4FyS8kM', '#64 "Abrir lo-fi" aponta para a playlist padrão');
+  ok(await pg.$eval('.foco-sp', e => e.getAttribute('src') === 'https://open.spotify.com/embed/playlist/0vvXsWCC9xrXsKd4FyS8kM' && e.getAttribute('allow') === 'encrypted-media' && e.getAttribute('loading') === 'lazy'), '#64 player embutido com a playlist');
+  ok(await pg.evaluate(() => Number(getCfg('pomo_foco', 15)) === 15 && Number(getCfg('pomo_pausa', 5)) === 5), '#64 padrão 15/5');
+  await pg.evaluate(() => setCfg('foco_playlist_url', 'https://evil.example.com/x')); await ir('geral');
+  ok((await pg.$eval('.foco-card a.btn', e => e.getAttribute('href'))).startsWith('https://open.spotify.com/'), '#64 URL fora do Spotify é ignorada');
+  await pg.click('[data-act=foco-iniciar]'); await pg.waitForTimeout(300);
+  ok(await pg.evaluate(() => TIMER && TIMER.modo === 'pomo' && !TIMER.tarefa_id && TIMER.alvoFoco === 15 && TIMER.alvoPausa === 5), '#64 iniciar foco liga o Pomodoro geral, sem tarefa');
+  ok(await pg.$('#timerpill .pill') !== null, '#64 pílula do timer visível');
+  const dois = await pg.evaluate(() => { const ts = T('tarefas').filter(t => aberta(t) && !t.recorrencia).slice(0, 2); ts.forEach(t => concluirTarefa(t.id)); return ts.length; });
+  ok(dois === 2 && await pg.evaluate(() => pomoConcluidas().length) === 2, '#64 duas tarefas concluídas no mesmo ciclo são registradas');
+  ok(/2 feitas/.test(await pg.$eval('#timerpill', e => e.textContent)), '#64 pílula mostra "2 feitas"');
+  await pg.reload(); await pg.waitForTimeout(600);
+  ok(await pg.$('#timerpill .pill') !== null && await pg.evaluate(() => pomoConcluidas().length) === 2, '#64 pílula e ciclo persistem ao recarregar');
+  await pg.evaluate(() => { TIMER = null; timerSalvar(); renderTimerPill(); });
 
   // sem emoji / glifo na tela
   const gl = await pg.evaluate(() => /[←-⇿⌀-⏿■-➿⬀-⯿\u{1F000}-\u{1FFFF}]/u.test(document.body.innerText));

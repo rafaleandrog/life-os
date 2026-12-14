@@ -442,3 +442,12 @@ button>.fa-solid:only-child,.iconbtn>.fa-solid,.tb .fa-solid{margin-right:0}
 .bk-av.ok{background:var(--ok-soft);color:var(--ok)}
 .bk-f{display:flex;flex-wrap:wrap;gap:8px}
 @media (max-width:899px){.tr:has(.tr-rg){position:relative}.tr:has(.tr-rg) .tr-m{padding-right:40px}.tr .tr-rg{position:absolute;right:0;top:0;margin:0}}
+
+/* Geral: card Foco */
+.foco-card{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:center;margin:4px 0 12px;padding:14px 16px;border:1px solid var(--line);border-radius:var(--r);background:var(--raised,#151917)}
+.foco-t{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:650;margin:0 0 4px}
+.foco-s{margin:0 0 10px;font-size:13px;color:var(--txt2);line-height:1.4}
+.foco-b{display:flex;flex-wrap:wrap;gap:8px}
+.foco-b .btn{display:inline-flex;align-items:center;gap:7px;min-height:44px;text-decoration:none}
+.foco-sp{width:100%;border-radius:12px;min-height:152px}
+@media (max-width:899px){.foco-card{grid-template-columns:minmax(0,1fr)}}
