@@ -85,6 +85,44 @@ let falhas = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : 'FALHA ') + m)
   ok(await pg2.evaluate(() => T('tarefas').filter(t => aberta(t) && t.vencimento && t.vencimento <= spHoje()).length === 0), '#59 "Tudo para amanhã" zera as pendências de hoje e atrasadas');
   ok(erros2.length === 0, 'sem erros de JavaScript no fechamento' + (erros2.length ? ': ' + erros2[0] : ''));
 
+  // PR D — #60 Geral unificado + #61 Backlog
+  await pg.goto(BASE + '#/tarefas/v/inbox'); await pg.reload(); await pg.waitForTimeout(700);
+  ok(await pg.evaluate(() => location.hash) === '#/geral/v/inbox' && await pg.$('.tar-aside') !== null, '#60 #/tarefas/... redireciona para #/geral/... e mostra a vista antiga');
+  const menu = await pg.$$eval('#sidebar .navit .nl', e => e.map(x => x.textContent.trim()));
+  ok(!menu.includes('Editar tarefas') && menu.includes('Geral'), '#60 "Editar tarefas" saiu do menu (' + menu.slice(0, 5).join(',') + '…)');
+  for (const v of ['v/hoje', 'v/semana', 'projeto/f-tip', 'etiqueta/triagem']) {
+    await ir('geral/' + v);
+    ok(await pg.$('#tar-conteudo') !== null && !(await pg.$eval('#tar-conteudo', e => e.textContent)).includes('undefined'), '#60 vista legada geral/' + v + ' abre');
+  }
+  await ir('geral/c');
+  ok(await pg.$('select[data-k=periodo]') !== null && await pg.$('.cc-d .day-head') !== null, '#60 Concluídas com filtro de período, agrupadas por dia');
+  const nTudo = await pg.$$eval('.cc-d .tr', e => e.length);
+  await pg.selectOption('select[data-k=periodo]', 'hoje'); await pg.waitForTimeout(300);
+  const nHoje = await pg.$$eval('.cc-d .tr', e => e.length);
+  ok(nHoje >= 1 && nHoje <= nTudo, '#60 período "Hoje" filtra as concluídas (' + nHoje + ' de ' + nTudo + ')');
+  await pg.selectOption('select[data-k=periodo]', 'custom'); await pg.waitForTimeout(200);
+  await pg.fill('input[data-chg=g-de]', '2030-01-01'); await pg.dispatchEvent('input[data-chg=g-de]', 'change'); await pg.waitForTimeout(300);
+  ok((await pg.$$eval('.cc-d .tr', e => e.length)) === 0, '#60 intervalo personalizado sem resultados esvazia a lista');
+
+  await ir('geral/b');
+  const nBk = await pg.evaluate(() => T('tarefas').filter(ehBacklog).length);
+  ok(/Backlog\s*·\s*\d+/.test(await pg.$eval('.bk-t', e => e.textContent)) && +(await pg.$eval('.bk-n', e => e.textContent)) === nBk, '#61 título "Backlog · N" com o contador (' + nBk + ')');
+  ok(await pg.$('.bk-av[role=status]') !== null, '#61 aviso de pendência');
+  ok(await pg.$$eval('.bk-n', e => /\b(ok|acc|warn|err)\b/.test(e[0].className)), '#61 contador com cor por faixa');
+  ok(await pg.$$eval('#g-corpo .grp-h', e => e.length) >= 1 && await pg.$('#g-corpo .tr .cm') !== null, '#61 agrupado por projeto e com chips');
+  const semProj = await pg.evaluate(() => T('tarefas').filter(t => ehBacklog(t) && !t.projeto_id).length);
+  if (semProj) {
+    await pg.click('[data-act=bk-sem]'); await pg.waitForTimeout(300);
+    ok(await pg.$$eval('#g-corpo .tr', e => e.length) === semProj, '#61 "Direcionar" filtra os sem projeto (' + semProj + ')');
+    const idB = await pg.$eval('#g-corpo [data-act=bk-dir]', e => e.dataset.id);
+    await pg.click('#g-corpo [data-act=bk-dir]'); await pg.waitForSelector('#bk-proj');
+    await pg.selectOption('#bk-proj', 'f-tip'); await pg.click('[data-act=bk-salvar]'); await pg.waitForTimeout(400);
+    ok(await pg.evaluate(id => byId('tarefas', id).projeto_id === 'f-tip', idB), '#61 direcionar grava o projeto');
+  }
+  if (await pg.$('[data-act=bk-sem][aria-pressed=true]')) { await pg.click('[data-act=bk-sem]'); await pg.waitForTimeout(200); }
+  await pg.click('[data-act=bk-ideias]'); await pg.waitForTimeout(300);
+  ok(await pg.$$eval('#g-corpo .tr', e => e.length) === await pg.evaluate(() => T('tarefas').filter(t => ehBacklog(t) && ehIdeia(t)).length), '#61 "Ideias" virou filtro');
+
   // sem emoji / glifo na tela
   const gl = await pg.evaluate(() => /[←-⇿⌀-⏿■-➿⬀-⯿\u{1F000}-\u{1FFFF}]/u.test(document.body.innerText));
   ok(!gl, 'sem emoji ou glifo Unicode na tela');

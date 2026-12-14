@@ -235,6 +235,7 @@ function linhaTarefa(t, o) {
     + (o.links && temLink(t) ? '<div class="tr-l">' + linksDe(t).slice(0, 3).map(l => '<a class="bk-link" href="' + esc(l.url) + '" target="_blank" rel="noopener noreferrer">' + ICO.link
       + '<span>' + esc(hostDe(l.url)) + '</span></a>').join('') + '</div>' : '')
     + '</div>'
+    + (o.direcionar ? '<button type="button" class="tr-rg" data-act="bk-dir" data-id="' + t.id + '" aria-label="Direcionar tarefa" title="Direcionar"><i class="fa-solid fa-location-arrow" aria-hidden="true"></i></button>' : '')
     + (o.reagendar ? '<button type="button" class="tr-rg" data-act="fc-um" data-id="' + t.id + '" aria-label="Reagendar tarefa" title="Reagendar"><i class="fa-solid fa-calendar-plus" aria-hidden="true"></i></button>' : '')
     + '</div>';
 }
