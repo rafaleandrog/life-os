@@ -405,6 +405,10 @@ function normalizar(t, row, userId) {
     if (!Array.isArray(out.trimestres_chave)) out.trimestres_chave = [];
   }
   if (t === 'objetivos' && !out.status) out.status = 'ativo';
+  if (t === 'tarefas' && !out.formato) {
+    // linha guardada antes de a coluna existir: não vai no envio, senão 'bloco' cobriria um 'rapida' que já está no banco (na criação, o padrão do banco é 'bloco')
+    if (row.formato === undefined) delete out.formato; else out.formato = 'bloco';
+  }
   if (userId != null) out.user_id = userId;
   return out;
 }
