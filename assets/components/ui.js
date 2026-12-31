@@ -339,6 +339,7 @@ let _sincAgendada = false;
    history.go assíncrono do fechamento cancelaria a entrada recém-empilhada. */
 function _sincHist() {
   _sincAgendada = false;
+  if (_pulaPop > 0) return; // um history.go ainda não chegou: empilhar agora perderia a entrada; o popstate dele reconcilia
   const alvo = _modals.length;
   if (_histReal < alvo) {
     for (let i = _histReal; i < alvo; i++) { try { history.pushState({ lifeosModal: i + 1 }, ''); } catch (_) {} }
@@ -369,7 +370,7 @@ function closeModal(all) {
 /* Voltar do Android (tecla ou gesto): com modal aberto, fecha o modal em vez de
    sair da tela ou do app; sem modal, é navegação de rota normal. */
 window.addEventListener('popstate', () => {
-  if (_pulaPop > 0) { _pulaPop--; return; }          // veio do nosso próprio history.go
+  if (_pulaPop > 0) { _pulaPop--; _agendarSincHist(); return; }          // veio do nosso próprio history.go
   if (!_modals.length) return;
   _histReal = Math.max(0, _histReal - 1);            // o Voltar já consumiu a entrada
   const m = _modals.pop(); m.el.remove(); if (m.onClose) m.onClose();
