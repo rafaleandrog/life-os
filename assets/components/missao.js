@@ -15,8 +15,9 @@
   const itemDe = (tipo, id) => (TAB[tipo] && byId(TAB[tipo], id)) || null;
   const metaDoItem = (tipo, item) => !item ? null : tipo === 'tarefa' ? metaDe(item) : byId('metas', item.meta_id) || null;
   const nomeDe = (tipo, item) => tipo === 'tarefa' ? item.titulo : item.nome;
-  const ehChave = m => !!m && metasChaveAgora().some(x => x.id === m.id);
-  const podeSer = (tipo, item) => !!item && ehChave(metaDoItem(tipo, item)) && (tipo === 'tarefa' ? aberta(item) : item.ativo !== false);
+  /* no dia `data`: o trimestre pode virar até lá, e com ele as metas-chave agendadas na revisão */
+  const ehChave = (m, data) => !!m && (data && data !== spHoje() ? fsMetasChaveEm(data) : metasChaveAgora()).some(x => x.id === m.id);
+  const podeSer = (tipo, item, data) => !!item && ehChave(metaDoItem(tipo, item), data) && (tipo === 'tarefa' ? aberta(item) : item.ativo !== false);
   function ler(data) {
     const d = linhaDe(data); if (!d) return null;
     const item = itemDe(d.missao_tipo, d.missao_id);
@@ -27,15 +28,36 @@
     const r = byId(t, id) || {}, v = {}; for (const c of campos) v[c] = r[c] === undefined ? null : r[c];
     return () => t === 'dias' ? gravarDia(id, v) : dbPatch(t, id, v);
   }
+  /* A data que a tarefa tinha antes de o app mudá-la, por dia de missão (configuracoes.missao_antes, os 4 últimos dias):
+     { dia: { id, de: data de antes da missão, para, volta, amanha } } — `para` e `volta` são a mudança da resposta
+     (mínima ou "não deu") e `amanha` diz se a missão do dia seguinte foi marcada por ela. */
+  const antesLer = data => objOu(getCfg('missao_antes', {}))[data] || null;
+  function antesGravar(data, v) {
+    const todos = { ...objOu(getCfg('missao_antes', {})) }, era = todos[data]; if (v) todos[data] = v; else delete todos[data];
+    for (const k of Object.keys(todos).sort().slice(0, -4)) delete todos[k];
+    if (v || era) setCfg('missao_antes', todos);
+    return () => antesGravar(data, era);
+  }
+  /* a missão de hoje que sairia e a data para onde ela volta; null se não foi a missão que mudou a data */
+  function anteriorVolta(idNovo) {
+    const d = linhaDe(spHoje()), a = d && d.missao_tipo === 'tarefa' && d.missao_id !== idNovo && antesLer(d.data), t = a && a.id === d.missao_id && byId('tarefas', a.id);
+    return t && aberta(t) && t.vencimento === d.data && a.de !== d.data ? { t, de: a.de || null } : null;
+  }
+  const dataTxt = d => ['hoje', 'amanhã', 'ontem'].includes(relData(d)) ? relData(d) : fmtDM(d);
+  const voltaTxt = v => v.de ? 'volta para ' + dataTxt(v.de) : 'volta a ficar sem data';
   const redesenhar = () => render({ manterScroll: true, semFade: true });
   const desfazer = fs => () => { for (const f of fs.slice().reverse()) f(); redesenhar(); };
 
+  /* extra: {hora, versao_minima, fica}; fica: a missão trocada continua para hoje, em vez de voltar para a data que tinha */
   function definir(tipo, id, extra) {
     const item = itemDe(tipo, id); if (!podeSer(tipo, item)) return null; // tarefa sem meta-chave nunca vira missão
+    const sai = extra && extra.fica ? null : anteriorVolta(id);
     const h = spHoje(), ant = linhaDe(h), patch = {}, mesma = ant && ant.missao_id === id;
     for (const c of ['hora', 'versao_minima']) if (extra && extra[c]) patch[c] = extra[c];
-    if (tipo === 'tarefa') patch.vencimento = h;
-    const volta = [guardar('dias', h, CAMPOS), guardar(TAB[tipo], id, Object.keys(patch))];
+    if (tipo === 'tarefa') Object.assign(patch, recMover(item, h));
+    const volta = [guardar('dias', h, CAMPOS), guardar(TAB[tipo], id, Object.keys(patch))], reg = antesLer(h);
+    if (sai) { volta.push(guardar('tarefas', sai.t.id, ['vencimento', 'recorrencia'])); dbPatch('tarefas', sai.t.id, recMover(sai.t, sai.de)); }
+    if (!(reg && reg.id === id)) volta.push(antesGravar(h, tipo === 'tarefa' ? { id, de: item.vencimento || null } : null));
     if (Object.keys(patch).length) dbPatch(TAB[tipo], id, patch);
     gravarDia(h, { missao_tipo: tipo, missao_id: id,
       missao_resultado: mesma ? ant.missao_resultado || null : tipo === 'rotina' && diaFeito(item, h) ? 'completa' : null,
@@ -117,15 +139,32 @@
     gravarDia(data, { missao_resultado: 'minima', missao_motivo: null });
     if (m.tipo === 'rotina') { const f = semAviso(() => marcarRotina(m.item, data, m.item.tipo === 'quantidade' ? qtd || 0 : undefined)); volta.push(() => semAviso(f)); }
     else if (aberta(m.item)) {
-      const d = addDias(data, 1); volta.push(guardar('tarefas', m.id, ['vencimento'])); dbPatch('tarefas', m.id, { vencimento: d });
+      const d = addDias(data, 1); volta.push(...moverPelaResposta(m, data, d));
       txt += ' A tarefa continua aberta, para ' + relData(d) + '.';
     }
-    redesenhar(); toast(txt, { icone: ic('circle-half-stroke'), undo: desfazer(volta), ms: 5000 });
+    redesenhar(); toast(txt, { icone: ic('circle-half-stroke'), undo: desfazer(volta), desfaz: m.tipo === 'tarefa' ? 'Desfazer tira a resposta e devolve a data.' : '', ms: 5000 });
+  }
+  /* a resposta empurra a tarefa para outro dia; fica anotado para "Mudar resposta" devolver a data */
+  function moverPelaResposta(m, data, para, patch, amanha) {
+    const p = { ...patch, ...recMover(m.item, para) }, a = antesLer(data);
+    const volta = [guardar('tarefas', m.id, Object.keys(p)), antesGravar(data, { ...(a && a.id === m.id ? a : { id: m.id, de: m.item.vencimento || null }), para, volta: m.item.vencimento || null, amanha: !!amanha })];
+    dbPatch('tarefas', m.id, p); return volta;
+  }
+  function devolverDaResposta(m, data) {
+    const a = antesLer(data); if (!a || a.id !== m.id || !a.para) return;
+    const { para, volta, amanha, ...resto } = a, d = linhaDe(para);
+    if (amanha && d && d.missao_id === m.id && !d.missao_resultado) gravarDia(para, { missao_tipo: null, missao_id: null });
+    if (aberta(m.item) && m.item.vencimento === para) dbPatch('tarefas', m.id, recMover(m.item, volta)); // remarcada depois disso: fica como está
+    antesGravar(data, resto);
   }
   function mudarResposta(data) {
     const m = ler(data); if (!m) return;
-    if (m.resultado === 'completa' && m.tipo === 'tarefa' && m.item && m.item.concluida) dbPatch('tarefas', m.id, { concluida: false, concluida_em: null });
+    if (m.resultado === 'completa' && m.tipo === 'tarefa' && m.item && m.item.concluida) reabrirTarefa(m.id); // a próxima da série, se intocada, sai junto
     else {
+      if (m.tipo === 'tarefa' && m.item) {
+        if (m.motivo === 'sentido' && m.item.abandonada) dbPatch('tarefas', m.id, { abandonada: false });
+        devolverDaResposta(m, data);
+      }
       if (m.tipo === 'rotina' && m.item && m.resultado !== 'nao_feita') semAviso(() => desmarcarRotina(m.item, data));
       delete FLAGS.missaoAntes; saveFlags(); gravarDia(data, { missao_resultado: null, missao_motivo: null });
     }
@@ -158,6 +197,13 @@
     const box = boxE(); if (!box) return;
     const metas = metasChaveAgora(), at = Missao.hoje(), atual = at && at.item && podeSer(at.tipo, at.item) ? at : null;
     const pe = (extra, ok) => '<div class="bx-foot"><button class="btn ghost" data-act="m-close">Cancelar</button>' + (extra || '') + (ok || '') + '</div>';
+    if (E.passo === 'devolver') {
+      const v = E.volta;
+      box.classList.add('ms-m'); box.innerHTML = cab(ic('shuffle') + ' ' + (E.plano ? passo('missao') : '') + 'Trocar a missão') + '<p class="ms-nome">' + esc(v.t.titulo) + '</p>'
+        + '<p class="ms-p">Ela veio para hoje porque era a missão. Agora ela ' + voltaTxt(v) + '?</p>'
+        + '<div class="bx-foot"><button type="button" class="btn" data-act="ms-devolver" data-v="fica">Deixar para hoje</button><button type="button" class="btn primary" data-act="ms-devolver" data-v="volta">' + ic('rotate-left') + (v.de ? ' Voltar para ' + dataTxt(v.de) : ' Voltar a ficar sem data') + '</button></div>';
+      return;
+    }
     const pular = E.plano ? '<button class="btn" data-act="ms-pular">Pular</button>' : '';
     const voltar = '<button class="btn" data-act="ms-voltar">' + ic('arrow-left') + ' Voltar</button>';
     const tit = ic('crosshairs') + ' ' + (E.plano ? passo('missao') : '');
@@ -210,10 +256,13 @@
     return () => { if (f) f(); dbDelete('tarefas', t.id); };
   }
   function escolhido(s) {
+    const v = s.fica === undefined && anteriorVolta(s.novo ? null : s.id);
+    if (v) { E.passo = 'devolver'; E.final = s; E.volta = v; desenharEscolha(); return; }
     if (E.plano) { _plano = s; E = null; planejarProjetos(); return; }
     closeModal(); const f = aplicar(s); redesenhar();
-    if (f) toast('Missão do dia definida.', { icone: ic('crosshairs'), undo: desfazer([f]) });
+    if (f) toast('Missão do dia definida.', { icone: ic('crosshairs'), undo: desfazer([f]), desfaz: 'Desfazer devolve a missão e as datas de antes.', ms: 5000 });
   }
+  act('ms-devolver', el => escolhido({ ...E.final, fica: el.dataset.v === 'fica' }));
   function pegar(tipo, id) {
     const x = itemDe(tipo, id); if (!x) return;
     if (x.hora && x.versao_minima && !E.tudo) return escolhido({ tipo, id });
@@ -278,7 +327,7 @@
     if (!_plano) return false;
     const h = spHoje(), volta = [guardar('dias', h, ['planejado'])], f = aplicarPlano(); if (f) volta.push(f);
     gravarDia(h, { planejado: true }); closeModal(true); render();
-    toast('Dia planejado com a missão.', { icone: ic('crosshairs'), undo: desfazer(volta) });
+    toast('Dia planejado com a missão.', { icone: ic('crosshairs'), undo: desfazer(volta), desfaz: 'Desfazer tira a missão e o planejamento.', ms: 5000 });
     return true;
   }
 
@@ -325,8 +374,8 @@
   act('ms-motivo', el => {
     const r = R; if (!r) return; const m = r.m, k = r.motivo = el.dataset.k;
     r.volta = guardar('dias', r.data, CAMPOS); gravarDia(r.data, { missao_resultado: 'nao_feita', missao_motivo: k }); redesenhar();
-    const d = r.dia = proximoDia(m), quando = relData(d), outra = linhaDe(d);
-    const nota = '<p class="ms-dica">' + (outra && outra.missao_id !== m.id ? 'A missão de ' + quando + ' já está escolhida e não muda.' : 'Fica como a missão de ' + quando + '; dá para trocar ao planejar o dia.') + (m.tipo === 'rotina' ? ' A nova hora vale para a rotina também nos outros dias.' : '') + '</p>';
+    const d = r.dia = proximoDia(m), quando = relData(d), outra = linhaDe(d), naoVira = porQueNaoVira(m, d);
+    const nota = '<p class="ms-dica">' + (naoVira ? naoVira + ' Ela é só remarcada para ' + quando + '.' : outra && outra.missao_id !== m.id ? 'A missão de ' + quando + ' já está escolhida e não muda.' : 'Fica como a missão de ' + quando + '; dá para trocar ao planejar o dia.') + (m.tipo === 'rotina' ? ' A nova hora vale para a rotina também nos outros dias.' : '') + '</p>';
     const pe = ok => erroMs + '<div class="bx-foot"><button type="button" class="btn ghost" data-act="m-close">Agora não</button><button class="btn primary" type="submit">' + ok + '</button></div></form>';
     const h = k === 'tempo' ? '<p class="ms-p">Que tal ' + quando + ', na primeira hora, só com a versão mínima?</p><form data-sub="ms-remarcar">' + campoHora(minParaHM(cfgAgendaJanela().ini)) + campoMin(m.item.versao_minima) + nota + pe('Marcar para ' + quando)
       : k === 'energia' ? '<p class="ms-p">Em que horário você costuma ter mais energia? Vale para ' + quando + '.</p><form data-sub="ms-remarcar">' + campoHora('', 'Novo horário') + nota + pe('Marcar para ' + quando)
@@ -335,22 +384,30 @@
         + (m.meta ? '<button type="button" class="ms-op" data-act="ms-rever">' + ic('bullseye') + '<span><b>Rever a meta</b><small>Anota ' + esc(m.meta.nome) + ' para a próxima revisão</small></span></button>' : '') + '</div><div class="bx-foot"><button type="button" class="btn ghost" data-act="m-close">Agora não</button></div>';
     $('#ms-nao').innerHTML = cab(MOTIVO[k][1]) + h;
   });
-  function responder(volta, txt, icone) { R.feito = true; closeModal(); redesenhar(); toast(txt, { icone: ic(icone), undo: desfazer(volta), ms: 5000 }); }
+  /* a missão de outro dia segue a mesma regra da de hoje: item ligado a uma meta que será meta-chave naquele dia */
+  const porQueNaoVira = (m, d) => podeSer(m.tipo, itemDe(m.tipo, m.id), d) ? ''
+    : 'Não vira a missão de ' + relData(d) + ': ' + (m.meta ? 'a meta ' + esc(m.meta.nome) + ' não é meta-chave nesse dia.' : 'não está ligada a uma meta.');
+  function responder(volta, txt, icone, desfaz) { R.feito = true; closeModal(); redesenhar(); toast(txt, { icone: ic(icone), undo: desfazer(volta), desfaz: desfaz || '', ms: 6000 }); }
   act('ms-remarcar', f => {
-    const { m, motivo, dia: d } = R, hora = valor(f, '#ms-hora'), vm = valor(f, '#ms-min');
+    const { m, motivo, dia: d, data } = R, hora = valor(f, '#ms-hora'), vm = valor(f, '#ms-min');
     if (!hora) return falhar(f, 'Escolha o horário.', '#ms-hora');
     if (motivo === 'tempo' && !vm) return falhar(f, 'Escreva a versão mínima.', '#ms-min');
-    const patch = { hora }; if (vm) patch.versao_minima = vm; if (m.tipo === 'tarefa') patch.vencimento = d;
-    const volta = [guardar(TAB[m.tipo], m.id, Object.keys(patch))]; dbPatch(TAB[m.tipo], m.id, patch);
-    if (!linhaDe(d)) { volta.push(guardar('dias', d, CAMPOS)); gravarDia(d, { missao_tipo: m.tipo, missao_id: m.id, missao_resultado: null, missao_motivo: null }); }
-    responder(volta, 'Marcada para ' + relData(d) + ' às ' + fmtHora(hora) + '.', 'calendar-check');
+    const patch = { hora }; if (vm) patch.versao_minima = vm;
+    const naoVira = porQueNaoVira(m, d), vira = !naoVira && !linhaDe(d);
+    let volta;
+    if (m.tipo === 'tarefa') {
+      const de = (antesLer(data) || {}).id === m.id ? antesLer(data).de : m.item.vencimento || null;
+      volta = moverPelaResposta(m, data, d, patch, vira); if (vira) volta.push(antesGravar(d, { id: m.id, de }));
+    } else { volta = [guardar(TAB[m.tipo], m.id, Object.keys(patch))]; dbPatch(TAB[m.tipo], m.id, patch); }
+    if (vira) { volta.push(guardar('dias', d, CAMPOS)); gravarDia(d, { missao_tipo: m.tipo, missao_id: m.id, missao_resultado: null, missao_motivo: null }); }
+    responder(volta, 'Marcada para ' + relData(d) + ' às ' + fmtHora(hora) + '.' + (naoVira ? ' ' + naoVira : ''), 'calendar-check', 'Desfazer devolve a data e a hora. A resposta fica.');
   });
   act('ms-passo', f => {
     const titulo = valor(f, '#ms-tit'); if (!titulo) return falhar(f, 'Escreva o próximo passo.', '#ms-tit');
     const t = criarPasso(titulo, R.m.meta && R.m.meta.id, R.m.item, amanha());
     responder([() => dbDelete('tarefas', t.id)], 'Próximo passo criado para amanhã.', 'circle-check');
   });
-  act('ms-abandonar', () => { const v = guardar('tarefas', R.m.id, ['abandonada']); dbPatch('tarefas', R.m.id, { abandonada: true }); responder([v], 'Tarefa abandonada. Abandonar também é decidir.', 'box-archive'); });
+  act('ms-abandonar', () => { const v = guardar('tarefas', R.m.id, ['abandonada']); dbPatch('tarefas', R.m.id, { abandonada: true }); responder([v], 'Tarefa abandonada. Abandonar também é decidir.', 'box-archive', 'Desfazer traz a tarefa de volta. A resposta fica.'); });
   act('ms-rever', () => {
     const x = { meta_id: R.m.meta.id, data: R.data }, lista = () => { const l = getCfg('metas_para_revisao', []); return Array.isArray(l) ? l : []; };
     const igual = y => y.meta_id === x.meta_id && y.data === x.data, ja = lista().some(igual);
@@ -405,6 +462,7 @@
 
   window.Missao = {
     hoje: () => ler(spHoje()), definir, escolher,
+    voltaAoTrocar: () => { const v = anteriorVolta(null); return v ? voltaTxt(v) : ''; }, // '' se trocar a missão de hoje não mexe em data nenhuma
     ehMissao: t => { const d = t && linhaDe(spHoje()); return !!d && d.missao_tipo === 'tarefa' && d.missao_id === t.id; },
     ligadaAMetaChave: t => !!t && ehChave(metaDe(t)),
     daSemana: (ini, fim) => ordenar(T('dias').filter(d => d.missao_tipo && d.missao_id && d.data >= ini && d.data <= fim), d => d.data)

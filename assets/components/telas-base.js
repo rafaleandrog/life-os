@@ -203,7 +203,7 @@ function anelBtn(t) {
 }
 act('tt-concluir', el => {
   const t = byId('tarefas', el.dataset.id); if (!t) return;
-  if (t.concluida) { dbPatch('tarefas', t.id, { concluida: false, concluida_em: null }); render({ manterScroll: true, semFade: true }); if ($('#gaveta')) fechaGaveta(); }
+  if (t.concluida) { reabrirTarefa(t.id, true); render({ manterScroll: true, semFade: true }); if ($('#gaveta')) fechaGaveta(); }
   else { el.classList.add('ok'); setTimeout(() => { concluirTarefa(t.id); if ($('#gaveta')) fechaGaveta(); }, 160); }
 });
 function seloDuet() { return chipMeta('robot', 'Duet', 'var(--txt3)', 'Criada pelo Duet na triagem'); }

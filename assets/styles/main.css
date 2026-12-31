@@ -166,7 +166,7 @@ hr.sep{border:none;border-top:1px solid var(--line-strong);margin:12px 0}
 .select{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%237F8582'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 11px center;padding-right:28px}
 @media (max-width:899px){.input,.select{height:44px;font-size:16px}}
 .field{display:flex;flex-direction:column;gap:5px;margin-bottom:12px}
-.field>label{font-size:12px;font-weight:500;color:var(--txt2)}
+.field>label,.field>.lb{font-size:12px;font-weight:500;color:var(--txt2)}
 .frow{display:flex;gap:10px;flex-wrap:wrap}
 .frow>.field{flex:1;min-width:0}
 .checkline{display:flex;align-items:center;gap:9px;cursor:pointer;font-size:13.5px;padding:4px 0}
@@ -231,11 +231,16 @@ hr.sep{border:none;border-top:1px solid var(--line-strong);margin:12px 0}
 
 /* ---------- Toast ---------- */
 #toasts{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(var(--tabbar-h) + 18px + env(safe-area-inset-bottom));
-  z-index:90;display:flex;flex-direction:column;gap:8px;align-items:center;width:max-content;max-width:92vw}
+  z-index:10000;display:flex;flex-direction:column;gap:8px;align-items:center;width:max-content;max-width:92vw}
 @media (min-width:900px){#toasts{bottom:24px}}
+/* no celular os botões do modal ficam embaixo: com um aberto, o aviso vai para o topo (por cima do Entrar com Google). Só o Desfazer recebe toque. */
+#toasts{pointer-events:none}
+.toast button{pointer-events:auto}
+@media (max-width:899px){body:has(#overlays .overlay) #toasts,body:has(#gaveta.on) #toasts{top:calc(8px + env(safe-area-inset-top));bottom:auto}}
 .toast{background:var(--elev);border:1px solid var(--border);color:var(--txt);padding:10px 14px;border-radius:8px;
   box-shadow:var(--shadow);display:flex;align-items:center;gap:12px;font-weight:600;font-size:13.5px;animation:up .2s;max-width:92vw}
-.toast button{border:none;background:none;color:var(--acc);font-weight:800;cursor:pointer;font-size:13.5px;padding:0}
+.toast button{border:none;background:none;color:var(--acc);font-weight:800;cursor:pointer;font-size:13.5px;min-width:44px;min-height:44px;margin:-10px -8px -10px auto;padding:0 8px;flex:none}
+.toast small{display:block;margin-top:2px;font-weight:500;font-size:12.5px;color:var(--txt2)}
 
 /* ---------- Menu ➕ (radial/grade) ---------- */
 .fabmenu{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;padding:4px 2px 8px}
@@ -385,10 +390,12 @@ hr.sep{border:none;border-top:1px solid var(--line-strong);margin:12px 0}
 .sync-dot.pausado{background:var(--err);animation:pulse 2.4s infinite}
 .saving{display:inline-block;margin-left:6px;font-size:11px;color:var(--txt2);opacity:.7;animation:girar 1s linear infinite;vertical-align:middle}
 @keyframes girar{to{transform:rotate(360deg)}}
-#feedback-fab{position:fixed;right:16px;bottom:calc(var(--tabbar-h) + 16px + env(safe-area-inset-bottom));width:32px;height:32px;border-radius:8px;opacity:.7;z-index:43;
+#feedback-fab{position:fixed;right:16px;bottom:76px;width:32px;height:32px;border-radius:8px;opacity:.7;z-index:43;
   background:var(--elev);color:#fff;font-size:15px;border:1px solid var(--border);cursor:pointer;
   box-shadow:none;display:grid;place-items:center;transition:transform .15s}
 #feedback-fab:hover{opacity:1}
+#feedback-fab.sobre{opacity:0;pointer-events:none}
+@media(max-width:899px){#feedback-fab{bottom:calc(var(--tabbar-h) + 20px + env(safe-area-inset-bottom))}}
 @media(min-width:900px){#feedback-fab{right:28px;bottom:76px}}
 @keyframes pulse{50%{opacity:.35}}
 .fire{animation:firewig 1s ease-in-out infinite alternate;display:inline-block}

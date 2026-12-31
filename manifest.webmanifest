@@ -2,7 +2,7 @@
   "id": "./",
   "name": "Life OS",
   "short_name": "Life OS",
-  "description": "Sistema único de interface geral da vida: tarefas, rotinas, tempo, metas, finanças, investimentos, treino, leitura e escrita.",
+  "description": "Sistema único de interface geral da vida: tarefas, rotina, hábitos, tempo, metas, finanças, investimentos, treino, leitura e escrita.",
   "lang": "pt-BR",
   "start_url": "./",
   "scope": "./",
@@ -23,7 +23,7 @@
       "icons": [{ "src": "assets/icons/icon-192.png", "sizes": "192x192" }] },
     { "name": "Tarefas", "short_name": "Tarefas", "url": "./#/tarefas",
       "icons": [{ "src": "assets/icons/icon-192.png", "sizes": "192x192" }] },
-    { "name": "Rotinas", "short_name": "Rotinas", "url": "./#/habitos",
+    { "name": "Hábitos", "short_name": "Hábitos", "url": "./#/habitos",
       "icons": [{ "src": "assets/icons/icon-192.png", "sizes": "192x192" }] },
     { "name": "Finanças", "short_name": "Finanças", "url": "./#/financas",
       "icons": [{ "src": "assets/icons/icon-192.png", "sizes": "192x192" }] }

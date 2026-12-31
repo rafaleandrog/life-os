@@ -337,7 +337,7 @@ function enqueue(op, t, payload) {
     if (!S.flushing && last && last.op === 'up' && last.t === t) {
       for (const r of payload) {
         const i = last.rows.findIndex(x => x[pk] === r[pk]);
-        if (i < 0) last.rows.push({...r}); else last.rows[i] = {...r};
+        if (i < 0) last.rows.push({...r}); else last.rows[i] = POR_COLUNA.has(t) ? {...last.rows[i], ...r} : {...r}; // por coluna: vale a união
       }
     } else S.queue.push({ op:'up', t, rows: payload.map(r => ({...r})) });
     // "Desfazer" antes do envio: o flush manda os 'del' por último e apagaria na nuvem o que acabou de voltar
@@ -396,7 +396,7 @@ function normalizar(t, row, userId) {
   const cols = COLS[t];
   const out = {};
   if (!cols) { Object.assign(out, row); }
-  else for (const c of cols) { const v = row[c]; out[c] = (v === undefined ? null : v); }
+  else for (const c of cols) { const v = row[c]; if (v === undefined && POR_COLUNA.has(t)) continue; out[c] = (v === undefined ? null : v); }
   if (t === 'projetos' && !out.tipo) out.tipo = 'frente'; // coluna NOT NULL no banco
   if (t === 'metas') { // idem: linha criada antes da migração não tem esses campos
     if (!out.tipo) out.tipo = 'numero';
@@ -536,14 +536,16 @@ const estaPendente = (t, id) => {
 function mesclarPendentes(novo) {
   const sobre = (t, rows) => {
     const pk = TABLES[t]; const arr = novo[t] || (novo[t] = []);
-    for (const r of rows) { const i = arr.findIndex(x => x[pk] === r[pk]); if (i >= 0) arr[i] = r; else arr.push(r); }
+    for (const r of rows) { const i = arr.findIndex(x => x[pk] === r[pk]); if (i < 0) arr.push(POR_COLUNA.has(t) ? {...r} : r); else arr[i] = POR_COLUNA.has(t) ? {...arr[i], ...r} : r; } // por coluna: o resto continua como está na nuvem
   };
+  const recusados = porColuna => { for (const it of S.deadQueue) if (it.op === 'up' && it.rows && !quarentenaVelha(it) && POR_COLUNA.has(it.t) === porColuna) sobre(it.t, it.rows); };
+  recusados(true); // antes da fila: o que ficou para trás não cobre a mesma coluna lançada depois
   for (const it of S.queue) {
     if (it.op === 'up' && it.rows) sobre(it.t, it.rows);
     else if (it.op === 'del' && novo[it.t]) novo[it.t] = novo[it.t].filter(x => x[TABLES[it.t]] !== it.id);
   }
   // recusados (não salvos) continuam visíveis localmente para o usuário resolver
-  for (const it of S.deadQueue) if (it.op === 'up' && it.rows && !quarentenaVelha(it)) sobre(it.t, it.rows);
+  recusados(false);
 }
 /* ---- Exclusão remota: a nuvem manda nos dados já sincronizados ----
    Guardamos os ids vistos na nuvem no último pull. Se um id some do próximo snapshot, foi
@@ -636,8 +638,10 @@ async function pullAll(silencioso) {
   mesclarPendentes(novo);
   S.lastPull = nowISO(); S.syncErr = null;
   const mudou = JSON.stringify(novo) !== JSON.stringify(S.data);
-  if (!mudou) { atualizarSyncUI(); return 'igual'; } // nuvem == local → não re-renderiza (sem piscar)
-  S.data = novo; saveLocal();
+  if (mudou) { S.data = novo; saveLocal(); }
+  // os dados acabaram de chegar: hora de aplicar o que estava agendado para o trimestre novo (fechamento-semana.js)
+  const agiu = window.aoBaixarDados ? aoBaixarDados() : false;
+  if (!mudou && !agiu) { atualizarSyncUI(); return 'igual'; } // nuvem == local → não re-renderiza (sem piscar)
   if (!silencioso) toast('Sincronizado', { icone:'<i class="fa-solid fa-rotate" aria-hidden="true"></i>' });
   atualizarSyncUI();
   return true;
@@ -796,31 +800,31 @@ window.addEventListener('online', () => {
 });
 
 /* ---- Helpers de formulário genérico (usados por todos os módulos) ---- */
-let _fldSeq = 0; // id único por campo: dois formulários podem estar abertos ao mesmo tempo
+let _fldN = 0; // o mesmo campo pode estar em dois formulários abertos: o id não pode repetir
 function fldHTML(f, v) {
-  const id = 'fld-' + (++_fldSeq) + '-' + f.k, dica = f.dica ? ' aria-describedby="' + id + '-d"' : '', grupo = ' role="group" aria-labelledby="' + id + '-l"';
   const val = v === undefined || v === null ? (f.def !== undefined ? f.def : '') : v;
   const req = f.req ? ' data-req="1"' : '';
+  const id = 'fld' + (++_fldN) + '-' + f.k, ida = ' id="'+id+'"'+(f.dica && f.t !== 'chk' ? ' aria-describedby="'+id+'-d"' : '');
   let inp = '';
   switch (f.t || 'text') {
-    case 'text': inp = '<input class="input" id="'+id+'"'+dica+' name="'+f.k+'" value="'+esc(val)+'" placeholder="'+esc(f.ph||'')+'"'+req+(f.foco?' autofocus':'')+'>'; break;
-    case 'num': inp = '<input class="input" id="'+id+'"'+dica+' name="'+f.k+'" type="number" inputmode="decimal" step="'+(f.step||'any')+'" value="'+esc(val)+'" placeholder="'+esc(f.ph||'')+'"'+req+'>'; break;
-    case 'money': inp = '<input class="input" id="'+id+'"'+dica+' name="'+f.k+'" inputmode="decimal" value="'+(val!==''?String(val).replace('.',','):'')+'" placeholder="'+esc(f.ph||'0,00')+'"'+req+'>'; break;
-    case 'date': inp = '<input class="input" id="'+id+'"'+dica+' name="'+f.k+'" type="date" value="'+esc(val)+'"'+req+'>'; break;
-    case 'time': inp = '<input class="input" id="'+id+'"'+dica+' name="'+f.k+'" type="time" value="'+esc(fmtHora(val))+'">'; break;
-    case 'ta': inp = '<textarea class="textarea" id="'+id+'"'+dica+' name="'+f.k+'" rows="'+(f.rows||3)+'" placeholder="'+esc(f.ph||'')+'">'+esc(val)+'</textarea>'; break;
-    case 'sel': inp = '<select class="select" id="'+id+'"'+dica+' name="'+f.k+'">'+(f.opts||[]).map(o => {
+    case 'text': inp = '<input class="input"'+ida+' name="'+f.k+'" value="'+esc(val)+'" placeholder="'+esc(f.ph||'')+'"'+req+(f.foco?' autofocus':'')+'>'; break;
+    case 'num': inp = '<input class="input"'+ida+' name="'+f.k+'" type="number" inputmode="decimal" step="'+(f.step||'any')+'" value="'+esc(val)+'" placeholder="'+esc(f.ph||'')+'"'+req+'>'; break;
+    case 'money': inp = '<input class="input"'+ida+' name="'+f.k+'" inputmode="decimal" value="'+(val!==''?String(val).replace('.',','):'')+'" placeholder="'+esc(f.ph||'0,00')+'"'+req+'>'; break;
+    case 'date': inp = '<input class="input"'+ida+' name="'+f.k+'" type="date" value="'+esc(val)+'"'+req+'>'; break;
+    case 'time': inp = '<input class="input"'+ida+' name="'+f.k+'" type="time" value="'+esc(fmtHora(val))+'">'; break;
+    case 'ta': inp = '<textarea class="textarea"'+ida+' name="'+f.k+'" rows="'+(f.rows||3)+'" placeholder="'+esc(f.ph||'')+'">'+esc(val)+'</textarea>'; break;
+    case 'sel': inp = '<select class="select"'+ida+' name="'+f.k+'">'+(f.opts||[]).map(o => {
         const ov = o.v !== undefined ? o.v : o, ot = o.t !== undefined ? o.t : o;
         return '<option value="'+esc(ov)+'"'+(String(ov)===String(val)?' selected':'')+'>'+esc(ot)+'</option>';
       }).join('')+'</select>'; break;
     case 'chk': return '<label class="checkline"><input type="checkbox" name="'+f.k+'"'+(val?' checked':'')+'> '+esc(f.l)+(f.dica?' <span class="muted small">— '+esc(f.dica)+'</span>':'')+'</label>';
-    case 'cor': return '<div class="field"><label id="'+id+'-l">'+esc(f.l)+'</label><div class="row wrap"'+grupo+' data-cor="'+f.k+'" data-val="'+esc(val||PALETA[0])+'">'
+    case 'cor': return '<div class="field"><span class="lb" id="'+id+'-l">'+esc(f.l)+'</span><div role="group" aria-labelledby="'+id+'-l" class="row wrap" data-cor="'+f.k+'" data-val="'+esc(val||PALETA[0])+'">'
       + PALETA.map(c => '<span class="dot" data-act="fld-cor" data-c="'+c+'" style="width:26px;height:26px;cursor:pointer;background:'+c+';outline:'+(c===(val||PALETA[0])?'2px solid #fff':'none')+';outline-offset:2px"></span>').join('')+'</div></div>';
-    case 'stars': return '<div class="field"><label id="'+id+'-l">'+esc(f.l)+'</label><div class="stars"'+grupo+' data-stars="'+f.k+'" data-val="'+(val||0)+'">'
+    case 'stars': return '<div class="field"><span class="lb" id="'+id+'-l">'+esc(f.l)+'</span><div role="group" aria-labelledby="'+id+'-l" class="stars" data-stars="'+f.k+'" data-val="'+(val||0)+'">'
       + [1,2,3,4,5].map(n => '<span data-act="fld-star" data-v="'+n+'" class="'+(n<=(val||0)?'on':'')+'"><i class="fa-solid fa-star" aria-hidden="true"></i></span>').join('')+'</div></div>';
-    case 'range': inp = '<div class="row"><input type="range" id="'+id+'"'+dica+' name="'+f.k+'" min="'+(f.min||1)+'" max="'+(f.max||5)+'" value="'+(val||f.min||1)+'" style="flex:1;accent-color:var(--acc)" data-inp="fld-range"><b data-rangeval>'+(val||f.min||1)+'</b></div>'; break;
+    case 'range': inp = '<div class="row"><input type="range"'+ida+' name="'+f.k+'" min="'+(f.min||1)+'" max="'+(f.max||5)+'" value="'+(val||f.min||1)+'" style="flex:1;accent-color:var(--acc)" data-inp="fld-range"><b data-rangeval>'+(val||f.min||1)+'</b></div>'; break;
     case 'seg': { const def0 = f.opts && f.opts[0] && (f.opts[0].v !== undefined ? f.opts[0].v : f.opts[0]); const cur = val !== '' ? val : def0;
-      return '<div class="field'+(f.meia?' meia':'')+'"><label id="'+id+'-l">'+esc(f.l)+(f.req?' *':'')+'</label><div class="seg"'+grupo+' data-seg="'+f.k+'" data-val="'+esc(cur)+'">'
+      return '<div class="field'+(f.meia?' meia':'')+'"><span class="lb" id="'+id+'-l">'+esc(f.l)+(f.req?' *':'')+'</span><div role="group" aria-labelledby="'+id+'-l" class="seg" data-seg="'+f.k+'" data-val="'+esc(cur)+'">'
         + (f.opts||[]).map(o => { const ov = o.v !== undefined ? o.v : o, ot = o.t !== undefined ? o.t : o;
             return '<button type="button" class="seg-b'+(String(ov)===String(cur)?' on':'')+'" data-act="fld-seg" data-v="'+esc(ov)+'">'+esc(ot)+'</button>'; }).join('')
         + '</div></div>'; }
@@ -968,7 +972,7 @@ function seedData() {
   const proj = dbUpsert('projetos', {id:detUUID('proj:comecar'), area_id:aP.id, nome:'Começar no Life OS', status:'ativo'});
   // sem seção criada à mão: a seção vem da data de vencimento (#24)
   dbUpsert('tarefas', {titulo:'Explorar a tela Hoje', projeto_id:proj.id, area_id:aP.id, vencimento:hoje(), prioridade:2, estimativa_min:10, ordem:0});
-  dbUpsert('tarefas', {titulo:'Criar minha primeira rotina', projeto_id:proj.id, area_id:aP.id, vencimento:hoje(), prioridade:3, estimativa_min:5, ordem:1});
+  dbUpsert('tarefas', {titulo:'Criar meu primeiro hábito', projeto_id:proj.id, area_id:aP.id, vencimento:hoje(), prioridade:3, estimativa_min:5, ordem:1});
   dbUpsert('tarefas', {titulo:'Fazer um backup (Config → Exportar)', projeto_id:proj.id, area_id:aP.id, vencimento:addDias(hoje(), 7), prioridade:4, estimativa_min:5, ordem:2});
   dbUpsert('habitos', {nome:'Beber água', icone:'<i class="fa-solid fa-droplet" aria-hidden="true"></i>', area_id:aS.id, tipo:'quantidade', meta_quantidade:8, unidade:'copos'});
   dbUpsert('habitos', {nome:'Meditar', icone:'<i class="fa-solid fa-spa" aria-hidden="true"></i>', area_id:aM.id, tipo:'diario'});
@@ -1842,8 +1846,8 @@ function qaResolverMissao(p, ctx, criar) {
   const at = Missao.hoje();
   if (!at || (!at.item && !at.resultado)) { meta(); return; }
   const nome = at.item ? (at.tipo === 'tarefa' ? at.item.titulo : at.item.nome) : 'um item que não está mais na lista';
-  qaPergunta('Trocar a missão de hoje?', '<p class="muted">A missão de hoje já é <b>' + esc(nome) + '</b>. A nova seria <b>' + esc(p.titulo) + '</b>.' + (at.resultado ? ' A atual já tem resposta, e trocar apaga esse registro.' : '') + '</p>',
-    [['', 'Manter a atual'], ['trocar', 'Trocar a missão']], v => { if (v) meta(); else sem('A missão de hoje continua a mesma.'); });
+  qaPergunta('Trocar a missão de hoje?', '<p class="muted">A missão de hoje já é <b>' + esc(nome) + '</b>. A nova seria <b>' + esc(p.titulo) + '</b>.' + (at.resultado ? ' A atual já tem resposta, e trocar apaga esse registro.' : '') + (Missao.voltaAoTrocar() ? ' Trocando, a atual ' + Missao.voltaAoTrocar() + ', como era antes de virar missão.' : '') + '</p>',
+    [['', 'Manter a atual'], ...(Missao.voltaAoTrocar() ? [['fica', 'Trocar e deixar as duas para hoje']] : []), ['trocar', 'Trocar a missão']], v => { p.missaoFica = v === 'fica'; if (v) meta(); else sem('A missão de hoje continua a mesma.'); });
 }
 
 /* ---- Autocomplete de # (projetos), @ (etiquetas) e > (metas ativas) — Tab/Enter completa, ↑/↓ navega ---- */
@@ -1944,7 +1948,7 @@ function criarTarefaParseada(p, ctx) {
     // só grava a meta quando ela não vem do projeto: a do projeto é lida, nunca copiada
     meta_id: meta_id && MetasCalc.metaIdDe({ projeto_id }, projetoPorId) !== meta_id ? meta_id : null
   });
-  const volta = p.missao ? Missao.definir('tarefa', t.id, {}) : null; // null: a meta deixou de ser meta-chave no meio do caminho
+  const volta = p.missao ? Missao.definir('tarefa', t.id, {fica: p.missaoFica}) : null; // null: a meta deixou de ser meta-chave no meio do caminho
   const avisos = [p.metaDesconhecida ? 'Nenhuma meta ativa com “' + esc(p.metaDesconhecida) + '”: ficou sem essa ligação, e o texto continua no título.' : '',
     p.missao && !volta ? 'Ela não virou missão: a meta não é meta-chave deste trimestre.' : p.avisoMissao || ''].filter(Boolean);
   toast((volta ? 'Tarefa criada como missão de hoje' : 'Tarefa criada') + (avisos.length ? '. ' + avisos.join(' ') : ''), {
@@ -1999,28 +2003,52 @@ act('task-toggle', el => {
     el.classList.add('ck','pop');
     setTimeout(() => concluirTarefa(t.id), 200);
   } else {
-    dbPatch('tarefas', t.id, {concluida:false, concluida_em:null});
+    reabrirTarefa(t.id, true);
     render();
   }
 });
+/* A concluída guarda em recorrencia.proxima_id a ocorrência que ela criou: reabrir sabe o que tirar da lista,
+   e concluir de novo não cria uma segunda. */
 function concluirTarefa(id) {
   const t = byId('tarefas', id); if (!t || t.concluida) return;
-  dbPatch('tarefas', id, {concluida:true, concluida_em: nowISO()});
-  let prox = null;
-  if (t.recorrencia) {
-    const venc = proximaData(t.recorrencia, recBase(t.recorrencia, t.vencimento, hoje()));
-    if (venc) prox = dbUpsert('tarefas', {...t, id: undefined, criado_em: undefined,
-      concluida:false, concluida_em:null, vencimento: venc,
-      subtarefas: (t.subtarefas||[]).map(s => ({...s, feito:false}))});
-  }
+  const abandonada = !!t.abandonada, recAntes = t.recorrencia || null;
+  let prox = t.recorrencia && byId('tarefas', t.recorrencia.proxima_id) || null; // ficou na lista ao reabrir: é ela
+  const venc = t.recorrencia && !prox ? proximaData(t.recorrencia, recBase(t.recorrencia, t.vencimento, hoje())) : null, idProx = venc ? uid() : null;
+  dbPatch('tarefas', id, {concluida:true, concluida_em: nowISO(), abandonada:false,
+    ...(venc ? {recorrencia: {...t.recorrencia, proxima_id: idProx, proxima_data: venc}} : {})});
+  if (venc) prox = dbUpsert('tarefas', {...t, id: idProx, criado_em: undefined, recorrencia: recRegra(recAntes),
+    concluida:false, concluida_em:null, vencimento: venc,
+    subtarefas: (t.subtarefas||[]).map(s => ({...s, feito:false}))});
   if (window.aoConcluirTarefa) aoConcluirTarefa(t);
   pomoRegistrarConclusao(t);
   toast(prox ? 'Feita! Próxima: '+fmtData(prox.vencimento)+'' : (t.recorrencia ? 'Feita! Fim da série.' : 'Tarefa concluída'), {
     icone:'<i class="fa-solid fa-champagne-glasses" aria-hidden="true"></i>',
-    undo: () => { dbPatch('tarefas', id, {concluida:false, concluida_em:null}); if (prox) dbDelete('tarefas', prox.id); render(); }
+    desfaz: venc ? 'Desfazer reabre a tarefa e tira a próxima da lista.' : '',
+    undo: () => { reabrirTarefa(id); if (abandonada) dbPatch('tarefas', id, {abandonada:true}); render(); }
   });
   if (window.checkConquistas) checkConquistas('tarefa');
   render();
+}
+/* A próxima ocorrência ainda é a cópia que a conclusão criou? Nada editado, comentado, planejado nem escolhido como missão. */
+function proximaIntocada(t, prox) {
+  const chato = v => v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length) ? null
+    : Array.isArray(v) ? v.map(chato) : typeof v === 'object' ? Object.keys(v).sort().map(k => [k, chato(v[k])]) : v; // o jsonb volta do banco com as chaves em outra ordem
+  const igual = (a, b) => JSON.stringify(chato(a)) === JSON.stringify(chato(b));
+  return !prox.concluida && !prox.abandonada && prox.vencimento === t.recorrencia.proxima_data
+    && ['titulo','descricao','prioridade','estimativa_min','projeto_id','area_id','secao_id','meta_id','versao_minima','bloco_id','etiquetas','links','comentarios'].every(c => igual(t[c], prox[c]))
+    && fmtHora(t.hora) === fmtHora(prox.hora) && igual(recRegra(t.recorrencia), recRegra(prox.recorrencia)) && !(prox.recorrencia||{}).data_original
+    && igual((t.subtarefas||[]).map(s => s.texto), (prox.subtarefas||[]).map(s => s.texto)) && !(prox.subtarefas||[]).some(s => s.feito)
+    && !T('blocos').some(b => b.tarefa_id === prox.id) && !T('dias').some(d => d.missao_id === prox.id);
+}
+/* Desfaz a conclusão (círculo, gaveta, missão e Desfazer). A próxima criada por ela sai junto, se ninguém mexeu nela. */
+function reabrirTarefa(id, avisar) {
+  const t = byId('tarefas', id); if (!t || !t.concluida) return;
+  const r = t.recorrencia, prox = r && r.proxima_id ? byId('tarefas', r.proxima_id) : null, sai = !!prox && proximaIntocada(t, prox);
+  const { proxima_id, proxima_data, ...regra } = r || {};
+  dbPatch('tarefas', id, {concluida:false, concluida_em:null, ...(proxima_id && (sai || !prox) ? {recorrencia: regra} : {})});
+  if (sai) dbDelete('tarefas', prox.id);
+  if (prox && (avisar || !sai)) toast(sai ? 'Tarefa reaberta. A próxima, de '+fmtData(proxima_data)+', saiu da lista.'
+    : 'Tarefa reaberta. A próxima'+(prox.vencimento ? ', de '+fmtData(prox.vencimento)+',' : '')+' já foi mexida e continua na lista.', {icone:'<i class="fa-solid fa-rotate-left" aria-hidden="true"></i>', ms:5000});
 }
 
 /* ---- rollover consciente (regras 13 / 3.2) ---- */
@@ -2156,6 +2184,10 @@ function recLerEditor() {
   }
   const ate = ($('#td-rec-ate')||{}).value; if (ate) rec.ate = ate;
   if (($('#td-rec-conc')||{}).checked) rec.apos_conclusao = true;
+  // editar a tarefa não apaga a data da ocorrência nem a ligação com a próxima; adiar para depois da data original vale como a data nova
+  const t = tdT(), r0 = (t && t.recorrencia) || {}, v = ($('#td-venc')||{}).value || '';
+  if (r0.data_original && r0.tipo === tipo && v < r0.data_original) rec.data_original = r0.data_original;
+  for (const k of ['proxima_id', 'proxima_data']) if (r0[k]) rec[k] = r0[k];
   return rec;
 }
 function recPreviaTxt(rec, venc) {
@@ -2180,8 +2212,9 @@ act('td-rec-pular', () => {
   const t = tdT(); if (!t || !t.recorrencia) return;
   const prox = proximaData(t.recorrencia, recBase(t.recorrencia, t.vencimento, hoje()));
   if (!prox) { toast('Esta era a última ocorrência da série.'); return; }
-  const ant = t.vencimento; dbPatch('tarefas', t.id, {vencimento: prox}); closeModal(); render();
-  toast('Ocorrência pulada. Próxima: '+fmtData(prox), {undo: () => { dbPatch('tarefas', t.id, {vencimento: ant}); render(); }});
+  const ant = {vencimento: t.vencimento, recorrencia: t.recorrencia};
+  dbPatch('tarefas', t.id, {vencimento: prox, recorrencia: recRegra(t.recorrencia)}); closeModal(); render();
+  toast('Ocorrência pulada. Próxima: '+fmtData(prox), {undo: () => { dbPatch('tarefas', t.id, ant); render(); }});
 });
 act('td-rec-parar', () => {
   const t = tdT(); if (!t || !t.recorrencia) return;
@@ -2651,9 +2684,6 @@ function diaFeito(h, data) {
   if (h.tipo === 'quantidade') return Number(r.valor) >= Number(h.meta_quantidade || 1);
   return Number(r.valor) > 0;
 }
-/* rotina sem ícone (importada, por exemplo) usa o ícone padrão, e nunca "undefined" ou "null" na tela */
-const ICONE_ROTINA = '<i class="fa-solid fa-repeat" aria-hidden="true"></i>';
-const iconeRotina = h => { const i = h && h.icone ? String(h.icone).trim() : ''; return !i || i === 'undefined' || i === 'null' ? ICONE_ROTINA : i; };
 const habitosAtivos = () => T('habitos').filter(h => h.ativo !== false);
 
 /* streaks (regra 2): diário quebra em dia ativo sem registro (tolerância perdoa 1 a cada 7 dias ativos);
@@ -2696,15 +2726,17 @@ function streakSemanal(h) {
 function habitoStreak(h) { return h.tipo === 'semanal' ? streakSemanal(h) : streakDiario(h); }
 
 /* marcar / desmarcar (manual) — regra 3: fonte_auto nunca manual */
+/* rotina criada fora do formulário pode vir sem ícone: nunca imprimir "null" nem "undefined" */
+const HAB_ICONE = '<i class="fa-solid fa-repeat" aria-hidden="true"></i>', habIcone = h => (h && h.icone) || HAB_ICONE;
 function marcarHabito(h, delta, data) {
   data = data || hoje();
-  if (h.fonte_auto) { toast('Esta rotina é automática — registre '+({treino:'um treino',corrida:'uma corrida',leitura:'páginas lidas'}[h.fonte_auto]||'no módulo')+' e ela marca sozinha.', {icone:'<i class="fa-solid fa-link" aria-hidden="true"></i>'}); return false; }
+  if (h.fonte_auto) { toast('Esta rotina é automática: registre '+({treino:'um treino',corrida:'uma corrida',leitura:'páginas lidas'}[h.fonte_auto]||'no módulo')+' e ela se marca sozinha.', {icone:'<i class="fa-solid fa-link" aria-hidden="true"></i>'}); return false; }
   const reg = regDoDia(h, data);
   if (h.tipo === 'quantidade') {
     const novo = Math.max(0, (reg ? Number(reg.valor) : 0) + (delta === undefined ? 1 : delta));
     if (reg) dbPatch('habito_registros', reg.id, { valor: novo });
     else dbUpsert('habito_registros', { habito_id: h.id, data, valor: novo });
-    if (novo >= Number(h.meta_quantidade || 1)) toast(iconeRotina(h) + ' ' + esc(h.nome) + ': meta do dia batida!', {icone:'<i class="fa-solid fa-bullseye" aria-hidden="true"></i>'});
+    if (novo >= Number(h.meta_quantidade || 1)) toast(habIcone(h) + ' ' + esc(h.nome) + ': meta do dia batida!', {icone:'<i class="fa-solid fa-bullseye" aria-hidden="true"></i>'});
   } else {
     if (reg) dbDelete('habito_registros', reg.id);
     else { dbUpsert('habito_registros', { habito_id: h.id, data, valor: 1 });
@@ -2737,14 +2769,14 @@ function habitoChipsHTML() {
     let extra = '';
     if (h.tipo === 'quantidade') extra = ' ' + fmtNum(reg ? reg.valor : 0) + '/' + fmtNum(h.meta_quantidade||1);
     if (h.tipo === 'semanal') { const s = streakSemanal(h); extra = ' ' + s.estaSemana + '/' + (h.freq_semanal||1) + ' sem.'; }
-    return '<span class="chip'+(feito?' done':'')+'" data-act="hab-marcar" data-id="'+h.id+'">'+iconeRotina(h)+' '+esc(h.nome)+extra+(h.fonte_auto?' <i class="fa-solid fa-link" aria-hidden="true"></i>':'')+'</span>';
+    return '<span class="chip'+(feito?' done':'')+'" data-act="hab-marcar" data-id="'+h.id+'">'+habIcone(h)+' '+esc(h.nome)+extra+(h.fonte_auto?' <i class="fa-solid fa-link" aria-hidden="true"></i>':'')+'</span>';
   }).join('') + '</div>';
 }
 act('hab-marcar', el => {
   const h = byId('habitos', el.dataset.id); if (!h) return;
   if (h.tipo === 'quantidade' && Number(h.meta_quantidade) > 1 && !h.fonte_auto) {
     const reg = regDoDia(h);
-    modal('<div class="bx-h"><div class="h2">'+iconeRotina(h)+' '+esc(h.nome)+'</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
+    modal('<div class="bx-h"><div class="h2">'+habIcone(h)+' '+esc(h.nome)+'</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
       + '<p class="muted small" style="margin-top:0">Hoje: <b>'+fmtNum(reg?reg.valor:0)+'</b> / '+fmtNum(h.meta_quantidade)+' '+esc(h.unidade||'')+'</p>'
       + '<div class="row"><button class="btn big" data-act="hab-qtd" data-id="'+h.id+'" data-d="1">+1</button>'
       + '<button class="btn big" data-act="hab-qtd" data-id="'+h.id+'" data-d="-1">−1</button></div>'
@@ -2779,7 +2811,7 @@ reg('habitos', {
       const s = habitoStreak(h);
       const tipoLabel = h.tipo === 'diario' ? 'diário' : h.tipo === 'semanal' ? (h.freq_semanal||1)+'×/semana' : fmtNum(h.meta_quantidade||1)+' '+esc(h.unidade||'')+'/dia';
       const recomeço = s.atual === 0 && s.recorde > 0;
-      return '<div class="card"><div class="card-h"><span style="font-size:22px">'+iconeRotina(h)+'</span>'
+      return '<div class="card"><div class="card-h"><span style="font-size:22px">'+habIcone(h)+'</span>'
         + '<div style="flex:1"><div class="h2" style="margin:0">'+esc(h.nome)+(h.fonte_auto?' <span class="badge acc">auto <i class="fa-solid fa-link" aria-hidden="true"></i></span>':'')+'</div>'
         + '<div class="tiny muted">'+tipoLabel+' · '+(areaDe(h.area_id)?esc(areaDe(h.area_id).nome):'sem área')+(h.hora?' · '+fmtHora(h.hora):'')+(byId('metas', h.meta_id)?' · <i class="fa-solid fa-bullseye" aria-hidden="true"></i> '+esc(byId('metas', h.meta_id).nome):'')+(h.tolerancia_streak?' · tolerância <i class="fa-solid fa-check" aria-hidden="true"></i>':'')+'</div></div>'
         + '<div class="center"><div style="font-size:17px;font-weight:800">'+(s.atual>0?'<span class="fire"><i class="fa-solid fa-fire" aria-hidden="true"></i></span> '+s.atual:'—')+'</div><div class="tiny muted">recorde '+s.recorde+'</div></div>'
@@ -2788,7 +2820,7 @@ reg('habitos', {
         + heatmapHabito(h) + '</div>';
     }).join('') || '<div class="card"><div class="empty"><span class="em"><i class="fa-solid fa-repeat" aria-hidden="true"></i></span>Crie sua primeira rotina — pequena e fácil de manter.</div></div>';
     if (arquivados.length) html += '<details class="help"><summary><i class="fa-solid fa-box" aria-hidden="true"></i> Arquivados ('+arquivados.length+')</summary><div class="row wrap" style="margin-top:8px">'
-      + arquivados.map(h => '<span class="chip" data-act="hab-edit" data-id="'+h.id+'">'+iconeRotina(h)+' '+esc(h.nome)+'</span>').join('') + '</div></details>';
+      + arquivados.map(h => '<span class="chip" data-act="hab-edit" data-id="'+h.id+'">'+habIcone(h)+' '+esc(h.nome)+'</span>').join('') + '</div></details>';
     return html;
   }
 });
@@ -2808,14 +2840,14 @@ const habFields = metaAtual => [
   {k:'tolerancia_streak', t:'chk', l:'Tolerância no streak', dica:'perdoa 1 falha a cada 7 dias ativos'}
 ];
 function diasAtivosChips(sel) {
-  return '<div class="field"><label id="hab-dias-l">Dias ativos</label><div class="row wrap" id="hab-dias" role="group" aria-labelledby="hab-dias-l">'
+  return '<div class="field"><label>Dias ativos</label><div class="row wrap" id="hab-dias">'
     + DIAS_SEM.map((d,i) => '<span class="chip mini'+((sel||[0,1,2,3,4,5,6]).includes(i)?' sel':'')+'" data-act="td-rec-dia" data-d="'+i+'">'+d+'</span>').join('') + '</div></div>';
 }
 /* os chips de dias somem com o modal: precisam ser lidos na validação, antes de ele fechar */
 function validarRotina(v) {
   if (v.duracao_min != null) { v.duracao_min = Math.round(v.duracao_min); if (v.duracao_min < 1) return 'A duração precisa ser de pelo menos 1 minuto.'; }
   v.dias_ativos = $$('#hab-dias .chip.sel').map(c => Number(c.dataset.d)); if (!v.dias_ativos.length) v.dias_ativos = [0,1,2,3,4,5,6];
-  v.fonte_auto = v.fonte_auto || null; v.icone = iconeRotina(v);
+  v.fonte_auto = v.fonte_auto || null; v.icone = v.icone || HAB_ICONE;
   return '';
 }
 function novaRotina(vals) { // vals: o que já vem preenchido (meta e área, quando nasce de uma meta)
@@ -3457,7 +3489,7 @@ act('plan-concluir', () => {
   const ordem = tarefas.slice(0, cut).map(t => t.id);   // só o que coube no limite entra no plano
   // só agora as atrasadas escolhidas viram tarefas de hoje: cancelar no meio não mexe em nada
   let repro = 0;
-  for (const t of tarefas) if (A.sel.has(t.id) && t.vencimento !== spHoje()) { dbPatch('tarefas', t.id, { vencimento: spHoje() }); repro++; }
+  for (const t of tarefas) if (A.sel.has(t.id) && t.vencimento !== spHoje()) { dbPatch('tarefas', t.id, recMover(t, spHoje())); repro++; }
   salvarPlanoDia([...P.sel], ordem);
   MissaoUI.aplicarPlano();
   dbUpsert('dias', { data: spHoje(), ...(diaRow(spHoje())||{}), planejado: true });
@@ -3468,7 +3500,7 @@ act('plan-concluir', () => {
 /* enviar uma tarefa (de hoje-fora-do-plano, atrasada ou da semana) ao plano do dia — nunca bloqueia, só avisa se estourar 8h */
 act('plan-add', el => {
   const t = byId('tarefas', el.dataset.id); if (!t) return;
-  if (t.vencimento !== spHoje()) dbPatch('tarefas', t.id, { vencimento: spHoje() });
+  if (t.vencimento !== spHoje()) dbPatch('tarefas', t.id, recMover(t, spHoje()));
   const p = planoDia();
   const projs = p && Array.isArray(p.projetos) ? p.projetos.slice() : [];
   const pk = t.projeto_id || '__none__'; if (!projs.includes(pk)) projs.push(pk);
@@ -6520,7 +6552,7 @@ reg('revisao', {
       const streaks = habitosAtivos().map(h => ({ h, s: habitoStreak(h) })).filter(x => x.s.atual > 0).sort((a, b) => b.s.atual - a.s.atual).slice(0, 5);
       const emRisco = T('metas').filter(metaAtiva).map(m => ({ m, p: metaProgresso(m) })).filter(x => x.p.status === 'risco' || x.p.status === 'vencida');
       html += '<div class="card"><div class="h2">2/4 · Streaks vivos <i class="fa-solid fa-fire" aria-hidden="true"></i></div>'
-        + (streaks.length ? '<div class="row wrap">'+streaks.map(x => '<span class="chip">'+iconeRotina(x.h)+' '+esc(x.h.nome)+' <b>'+x.s.atual+(x.h.tipo==='semanal'?'sem':'d')+'</b></span>').join('')+'</div>'
+        + (streaks.length ? '<div class="row wrap">'+streaks.map(x => '<span class="chip">'+habIcone(x.h)+' '+esc(x.h.nome)+' <b>'+x.s.atual+(x.h.tipo==='semanal'?'sem':'d')+'</b></span>').join('')+'</div>'
           : '<span class="muted small">Nenhum streak ativo — recomeçar também é constância.</span>') + '</div>'
         + '<div class="card"><div class="h2">Metas pedindo atenção <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i></div>'
         + (emRisco.length ? emRisco.map(x => metaCardHTML(x.m)).join('') : '<span class="muted small">Nenhuma meta em risco. <i class="fa-solid fa-hands-clapping" aria-hidden="true"></i></span>') + '</div>'

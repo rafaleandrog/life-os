@@ -236,7 +236,10 @@ async function trimestre() {
   ok(await p.$eval('[data-act=fs-tri-escolher][data-id=b27]', e => e.disabled) && /3 de 3 escolhidas/.test(await txt(p)), 'no máximo 3 metas-chave');
   await p.fill('#fs-frase', 'Menos frentes, mais entrega'); await confere(p, 'trimestre 3 próximo');
   await toque(p, '[data-act=fs-tri-concluir]'); await p.waitForTimeout(250);
-  const g = await p.evaluate(() => ({ m: Object.fromEntries(T('metas').map(m => [m.id, m])), r: T('revisoes').filter(r => r.tipo === 'trimestral'), l: getCfg('metas_para_revisao'), t: getCfg('temporadas'), k: MetasCalc.metasChave(T('metas'), '2027-01-10').map(m => m.id).sort().join(), k4: MetasCalc.metasChave(T('metas'), '2027-11-10').length }));
+  const vale = () => p.evaluate(() => ({ st: ['km', 'fora', 'f27'].map(i => byId('metas', i).status).join(), k: MetasCalc.metasChave(T('metas'), '2027-01-10').length, ano: byId('metas', 'sn').ano }));
+  ok(JSON.stringify(await vale()) === '{"st":"ativa,ativa,fila","k":0,"ano":2026}', 'em dezembro nada muda nas metas: fica agendado para 01/01/2027');
+  await p.evaluate(() => { window.metasEm2027 = () => { const v = fsAgendas()[0], q = new Map(fsAgendaCalc(T('metas'), v).patches.map(x => [x.id, x.patch])); return T('metas').map(m => ({ ...m, ...q.get(m.id) })); }; }); // as metas como ficarão na virada (a virada de verdade está em revisao.test.js)
+  const g = await p.evaluate(() => ({ m: Object.fromEntries(metasEm2027().map(m => [m.id, m])), r: T('revisoes').filter(r => r.tipo === 'trimestral'), l: getCfg('metas_para_revisao'), t: getCfg('temporadas'), k: MetasCalc.metasChave(metasEm2027(), '2027-01-10').map(m => m.id).sort().join(), k4: MetasCalc.metasChave(metasEm2027(), '2027-11-10').length }));
   ok(g.m.km.status === 'batida' && g.m.km.concluida === true && g.m.fora.status === 'encerrada' && g.m.fora.concluida === false && g.m.sn.status === 'ativa' && g.m.liv.status === 'ativa', 'decisões gravadas, com concluida igual a batida');
   ok(g.k === 'a27,f27,sn' && g.m.sn.ano === 2027 && g.m.sn.prazo === '2027-12-31' && g.m.f27.status === 'ativa' && g.k4 === 0, 'metas-chave do 1º trimestre de 2027, sem herdar as marcas do ano velho');
   const pv = await p.evaluate(() => T('tarefas').filter(t => t.titulo === 'Pesquisar vistos'));
@@ -249,7 +252,7 @@ async function trimestre() {
   await toque(p, '[data-r="revisao/trimestre/2026-4"]'); ok(/já foi revisado/.test(await txt(p)) && await p.inputValue('#fs-tq0') === 'Resposta 1', 'refazer traz as respostas'); await p.fill('#fs-tq0', 'Mudei de ideia');
   await passo(p, 2); ok(await p.$eval('[data-act=fs-tri-decidir][data-id=km][data-v=batida]', e => e.getAttribute('aria-pressed')) === 'true', 'refazer mostra as decisões'); await dec('fora', 'manter');
   await passo(p, 3); ok(/3 de 3 escolhidas/.test(await txt(p)), 'refazer traz as metas escolhidas'); await toque(p, '[data-act=fs-tri-escolher][data-id=f27]'); await toque(p, '[data-act=fs-tri-escolher][data-id=b27]'); await toque(p, '[data-act=fs-tri-concluir]'); await p.waitForTimeout(200);
-  const g2 = await p.evaluate(() => ({ r: T('revisoes').filter(r => r.tipo === 'trimestral'), fora: byId('metas', 'fora').status, f27: byId('metas', 'f27'), k: MetasCalc.metasChave(T('metas'), '2027-01-10').map(m => m.id).sort().join() }));
+  const g2 = await p.evaluate(() => ({ r: T('revisoes').filter(r => r.tipo === 'trimestral'), fora: metasEm2027().find(m => m.id === 'fora').status, f27: metasEm2027().find(m => m.id === 'f27'), k: MetasCalc.metasChave(metasEm2027(), '2027-01-10').map(m => m.id).sort().join() }));
   ok(g2.r.length === 1 && g2.r[0].id === g.r[0].id && g2.r[0].respostas.q1 === 'Mudei de ideia' && g2.fora === 'ativa' && g2.k === 'a27,b27,sn' && g2.f27.status === 'fila' && !g2.f27.trimestres_chave.length, 'refazer substitui, sem duplicar; a que veio da fila volta para ela');
   ok(await p.evaluate(() => T('tarefas').filter(t => t.titulo === 'Pesquisar vistos').length) === 1, 'refazer não duplica o próximo passo');
   await ir(p, 'revisao/trimestre'); await passo(p, 3); await toque(p, '[data-act=fs-tri-escolher][data-id=b27]'); await toque(p, '[data-act=fs-tri-escolher][data-id=f27]');

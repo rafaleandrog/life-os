@@ -19,7 +19,23 @@ function mtAplicar(lista, msg) {
     dbPatch(x.t, x.id, x.patch);
   }
   mtRedesenhar();
-  if (msg) toast(msg, { icone: mtIco('circle-check'), ms: 8000, undo: () => { for (const a of antes) dbPatch(a.t, a.id, a.patch); mtRedesenhar(); } });
+  if (msg) toast(msg, { icone: mtIco('circle-check'), ms: 8000, desfaz: antes.length > 1 ? 'Desfazer devolve os ' + antes.length + ' itens como estavam.' : '',
+    undo: () => { mtDevolver(antes.filter(a => a.t === 'metas').map(a => a.id), () => { for (const a of antes) dbPatch(a.t, a.id, a.patch); }); mtRedesenhar(); } });
+}
+/* Desfazer que devolve metas: entre a mudança e o Desfazer outra pode ter ocupado a vaga. A meta volta, mas sem o
+   trimestre que já tem 3, e a tela avisa. ids: as metas devolvidas; devolver: o que as põe de volta. */
+const mtChaveEm = id => { const m = byId('metas', id); return m && metaAtiva(m) ? (m.trimestres_chave || []).map(Number).filter(t => MetasCalc.anoDaMeta(m)).map(t => MetasCalc.anoDaMeta(m) + '-' + t) : []; };
+const mtChaves = k => { const [a, t] = k.split('-').map(Number); return MetasCalc.metasChave(T('metas'), MetasCalc.limitesTrimestre(a, t).ini); };
+function mtDevolver(ids, devolver) {
+  const tinha = new Map(ids.map(id => [id, mtChaveEm(id)])), perdeu = [];
+  devolver();
+  for (const id of ids) {
+    const cheios = mtChaveEm(id).filter(k => !tinha.get(id).includes(k) && mtChaves(k).length > 3); if (!cheios.length) continue;
+    const m = byId('metas', id), ts = cheios.map(k => Number(k.split('-')[1]));
+    dbPatch('metas', id, { trimestres_chave: m.trimestres_chave.filter(t => !ts.includes(Number(t))) });
+    perdeu.push('"' + esc(m.nome) + '" voltou sem o ' + ts.map(t => t + 'º').join(' e o ') + ' trimestre, que já tem 3 metas-chave.');
+  }
+  if (perdeu.length) mtAviso(perdeu.join(' '));
 }
 
 /* ---------- o que está ligado ---------- */
@@ -145,8 +161,8 @@ act('mt-nova-tarefa', el => {
   const m = byId('metas', el.dataset.id), p = byId('projetos', el.dataset.proj); if (!m) return; closeModal();
   modal('<div class="bx-h"><div class="h2">' + mtIco('circle-check') + ' Nova tarefa</div><button class="iconbtn" data-act="m-close" aria-label="Fechar">' + mtIco('xmark') + '</button></div>'
     + '<p class="muted small" style="margin-top:0">Meta: <b>' + esc(m.nome) + '</b>' + (p ? '<br>Projeto: <b>' + esc(p.nome) + '</b>' : '') + '</p>'
-    + quickAddHTML(p ? { projeto_id: p.id, ph: 'ex.: Pedir orçamento hoje 14h d30 !missao' } : { meta_id: m.id, area_id: m.area_id, ph: 'ex.: Marcar consulta hoje 9h d30 !missao' })
-    + '<p class="tiny muted" style="margin:10px 2px 0">Enter cria e deixa pronto para a próxima.</p>'
+    + quickAddHTML(p ? { projeto_id: p.id, ph: 'ex.: Pedir orçamento hoje d30 !missao' } : { meta_id: m.id, area_id: m.area_id, ph: 'ex.: Marcar consulta hoje 9h d30 !missao' })
+    + '<p class="tiny muted" style="margin:10px 2px 0">Enter cria e deixa pronto para a próxima. <b>!missao</b> faz dela a missão de hoje; <b>&gt;nome da meta</b> liga a outra meta; <b>d30</b> é a duração em minutos.</p>'
     + '<div class="bx-foot"><button class="btn ghost" data-act="m-close">Fechar</button><button class="btn primary" data-act="qa-sub-modal">Criar tarefa</button></div>',
     { onMount: ov => setTimeout(() => { const i = ov.querySelector('.qa-inp'); if (i) i.focus(); }, 80) });
 });
@@ -267,8 +283,8 @@ function metaModal(m, pre) { // m: editar; pre: valores iniciais de uma meta nov
     + campo('mt-fator', 'Fator de conversão', num('mt-fator', v.fator_conversao ?? 1)) + '</div>'
     + '<div class="field" id="mt-vinc-id-box" style="' + (vo.length ? '' : 'display:none') + '"><label for="mt-vinc-id">Qual?</label><select class="select" id="mt-vinc-id">' + mtOptHTML(vo, v.vinculo_id) + '</select></div></div>'
     + '<div class="frow">' + campo('mt-prazo', 'Prazo' + (m && !m.prazo ? '' : ' *'), '<input class="input" type="date" id="mt-prazo" data-chg="mt-prazo-chg" value="' + esc(v.prazo || '') + '">')
-    + campo('mt-ano', 'Ano', '<input class="input" type="number" inputmode="numeric" step="1" id="mt-ano" value="' + esc(v.ano || '') + '">') + '</div>'
-    + '<div class="field"><label>Meta-chave nos trimestres</label><div class="mt-tris" id="mt-tris">' + mtTrisHTML(v.trimestres_chave) + '</div><span class="tiny muted">No máximo 3 metas-chave por trimestre.</span></div>'
+    + campo('mt-ano', 'Ano', '<input class="input" type="number" inputmode="numeric" step="1" id="mt-ano" data-chg="mt-ano-chg" value="' + esc(v.ano || '') + '">') + '</div>'
+    + '<div class="field" role="group" aria-labelledby="mt-tris-l"><span class="lb" id="mt-tris-l">Meta-chave nos trimestres</span><div class="mt-tris" id="mt-tris" data-ano="' + (m ? MetasCalc.anoDaMeta(m) || '' : '') + '">' + mtTrisHTML(v.trimestres_chave) + '</div><span class="tiny muted" id="mt-tris-av" role="status">No máximo 3 metas-chave por trimestre.</span></div>'
     + campo('mt-mentor', 'Mentor', '<input class="input" id="mt-mentor" value="' + esc(v.mentor || '') + '" placeholder="quem ajuda ou serve de referência">')
     + campo('mt-st', 'Situação', '<select class="select" id="mt-st">' + mtOptHTML([{ v: 'ativa', t: 'Ativa' }, { v: 'fila', t: 'Na fila' }, { v: 'encerrada', t: 'Encerrada' }], st === 'batida' ? 'ativa' : st) + '</select>')
     + (m ? '<label class="checkline"><input type="checkbox" id="mt-conc"' + (st === 'batida' ? ' checked' : '') + '> marcar como batida</label>' : '')
@@ -280,7 +296,16 @@ const mtTrisHTML = sel => [1, 2, 3, 4].map(n => { const on = (sel || []).map(Num
 const mtLerTris = caixa => [...caixa.querySelectorAll('.chip.sel')].map(c => Number(c.dataset.n));
 act('mt-tri', el => el.setAttribute('aria-pressed', el.classList.toggle('sel')));
 act('mt-tipo-chg', el => { $('#mt-num').style.display = el.value === 'sim_nao' ? 'none' : ''; });
-act('mt-prazo-chg', el => { if (/^\d{4}-/.test(el.value)) $('#mt-ano').value = anoDe(el.value); });
+act('mt-prazo-chg', el => { if (/^\d{4}-/.test(el.value)) $('#mt-ano').value = anoDe(el.value); mtConferirAno(); });
+/* as marcas de meta-chave são do ano da meta: em outro ano valeriam em trimestres que ninguém escolheu */
+function mtConferirAno() {
+  const c = $('#mt-tris'), de = Number(c.dataset.ano), ano = Math.round(Number($('#mt-ano').value)) || anoDe($('#mt-prazo').value || '') || 0;
+  if (!de || !(ano >= 2000 && ano <= 2100) || ano === de) return '';
+  const tinha = mtLerTris(c); c.dataset.ano = ano; if (!tinha.length) return '';
+  c.innerHTML = mtTrisHTML([]);
+  return $('#mt-tris-av').textContent = 'O ano mudou de ' + de + ' para ' + ano + ': ' + (tinha.length === 1 ? 'o trimestre marcado saiu' : 'os trimestres marcados saíram') + '. Marque os de ' + ano + ', se for o caso.';
+}
+act('mt-ano-chg', () => mtConferirAno());
 act('mt-obj-chg', el => {
   const o = byId('objetivos', el.value), a = $('#mt-area');
   if (o && o.area_id && ![...a.options].some(x => x.value === o.area_id)) a.add(new Option(areaNome(o.area_id), o.area_id));
@@ -322,15 +347,16 @@ function mtLerForm(ant) {
 }
 act('meta-save', el => {
   const ant = el.dataset.id ? byId('metas', el.dataset.id) : null, stAnt = ant ? MetasCalc.statusDe(ant) : null;
-  const v = mtLerForm(ant); if (typeof v === 'string') { mtAviso(v); return; }
+  const saiuTri = mtConferirAno(), v = mtLerForm(ant); if (typeof v === 'string') { mtAviso(v); return; }
   // ativar pede algo ligado. Quem já estava ativa, ou só teve o "batida" desmarcado, não é rebaixada em silêncio
   const semNada = v.status === 'ativa' && stAnt !== 'ativa' && stAnt !== 'batida' && !fsTemLigacao({ id: ant ? ant.id : '', ...v });
   if (semNada) v.status = 'fila';
   v.concluida = v.status === 'batida';
+  const antes = ant && { ...ant }, mudouAno = !!ant && MetasCalc.anoDaMeta(ant) !== v.ano && (ant.trimestres_chave || []).length > 0;
   mtVagaChave({ ...ant, ...v }, saem => {
     closeModal();
     const porque = semNada ? 'Meta salva na fila. ' + mtSemVinculoTxt : '';
-    if (ant) { mtAplicar(saem.concat({ t: 'metas', id: ant.id, patch: v }), saem.length || semNada ? (porque || 'Meta salva.') + mtSaiuTxt(saem) : ''); return; }
+    if (ant) { mtAplicar(saem.concat({ t: 'metas', id: ant.id, patch: v }), saem.length || semNada || mudouAno ? (porque || 'Meta salva.') + (mudouAno ? ' ' + (saiuTri || 'As marcas de ' + MetasCalc.anoDaMeta(antes) + ' não valem para ' + v.ano + '.') : '') + mtSaiuTxt(saem) : ''); return; }
     const novo = dbUpsert('metas', { valor_atual: 0, ...v });
     mtAplicar(saem, saem.length ? 'Meta salva.' + mtSaiuTxt(saem) : '');
     if (semNada) toast(porque, { icone: mtIco('hourglass-start'), ms: 8000 });
@@ -359,8 +385,8 @@ act('meta-del', el => {
   regs.forEach(r => dbDelete('meta_registros', r.id));
   dbDelete('metas', m.id); closeModal(true);
   if (location.hash.includes('metas/ver/' + m.id)) nav('metas'); else render();
-  toast('Meta excluída.' + (presos.length ? ' ' + mtN(presos.length, 'item ligado continua', 'itens ligados continuam') + ', sem meta.' : ''), { ms: 8000, undo: () => {
-    dbUpsert('metas', m); regs.forEach(r => dbUpsert('meta_registros', r));
+  toast('Meta excluída.' + (presos.length ? ' ' + mtN(presos.length, 'item ligado continua', 'itens ligados continuam') + ', sem meta.' : ''), { ms: 8000, desfaz: 'Desfazer traz a meta' + (regs.length ? ', os registros' : '') + (presos.length ? ' e as ligações' : '') + ' de volta.', undo: () => {
+    mtDevolver([m.id], () => dbUpsert('metas', m)); regs.forEach(r => dbUpsert('meta_registros', r));
     presos.forEach(([t, id]) => { const x = byId(t, id); if (x && !x.meta_id) dbPatch(t, id, { meta_id: m.id }); }); // religada a outra nesse meio-tempo: fica como está
     render();
   } });
@@ -434,6 +460,19 @@ function mtPasso(antes, titulo, depois, sub) {
   return '<div class="mt-passo"><button class="iconbtn" data-act="nav" data-r="' + antes + '" aria-label="Anterior">' + ICO.chevL + '</button><div><b>' + titulo + '</b>' + (sub ? '<small>' + sub + '</small>' : '') + '</div>'
     + '<button class="iconbtn" data-act="nav" data-r="' + depois + '" aria-label="Próximo">' + ICO.chevR + '</button></div>';
 }
+/* dois aparelhos podem ter escolhido metas diferentes sem se ver: a pessoa decide qual sai */
+function mtExcessoHTML(ano, tri) {
+  const ks = [...new Set(T('metas').flatMap(m => mtChaveEm(m.id)))].filter(k => mtChaves(k).length > 3 && (k === ano + '-' + tri || k >= anoDe(spHoje()) + '-' + MetasCalc.trimestreDe(spHoje()))).sort();
+  return ks.map(k => '<div class="banner warn mt-exc" role="status">' + mtIco('triangle-exclamation') + '<span class="bn-t">O ' + k.slice(5) + 'º trimestre de ' + k.slice(0, 4) + ' está com ' + mtChaves(k).length + ' metas-chave. O limite é 3.</span><button type="button" class="btn small" data-act="mt-excesso" data-k="' + k + '">Escolher qual sai</button></div>').join('');
+}
+act('mt-excesso', el => {
+  const k = el.dataset.k, tri = Number(k.slice(5)), ms = mtChaves(k); if (ms.length <= 3) { mtRedesenhar(); return; }
+  modal('<div class="bx-h"><div class="h2">Qual meta sai do ' + tri + 'º trimestre?</div><button class="iconbtn" data-act="m-close" aria-label="Fechar">' + mtIco('xmark') + '</button></div>'
+    + '<p class="muted">São ' + ms.length + ' metas-chave e o limite é 3. A que sair continua ativa.</p>'
+    + '<div class="mt-esc">' + ms.map(x => '<button type="button" class="btn" data-sai="' + x.id + '">' + mtIco('arrow-right-from-bracket') + ' <span>' + esc(x.nome) + '</span></button>').join('') + '</div>',
+    { onMount: ov => ov.addEventListener('click', e => { const b = e.target.closest('[data-sai]'); if (!b) return; closeModal();
+      const m = byId('metas', b.dataset.sai); if (m) mtAplicar([{ t: 'metas', id: m.id, patch: { trimestres_chave: (m.trimestres_chave || []).filter(t => Number(t) !== tri) } }], '"' + esc(m.nome) + '" saiu das metas-chave.'); }) });
+});
 const mtGrupo = (ms, icone, rotulo) => ms.length ? '<details class="help"><summary>' + mtIco(icone) + ' ' + rotulo + ' (' + ms.length + ')</summary>' + ms.map(mtCartao).join('') + '</details>' : '';
 function mtCartao(m) { // cartão comum + Ativar para quem está na fila
   return metaCardHTML(m, MetasCalc.statusDe(m) === 'fila' ? '<button class="btn small" data-act="mt-status" data-st="ativa" data-id="' + m.id + '" style="margin:8px 0 0 8px">' + mtIco('play') + ' Ativar</button>' : '');
@@ -447,6 +486,7 @@ function mtTrimestreHTML(params) {
   const com = st => T('metas').filter(m => MetasCalc.statusDe(m) === st);
   return mtCabecalho('tri', ano) + mtPasso(rota(ano, tri - 1), tri + 'º trimestre de ' + ano, rota(ano, tri + 1), fmtDM(lim.ini) + ' a ' + fmtDM(lim.fim) + (atual ? ' · semana ' + MetasCalc.semanaDoTrimestre(h) : ''))
     + mtFraseHTML(ano, tri)
+    + mtExcessoHTML(ano, tri) + ((atual ? fsAgendas() : fsAgendas().filter(v => v.ano === ano && v.tri === tri)).filter(v => v.ini > h).map(fsAgendaHTML).join(''))
     + '<h2 class="mt-h">Metas-chave <span>' + chave.length + ' de 3</span></h2>'
     + chave.map(m => { const e = atual ? esforcoMeta(m.id) : null; return metaCardHTML(m, e && e.previstas ? '<p class="mt-esf">Esta semana: <b>' + e.feitas + ' de ' + e.previstas + '</b> ações</p>' : ''); }).join('')
     + (chave.length < 3 ? '<button class="btn mt-vaga" data-act="mt-chave-escolher" data-ano="' + ano + '" data-tri="' + tri + '">' + mtIco('star') + ' Escolher meta-chave</button>' : '')

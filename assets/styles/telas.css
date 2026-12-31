@@ -543,3 +543,12 @@ button>.fa-solid:only-child,.iconbtn>.fa-solid,.tb .fa-solid{margin-right:0}
 .pj-ac{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 10px}
 .pg-h+.bn-b,.pg-h+.hj-plan{margin-top:8px}
 .tar-vistas .chip{flex:none} /* as vistas rolam de lado; sem isto os rótulos se sobrepõem */
+
+/* metas agendadas para o trimestre novo, excesso de metas-chave e mudança de prazo nos focos */
+.fs-ag{margin-bottom:14px}
+.fs-ag .btn{margin-top:10px}
+.fs-ag small i,.fs-muda i{width:16px;text-align:center}
+.mt-exc{flex-wrap:wrap}
+.mt-exc .bn-t{flex:1 1 180px}
+.mt-exc .btn{min-height:44px;color:var(--txt)}
+.fs-tx small.fs-muda{color:var(--warn)}

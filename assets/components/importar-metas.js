@@ -634,12 +634,12 @@
     if (p.nada) { gravar(p); E = null; closeModal(true); toast('Nada mudou: o app já está igual ao arquivo.'); return; }
     const desfazer = gravar(p), feitos = p.ops.filter(o => o.rotulo !== null).length; E = null;
     closeModal(true); render(); if (avisoAnterior) avisoAnterior.remove();
-    toast('Metas de ' + p.ano + ' importadas (' + feitos + (feitos === 1 ? ' item).' : ' itens).'), { icone: ic('fa-circle-check'), ms: 30000, undo: () => { desfazer(); render(); toast('Importação desfeita.'); } });
+    toast('Metas de ' + p.ano + ' importadas (' + feitos + (feitos === 1 ? ' item).' : ' itens).'), { icone: ic('fa-circle-check'), ms: 30000, desfaz: 'Desfazer tira o que foi criado e devolve o que foi alterado.', undo: () => { desfazer(); render(); toast('Importação desfeita.'); } });
     avisoAnterior = $('#toasts').lastElementChild;
   });
 
   /* mesmos padrões dos formulários do app para o campo de ícone */
-  const iconePadrao = { projetos: () => (projFields.find(f => f.k === 'icone') || {}).def, habitos: () => ICONE_ROTINA };
+  const iconePadrao = { projetos: () => '<i class="fa-solid fa-folder" aria-hidden="true"></i>', habitos: () => HAB_ICONE };
   /* grava o plano e devolve a função que desfaz tudo */
   function gravar(p) {
     const volta = [];
@@ -655,13 +655,14 @@
     // o que ainda não saiu da fila não precisa sair: enviado depois de apagado o pai, seria recusado
     const limparFila = fila => fila.map(it => it.op === 'up' && it.rows ? Object.assign(it, { rows: it.rows.filter(r => !ehNova(it.t, r[TABLES[it.t]])) }) : it).filter(it => it.op !== 'up' || !it.rows || it.rows.length);
     S.queue = limparFila(S.queue); saveQueue();
-    for (const v of volta.slice().reverse()) {
+    const devolver = () => { for (const v of volta.slice().reverse()) {
       if (v.nova) { dbDelete(v.t, v.id); continue; }
       const r = byId(v.t, v.id); if (!r) continue;
       const some = Object.keys(v.antes).filter(c => v.antes[c] === undefined);
       some.forEach(c => { delete r[c]; }); // campo que a linha não tinha volta a não ter
       dbPatch(v.t, v.id, Object.fromEntries(Object.entries(v.antes).filter(([c]) => !some.includes(c))));
-    }
+    } };
+    mtDevolver(volta.filter(v => v.t === 'metas' && !v.nova).map(v => v.id), devolver); // no máximo 3 metas-chave também ao desfazer
     // desfeito com um envio no ar: a linha que sobrou desse envio pode ter ido para a lista de recusados
     if (S.flushing) esperarEnvio().then(() => { S.deadQueue = limparFila(S.deadQueue); saveDead(); atualizarSyncUI(); });
   }

@@ -326,11 +326,12 @@ document.addEventListener('keydown', e => {
    FECHAR O MODAL — não sair da tela nem do app. Cada modal empilha uma entrada
    de histórico; o Voltar consome essa entrada e o popstate fecha o modal. Quando
    o modal é fechado pela interface (✕ / toque fora), desfazemos as entradas que
-   empilhamos com history.go, e _pulaPop ignora os popstate que nós mesmos
-   provocamos — senão o app navegaria para trás sem o usuário ter pedido. */
+   empilhamos com history.go. Cada entrada guarda a sua profundidade em history.state:
+   no popstate é ela que diz quantos modais devem ficar abertos, venha ele do Voltar
+   ou do nosso history.go. */
 const _modals = [];
 let _histReal = 0;       // entradas de histórico que empilhamos para os modais
-let _pulaPop = 0;        // popstate(s) provocados por nós, a ignorar
+let _indo = null;        // history.go nosso ainda no ar: até ele chegar, nada é empilhado
 let _sincAgendada = false;
 /* Reconcilia "entradas empilhadas" com "modais abertos", SEMPRE de forma diferida.
    O diferimento é essencial: várias ações fazem closeModal() e logo em seguida
@@ -339,14 +340,15 @@ let _sincAgendada = false;
    history.go assíncrono do fechamento cancelaria a entrada recém-empilhada. */
 function _sincHist() {
   _sincAgendada = false;
-  if (_pulaPop > 0) return; // um history.go ainda não chegou: empilhar agora perderia a entrada; o popstate dele reconcilia
+  if (_indo) return; // go() é assíncrono: empilhar agora faria ele desfazer a entrada nova. O popstate dele chama de novo
   const alvo = _modals.length;
   if (_histReal < alvo) {
     for (let i = _histReal; i < alvo; i++) { try { history.pushState({ lifeosModal: i + 1 }, ''); } catch (_) {} }
     _histReal = alvo;
   } else if (_histReal > alvo) {
-    const d = _histReal - alvo; _histReal = alvo; _pulaPop++; // go(-2) volta duas entradas, mas dispara um popstate só
-    try { history.go(-d); } catch (_) { _pulaPop--; }
+    const d = _histReal - alvo; _histReal = alvo; // go(-2) volta duas entradas, mas dispara um popstate só
+    _indo = setTimeout(() => { _indo = null; _agendarSincHist(); }, 1000); // se o popstate não vier, não trava
+    try { history.go(-d); } catch (_) { clearTimeout(_indo); _indo = null; }
   }
 }
 function _agendarSincHist() { if (!_sincAgendada) { _sincAgendada = true; Promise.resolve().then(_sincHist); } }
@@ -370,10 +372,12 @@ function closeModal(all) {
 /* Voltar do Android (tecla ou gesto): com modal aberto, fecha o modal em vez de
    sair da tela ou do app; sem modal, é navegação de rota normal. */
 window.addEventListener('popstate', () => {
-  if (_pulaPop > 0) { _pulaPop--; _agendarSincHist(); return; }          // veio do nosso próprio history.go
+  const prof = Number((history.state || {}).lifeosModal) || 0;
+  if (_indo) { clearTimeout(_indo); _indo = null; _histReal = Math.min(prof, _histReal); _agendarSincHist(); return; } // chegou o nosso go
   if (!_modals.length) return;
-  _histReal = Math.max(0, _histReal - 1);            // o Voltar já consumiu a entrada
-  const m = _modals.pop(); m.el.remove(); if (m.onClose) m.onClose();
+  _histReal = Math.min(prof, _modals.length);        // o Voltar já consumiu a entrada
+  for (let n = _modals.length - prof; n > 0; n--) { const m = _modals.pop(); m.el.remove(); if (m.onClose) m.onClose(); }
+  _agendarSincHist();                                // fechar um pode ter aberto outro
 });
 function confirmBox(msg, onYes, o={}) {
   modal('<div class="bx-h"><div class="h2">'+esc(o.titulo||'Confirmar')+'</div></div><p class="muted">'+msg+'</p>'
@@ -383,12 +387,27 @@ function confirmBox(msg, onYes, o={}) {
 }
 act('m-close', () => closeModal());
 
-/* ============ TOASTS + UNDO ============ */
+/* O botão de relatar erro é fixo: some enquanto há um botão ou campo da tela embaixo dele e volta ao rolar */
+let _fabQuadro = 0;
+function conferirFab() {
+  if (_fabQuadro) return;
+  _fabQuadro = requestAnimationFrame(() => { _fabQuadro = 0;
+    const f = document.getElementById('feedback-fab'), m = document.getElementById('main'); if (!f || !m) return;
+    const r = f.getBoundingClientRect(), xs = [r.left + 2, (r.left + r.right) / 2, r.right - 2], ys = [r.top + 2, (r.top + r.bottom) / 2, r.bottom - 2];
+    f.classList.toggle('sobre', xs.some(x => ys.some(y => document.elementsFromPoint(x, y).some(e => { const b = e.closest('button,input,select,textarea,a[href]'); return b && m.contains(b); }))));
+  });
+}
+document.addEventListener('scroll', conferirFab, { capture: true, passive: true });
+window.addEventListener('resize', conferirFab);
+document.addEventListener('DOMContentLoaded', () => { const m = document.getElementById('main'); if (m) new MutationObserver(conferirFab).observe(m, { childList: true, subtree: true }); conferirFab(); });
+
+/* ============ TOASTS + UNDO ============
+   o.desfaz: uma frase dizendo o que o Desfazer devolve, quando não é óbvio pela mensagem */
 function toast(msg, o={}) {
   const t = document.createElement('div');
   t.className = 'toast';
-  t.innerHTML = (o.icone ? '<span style="font-size:17px">'+o.icone+'</span>' : '') + '<span>'+msg+'</span>'
-    + (o.undo ? '<button>Desfazer</button>' : '');
+  t.innerHTML = (o.icone ? '<span style="font-size:17px">'+o.icone+'</span>' : '') + '<span>'+msg+(o.undo && o.desfaz ? '<small>'+o.desfaz+'</small>' : '')+'</span>'
+    + (o.undo ? '<button type="button">Desfazer</button>' : '');
   if (o.undo) t.querySelector('button').onclick = () => { o.undo(); t.remove(); };
   $('#toasts').appendChild(t);
   setTimeout(() => { t.style.transition = 'opacity .3s'; t.style.opacity = '0'; setTimeout(() => t.remove(), 320); }, o.ms || 3800);
