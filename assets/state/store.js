@@ -161,6 +161,21 @@ const saveCfg = () => localStorage.setItem(LSK.cfg, JSON.stringify(CFG));
 const T = t => S.data[t] || [];
 const byId = (t, id) => T(t).find(r => r[TABLES[t]] === id);
 const ordenar = (arr, fn, desc) => [...arr].sort((a, b) => { const x = fn(a), y = fn(b); return (x<y?-1:x>y?1:0) * (desc?-1:1); });
+/* Tabelas em que cada coluna é lançada num momento e talvez num aparelho (dias: energia de manhã no celular, missão no
+   computador). Delas vai para a fila só o que mudou: a linha inteira levaria o valor velho das outras colunas e
+   apagaria o que outro aparelho lançou. No banco, o upsert só mexe nas colunas enviadas; na criação, as que faltam
+   ficam com o padrão. */
+const POR_COLUNA = new Set(['dias']);
+const colunasMudadas = (t, antes, row) => { const pk = TABLES[t], v = x => x === undefined ? null : x, out = { [pk]: row[pk] };
+  for (const c of COLS[t]) if (c !== pk && (antes ? JSON.stringify(v(antes[c])) !== JSON.stringify(v(row[c])) : row[c] !== undefined)) out[c] = v(row[c]);
+  // as da missão andam juntas: a resposta de uma missão não pode cair em outra, escolhida em outro aparelho
+  const missao = COLS[t].filter(c => c.startsWith('missao_')); if (missao.some(c => c in out)) for (const c of missao) out[c] = v(row[c]);
+  return out; };
+function enviarMudanca(t, antes, row) {
+  if (!POR_COLUNA.has(t)) { enqueue('up', t, [row]); return; }
+  const m = colunasMudadas(t, antes, row);
+  if (!antes || Object.keys(m).length > 1) enqueue('up', t, [m]);
+}
 function dbUpsert(t, row) {
   const pk = TABLES[t];
   if (row[pk] === undefined || row[pk] === null) row[pk] = pk === 'id' ? uid() : row[pk];
@@ -168,7 +183,7 @@ function dbUpsert(t, row) {
   const arr = T(t);
   const i = arr.findIndex(r => r[pk] === row[pk]), antes = i < 0 ? null : arr[i];
   if (i < 0) arr.push(row); else arr[i] = row;
-  enqueue('up', t, [row]);
+  enviarMudanca(t, antes === row ? null : antes, row);
   saveLocal();
   if (window.aoMudarDado) aoMudarDado(t, antes, row); // missão do dia (missao.js)
   return row;
@@ -178,7 +193,7 @@ function dbPatch(t, id, patch) {
   if (!row) return null;
   const antes = { ...row };
   Object.assign(row, patch);
-  enqueue('up', t, [row]);
+  enviarMudanca(t, antes, row);
   saveLocal();
   if (window.aoMudarDado) aoMudarDado(t, antes, row);
   return row;

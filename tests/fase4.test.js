@@ -91,7 +91,8 @@ const DADOS = `
     await desfaz(p); t = await tarefa(p, 'tB'); ok(await dia(p) === '- - - -' && t.vencimento === null && t.hora === null && t.versao_minima === null, 'desfazer volta tudo');
     // troca
     await def(p, 'tarefa', 'tB'); await toca(p, '[data-act=ms-escolher]'); ok(/Missão atual/.test(await texto(p, CAIXA)), 'a escolha mostra a missão atual'); await toca(p, '#ms-box [data-id=tA]');
-    ok(await dia(p) === 'tarefa tA - -' && (await tarefa(p, 'tB')).vencimento === D, 'trocar: vale a última e a data da anterior não muda');
+    ok(await dia(p) === 'tarefa tB - -' && /sem data/.test(await texto(p, CAIXA)), 'trocar: pergunta antes o que fazer com a data da anterior'); await toca(p, CAIXA + ' [data-act=ms-devolver].primary');
+    ok(await dia(p) === 'tarefa tA - -' && (await tarefa(p, 'tB')).vencimento === null, 'trocar: vale a última e a anterior volta para a data que tinha (nenhuma)');
     // API
     ok(await p.evaluate(() => Missao.definir('tarefa', 'tS', {}) === null && Missao.definir('tarefa', 'tX', {}) === null && Missao.definir('tarefa', 'nada') === null && Missao.hoje().id === 'tA'), 'definir recusa tarefa sem meta, fora do trimestre ou inexistente');
     ok(await p.evaluate(() => { const u = Missao.definir('rotina', 'hR', { hora: '06:15', versao_minima: '5 min' }), m = Missao.hoje(), h = byId('habitos', 'hR'); const a = m.tipo === 'rotina' && m.item === h && m.meta.id === 'mB' && m.resultado === null && h.hora === '06:15'; u(); return a && Missao.hoje().id === 'tA' && h.hora === '07:00:00'; }), 'API: definir grava a rotina e devolve o desfazer');
@@ -129,8 +130,8 @@ const DADOS = `
     ok(await dia(p) === 'tarefa tA minima -' && !t.concluida && t.vencimento === AMANHA && t.hora === '10:00:00', 'Fiz a mínima: registra mínima, tarefa aberta e para amanhã'); await foto(p, '10-minima');
     await p.evaluate(() => concluirTarefa('tA')); ok(await dia(p) === 'tarefa tA completa -', 'concluir depois da mínima vira completa');
     await desfaz(p); ok(await dia(p) === 'tarefa tA minima -', 'desfazer essa conclusão devolve a mínima, não apaga');
-    await toca(p, '[data-act=ms-mudar]'); ok(await dia(p) === 'tarefa tA - -', 'mudar resposta limpa o resultado');
-    await toca(p, '[data-act=ms-minima]'); await desfaz(p); ok(await dia(p) === 'tarefa tA - -' && (await tarefa(p, 'tA')).vencimento === AMANHA, 'desfazer a mínima volta ao estado de antes dela');
+    await toca(p, '[data-act=ms-mudar]'); ok(await dia(p) === 'tarefa tA - -' && (await tarefa(p, 'tA')).vencimento === D, 'mudar resposta limpa o resultado e devolve o vencimento');
+    await toca(p, '[data-act=ms-minima]'); await desfaz(p); ok(await dia(p) === 'tarefa tA - -' && (await tarefa(p, 'tA')).vencimento === D, 'desfazer a mínima volta ao estado de antes dela');
     await p.evaluate(() => { dbPatch('tarefas', 'tA', { vencimento: spHoje() }); render(); });
     // concluir em outras telas
     await toca(p, '.hj-un .anel[data-id=tA]'); await p.clock.runFor(300); ok(await dia(p) === 'tarefa tA completa -', 'concluir pela lista fecha a missão');

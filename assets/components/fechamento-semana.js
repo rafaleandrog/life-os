@@ -229,12 +229,19 @@ function fsMetasDoFoco(dia) {
   const chave = MetasCalc.metasChave(T('metas'), dia);
   return { chave, opcoes: chave.length ? chave : T('metas').filter(metaAtiva) };
 }
+/* o que muda na tarefa ao virar foco; '' se nada (o que já era foco e está em dia não muda) */
+function fsMudaNoFoco(t, dia, eraFoco) {
+  if (!aberta(t) || (eraFoco && t.vencimento && t.vencimento >= spHoje())) return '';
+  return [t.vencimento === dia ? '' : t.vencimento ? 'prazo muda de ' + fmtDM(t.vencimento) + ' para ' + fmtDM(dia) : 'sem data, passa para ' + fmtDM(dia),
+    prioDe(t) > 2 ? 'prioridade sobe de P' + prioDe(t) + ' para P2' : ''].filter(Boolean).join('; ');
+}
 const fsDiaTxt = dia => (pDate(dia).getDay() === 1 ? 'na segunda-feira' : 'hoje') + ', ' + fmtDM(dia);
 function fsPassoProxima(fim, r) {
   const dia = diaDasPrioridades(fim), { chave, opcoes } = fsMetasDoFoco(dia), cheio = r.focos.length >= 3, usados = new Set(r.focos.map(f => f.id));
   const nomeMeta = id => { const m = byId('metas', id); return m ? '<small>' + fsIco('bullseye') + ' ' + esc(m.nome) + '</small>' : ''; };
-  const escolhidos = r.focos.map((f, i) => { const t = f.id && byId('tarefas', f.id);
-    return '<div class="fs-li"><span class="fs-tx">' + esc(t ? t.titulo : f.titulo) + nomeMeta(t ? (metaDe(t) || {}).id : f.meta_id) + (t && t.concluida ? '<small>' + fsIco('circle-check') + ' já feita</small>' : '') + '</span>'
+  const antigos = new Set(fsFocosAnteriores(fsRevisaoDe('semanal', fim)).map(f => f.id));
+  const escolhidos = r.focos.map((f, i) => { const t = f.id && byId('tarefas', f.id), muda = t && fsMudaNoFoco(t, dia, antigos.has(t.id));
+    return '<div class="fs-li"><span class="fs-tx">' + esc(t ? t.titulo : f.titulo) + (muda ? '<small class="fs-muda">' + fsIco('calendar-day') + ' ' + muda + '</small>' : '') + nomeMeta(t ? (metaDe(t) || {}).id : f.meta_id) + (t && t.concluida ? '<small>' + fsIco('circle-check') + ' já feita</small>' : '') + '</span>'
       + '<button type="button" class="iconbtn" data-act="fs-foco-tirar" data-i="' + i + '" aria-label="Tirar dos focos">' + fsIco('xmark') + '</button></div>'; }).join('');
   const candidatas = cheio ? '' : chave.map(m => {
     const ts = ordenar(T('tarefas').filter(t => aberta(t) && !usados.has(t.id) && (metaDe(t) || {}).id === m.id), t => (t.vencimento || '9999') + prioDe(t));
@@ -245,7 +252,7 @@ function fsPassoProxima(fim, r) {
   }).join('');
   const novo = r.novo || {}, pend = fsPendentes(r).length;
   const pergunta = (k, l) => '<label class="fs-lb" for="fs-' + k + '">' + l + '</label><textarea class="textarea" id="fs-' + k + '" rows="2" data-inp="fs-resp" data-k="' + k + '">' + esc(r[k] || '') + '</textarea>';
-  return fsSecao('crosshairs', 'Focos da próxima semana', '<p class="fs-n">Até 3. Entram ' + fsDiaTxt(dia) + ', com prioridade P2.</p>'
+  return fsSecao('crosshairs', 'Focos da próxima semana', '<p class="fs-n">Até 3. Ao fechar a semana, entram ' + fsDiaTxt(dia) + ', com prioridade P2 (a que já é P1 continua P1). A mudança de prazo aparece em cada um.</p>'
       + (chave.length ? '' : fsConvite('Sem metas-chave no trimestre, escreva os focos ou escolha as metas antes.'))
       + escolhidos + candidatas
       + (cheio ? '<p class="fs-v">Os 3 focos estão escolhidos.</p>'
@@ -297,10 +304,30 @@ function fsAplicarFocos(fim, focos, rev) {
     if (!aberta(t)) return { ...base, dia: f.dia || dia };
     // o que já era foco e está em dia não muda: pode ter sido remarcado de propósito
     if (antigos.some(a => a.id === t.id) && t.vencimento && t.vencimento >= hoje0) return { ...base, dia: f.dia || t.vencimento };
-    const antes = f.criada ? undefined : f.antes || { vencimento: t.vencimento || null, prioridade: t.prioridade || 4 };
-    dbPatch('tarefas', t.id, { vencimento: dia, prioridade: 2 });
+    const antes = f.criada ? undefined : f.antes || { vencimento: t.vencimento || null, prioridade: t.prioridade || 4, ...(t.recorrencia ? { recorrencia: t.recorrencia } : {}) };
+    dbPatch('tarefas', t.id, { ...recMover(t, dia), prioridade: Math.min(prioDe(t), 2) }); // P1 continua P1
     return { ...base, ...(antes ? { antes } : {}), dia };
   }).filter(Boolean);
+}
+/* Desfazer de uma conclusão inteira: compara as tabelas antes e depois e guarda só o que ela mexeu.
+   Chame fsFoto antes de mudar e a função devolvida logo depois; o resultado é o Desfazer. */
+function fsFoto(tabelas) {
+  const foto = tabelas.map(t => [t, new Map(T(t).map(r => [r[TABLES[t]], JSON.stringify(r)]))]);
+  return () => {
+    const mudou = [];
+    for (const [t, antes] of foto) {
+      const pk = TABLES[t], ids = new Set([...antes.keys(), ...T(t).map(r => r[pk])]);
+      for (const id of ids) { const a = antes.get(id), r = byId(t, id), d = r && JSON.stringify(r); if (a !== d) mudou.push({ t, id, a: a && JSON.parse(a), d: d && JSON.parse(d) }); }
+    }
+    return () => { for (const { t, id, a, d } of mudou.slice().reverse()) {
+      const r = byId(t, id);
+      if (!a) { if (r) dbDelete(t, id); continue; }
+      if (!r) { if (!d) dbUpsert(t, a); continue; } // apagada depois da conclusão: não ressuscita
+      const patch = {}; // só os campos que a conclusão mudou e ninguém mudou depois
+      for (const c of new Set([...Object.keys(a), ...Object.keys(d)])) if (JSON.stringify(a[c]) !== JSON.stringify(d[c]) && JSON.stringify(r[c]) === JSON.stringify(d[c])) patch[c] = a[c] === undefined ? null : a[c];
+      if (Object.keys(patch).length) dbPatch(t, id, patch);
+    } };
+  };
 }
 /* grava uma revisão no lugar da que já existir para o período */
 function fsGravarRevisao(tipo, ini, fim, metricas, respostas) {
@@ -309,7 +336,7 @@ function fsGravarRevisao(tipo, ini, fim, metricas, respostas) {
   return dbUpsert('revisoes', { ...(rev || {}), tipo, periodo_inicio: ini, periodo_fim: fim, metricas: { ...metricas, fechada_em: nowISO() }, respostas });
 }
 act('fs-concluir', () => {
-  const fim = fsFimNaTela(), ini = addDias(fim, -6);
+  const fim = fsFimNaTela(), ini = addDias(fim, -6), chave = fsChaveSemana(fim), rasc = fsRascunhoSemana(fim), foto = fsFoto(['tarefas', 'meta_registros', 'revisoes']);
   fsGravarTotais(fim);
   const r = fsRascunhoSemana(fim), rev = fsRevisaoDe('semanal', fim), pl = fsPlacar(ini, fim, r); // antes dos focos, que mudam datas
   const metricas = { ...metricasSemana(ini, fim),
@@ -317,9 +344,12 @@ act('fs-concluir', () => {
     pendencias: Object.entries(r.dec).map(([id, d]) => ({ id, titulo: d.titulo, acao: d.acao, de: d.de || null, para: d.para || null })), pendencias_abertas: fsPendentes(r).length };
   const focos = fsAplicarFocos(fim, r.focos, rev);
   fsGravarRevisao('semanal', ini, fim, metricas, { q1: r.q1.trim(), q2: r.q2.trim(), q3: r.q3.trim(), prioridades: focos.map(f => f.titulo), focos });
-  fsRascunhoApagar(fsChaveSemana(fim));
+  fsRascunhoApagar(chave);
+  const desfaz = foto();
   nav('hoje');
-  toast('Semana fechada.' + (focos.length ? ' ' + fsPlural(focos.length, 'foco', 'focos') + ' ' + fsDiaTxt(diaDasPrioridades(fim)) + '.' : ''), { icone: fsIco('circle-check'), ms: 5500 });
+  toast('Semana fechada.' + (focos.length ? ' ' + fsPlural(focos.length, 'foco', 'focos') + ' ' + fsDiaTxt(diaDasPrioridades(fim)) + '.' : ''), { icone: fsIco('circle-check'), ms: 10000,
+    desfaz: 'Desfazer reabre a semana' + (focos.length ? ' e devolve prazo e prioridade dos focos.' : '.'),
+    undo: () => { desfaz(); fsRascunhoGravar(chave, rasc); nav('revisao/semanal/' + fim); } });
   if (window.checkConquistas) checkConquistas('revisao');
 });
 
@@ -369,14 +399,119 @@ function fsTriDaRota(param) {
   const q = fsTriAtual(), ant = fsTriAnterior(q);
   return [q, ant].find(x => x.chave === param) || fsTriDevido() || ant;
 }
+
+/* ---- trimestre novo agendado ----
+   A revisão feita antes da virada não mexe nas metas: guarda as mudanças em configuracoes (trimestre_agendado:<ano>-<tri>) e
+   elas entram no primeiro dia do trimestre, uma vez. valor: { ano, tri, ini, em, aplicado, metas: [{ id, nome, chave, acao, de, para }] },
+   em que de = situação, ano e prazo da meta na revisão, e para = os que mudam. */
+const fsAgendaChave = q => 'trimestre_agendado:' + q.ano + '-' + q.tri;
+const fsAgendaDe = q => { const v = getCfg(fsAgendaChave(q), null); return v && Array.isArray(v.metas) ? v : null; };
+const fsAgendas = () => ordenar(T('configuracoes').filter(c => String(c.chave).startsWith('trimestre_agendado:') && c.valor && Array.isArray(c.valor.metas) && !c.valor.aplicado).map(c => c.valor), v => v.ini);
+/* Puro: o que muda em cada meta. Decisão mais nova vence: meta apagada, ou que mudou de situação, ano ou prazo depois da
+   revisão, fica como a pessoa deixou. Devolve { patches: [{ id, patch }], fora: [{ nome, porque }] }. */
+function fsAgendaCalc(metas, v) {
+  const patches = [], fora = [], acha = id => metas.find(m => m.id === id), tris = m => fsLista(m.trimestres_chave).map(Number);
+  const depois = new Map(), novo = (m, p) => depois.set(m.id, { ...(depois.get(m.id) || m), ...p });
+  for (const x of v.metas) {
+    const m = acha(x.id); if (!m) continue;
+    const st = MetasCalc.statusDe(m), para = objOu(x.para), de = objOu(x.de);
+    if (st !== de.status && st !== para.status) { if (x.chave) fora.push({ nome: m.nome, porque: 'a situação dela mudou' }); depois.set(m.id, null); continue; }
+    const p = {};
+    if (para.status && st !== para.status) {
+      if (para.status === 'ativa' && st === 'fila' && !fsTemLigacao(m)) { fora.push({ nome: m.nome, porque: 'está sem rotina, projeto ou tarefa' }); depois.set(m.id, null); continue; }
+      p.status = para.status; p.concluida = para.status === 'batida';
+    }
+    if (para.ano && (m.ano ?? null) === (de.ano ?? null) && m.ano !== para.ano) { p.ano = para.ano; p.trimestres_chave = []; } // as marcas são do ano da meta
+    if (para.prazo && (m.prazo || null) === (de.prazo || null) && m.prazo !== para.prazo) p.prazo = para.prazo;
+    novo(m, p);
+  }
+  // sai quem não foi escolhida; depois entram as escolhidas, sem passar de 3 com as marcadas à mão nesse meio-tempo
+  const atual = m => depois.get(m.id) || m, vale = m => MetasCalc.metaAtiva(m) && MetasCalc.anoDaMeta(m) === v.ano;
+  for (const x of v.metas) { const m = acha(x.id), d = m && depois.get(m.id); if (d && !x.chave && MetasCalc.anoDaMeta(d) === v.ano && tris(d).includes(v.tri)) novo(m, { trimestres_chave: tris(d).filter(t => t !== v.tri) }); }
+  for (const x of v.metas) {
+    const m = acha(x.id), d = m && depois.get(m.id); if (!d || !x.chave || (vale(d) && tris(d).includes(v.tri))) continue;
+    if (!vale(d) || (MetasCalc.fimDaMeta(d) || '') < v.ini) fora.push({ nome: m.nome, porque: 'o ano ou o prazo dela mudou' });
+    else if (metas.filter(o => vale(atual(o)) && tris(atual(o)).includes(v.tri)).length >= 3) fora.push({ nome: m.nome, porque: 'já havia 3 metas-chave' });
+    else novo(m, { trimestres_chave: [...tris(d), v.tri].sort() });
+  }
+  for (const [id, d] of depois) { if (!d) continue; const m = acha(id), patch = {};
+    for (const c of ['status', 'concluida', 'ano', 'prazo', 'trimestres_chave']) if (JSON.stringify(d[c]) !== JSON.stringify(m[c])) patch[c] = d[c];
+    if (Object.keys(patch).length) patches.push({ id, patch }); }
+  return { patches, fora };
+}
+/* as metas como estarão no dia: com o que já está agendado até lá */
+function fsMetasChaveEm(dia) {
+  let ms = T('metas');
+  for (const v of fsAgendas()) if (v.ini <= dia && v.ini > spHoje()) { // o que já começou está nas próprias metas
+    const por = new Map(fsAgendaCalc(ms, v).patches.map(x => [x.id, x.patch])); ms = ms.map(m => por.has(m.id) ? { ...m, ...por.get(m.id) } : m); }
+  return MetasCalc.metasChave(ms, dia);
+}
+/* Aplica o que venceu. Com a nuvem, só logo depois de baixar os dados (aoBaixarDados): se outro aparelho já aplicou, o
+   registro chega marcado. Sem ela, muda só a cópia deste aparelho e não põe nada na fila: uma cópia velha das metas,
+   enviada dias depois, cobriria o que foi mudado em outro lugar. Na próxima leitura da nuvem vale a aplicação de verdade. */
+function fsAgendaAplicar(soLocal) {
+  let agiu = false;
+  for (const v of fsAgendas()) {
+    if (v.ini > spHoje()) break;
+    const k = fsAgendaChave(v), loc = FLAGS.agendaLocal && FLAGS.agendaLocal.k === k && FLAGS.agendaLocal.em === v.em ? FLAGS.agendaLocal : null;
+    if (soLocal && loc && loc.mexidas.length) continue;
+    const mexidas = new Set(loc ? loc.mexidas : []); // editadas aqui depois da aplicação local: já saíram com as mudanças, e a edição vale
+    const { patches, fora } = fsAgendaCalc(T('metas'), { ...v, metas: v.metas.filter(x => !mexidas.has(x.id)) });
+    if (soLocal && loc && !patches.length) continue; // já está assim (só refaz se o app fechou antes de gravar a cópia)
+    for (const { id, patch } of patches) if (soLocal) Object.assign(byId('metas', id), patch); else dbPatch('metas', id, patch);
+    if (soLocal) { FLAGS.agendaLocal = { k, em: v.em, mexidas: [] }; saveLocal(); }
+    else { delete FLAGS.agendaLocal; setCfg(k, { ...v, aplicado: nowISO() }); }
+    saveFlags(); agiu = true;
+    if (!loc) toast('Começou o ' + fsTriNome(v) + ': as escolhas da revisão entraram em vigor.' + (fora.length ? ' Ficou de fora: ' + fora.map(f => esc(f.nome) + ' (' + f.porque + ')').join(', ') + '.' : ''), { icone: fsIco('flag-checkered'), ms: 9000 });
+  }
+  return agiu;
+}
+window.aoBaixarDados = () => { try { return fsAgendaAplicar(false); } catch (e) { console.error(e); return false; } };
+{ const outro = window.aoMudarDado; // missao.js já escuta
+  window.aoMudarDado = (t, antes, depois) => { if (outro) outro(t, antes, depois);
+    const l = FLAGS.agendaLocal; if (t === 'metas' && l && antes && !l.mexidas.includes(antes.id)) { l.mexidas.push(antes.id); saveFlags(); } }; }
+let _fsAgendaIndo = false;
+async function fsAgendaConferir() {
+  if (_fsAgendaIndo || !fsAgendas().some(v => v.ini <= spHoje())) return;
+  _fsAgendaIndo = true; let agiu = false;
+  try {
+    if (!CFG.url || !CFG.key) agiu = fsAgendaAplicar(false);
+    else { // o entrar da conta leva alguns segundos: até saber, a cópia local já mostra o trimestre certo
+      if (!usuarioAutenticado() || !navigator.onLine) agiu = fsAgendaAplicar(true);
+      else { const r = await pullAll(true); agiu = r === true; if (r === false || r === 'vazio') agiu = fsAgendaAplicar(true) || agiu; }
+    }
+  } catch (e) { console.error(e); } finally { _fsAgendaIndo = false; }
+  if (agiu && !_modals.length && !$('#gaveta')) fsRedesenha();
+}
+BootHooks.push(fsAgendaConferir);
+setInterval(fsAgendaConferir, 30000);
+/* o que está agendado, em lista: na tela Metas e na revisão guardada */
+function fsAgendaHTML(v) {
+  const vivas = v.metas.map(x => ({ x, m: byId('metas', x.id) })).filter(y => y.m), itens = [], q = fsTri(v.ano, v.tri), atual = MetasCalc.metasChave(T('metas'), spHoje());
+  for (const { x, m } of vivas) {
+    const p = objOu(x.para), ex = [p.ano ? 'passa para ' + p.ano : '', p.prazo ? 'novo prazo ' + fmtDataBR(p.prazo) : '', p.status === 'ativa' && objOu(x.de).status === 'fila' ? 'sai da fila' : ''].filter(Boolean).join(', ');
+    if (x.chave) itens.push([fsIco('star'), m.nome, ['meta-chave', ex].filter(Boolean).join('; ')]);
+    else if (p.status === 'batida') itens.push([fsIco('flag-checkered'), m.nome, 'marcada como batida']);
+    else if (p.status === 'encerrada') itens.push([fsIco('box-archive'), m.nome, 'encerrada']);
+    else if (ex) itens.push([fsIco('calendar-day'), m.nome, ex]);
+    else if (atual.includes(m)) itens.push([fsIco('arrow-right-from-bracket'), m.nome, 'deixa de ser meta-chave']);
+  }
+  const ant = fsTriAnterior(q);
+  return '<section class="card fs-c fs-ag"><h2 class="h2">' + fsIco('calendar-check') + ' Agendado para ' + fmtDataBR(v.ini) + '</h2><p class="fs-n">Escolhas da revisão para o ' + fsTriNome(q) + '. Até lá, as metas de agora continuam valendo.</p>'
+    + (itens.length ? '<ul class="fs-ul">' + itens.map(([i, n, tx]) => '<li><span class="fs-tx">' + esc(n) + '<small>' + i + ' ' + tx + '</small></span></li>').join('') + '</ul>' : '<p class="fs-v">Nenhuma mudança nas metas.</p>')
+    + '<button type="button" class="btn" data-act="nav" data-r="revisao/trimestre/' + ant.chave + '">' + fsIco('pen') + ' Mudar as escolhas</button></section>';
+}
 const fsParaRevisao = () => fsLista(getCfg('metas_para_revisao', [])).filter(x => x && x.meta_id);
 const fsChaveTri = k => 'tri:' + k;
 function fsRascunhoTri(k) {
   return fsRascunhoLer(fsChaveTri(k), () => {
     const [a, t] = k.split('-').map(Number), q = fsTri(a, t), px = fsTriProximo(q);
     const rev = fsRevisaoDe('trimestral', q.fim), r = objOu(rev && rev.respostas), decisoes = {};
-    for (const d of fsLista(r.decisoes)) { const m = d && byId('metas', d.id); if (m) decisoes[m.id] = MetasCalc.metaAtiva(m) ? 'manter' : MetasCalc.statusDe(m); } // vale a situação de hoje
-    return { r: FS_PERGUNTAS_TRI.map((_, i) => r['q' + (i + 1)] || ''), decisoes, ajustes: {}, escolha: null, frase: temporada(px.ano)[px.tri] || '' };
+    const ag = fsAgendaDe(px), pend = ag && !ag.aplicado && ag.ini > spHoje() ? ag : null, vale = m => !pend || !pend.metas.some(x => x.id === m.id && objOu(x.de).status !== MetasCalc.statusDe(m));
+    // agendada, vale a escolha guardada; já aplicada, a situação de hoje
+    for (const d of fsLista(r.decisoes)) { const m = d && byId('metas', d.id); if (m) decisoes[m.id] = pend && vale(m) ? d.acao : MetasCalc.metaAtiva(m) ? 'manter' : MetasCalc.statusDe(m); }
+    const ajustes = {}; if (pend) for (const x of pend.metas) if (objOu(x.para).prazo && byId('metas', x.id)) ajustes[x.id] = x.para.prazo;
+    return { r: FS_PERGUNTAS_TRI.map((_, i) => r['q' + (i + 1)] || ''), decisoes, ajustes, escolha: pend ? pend.metas.filter(x => x.chave && byId('metas', x.id)).map(x => x.id) : null, frase: temporada(px.ano)[px.tri] || '' };
   });
 }
 function fsEditaTri(k, fn) { const r = fsRascunhoTri(k); fn(r); fsRascunhoGravar(fsChaveTri(k), r); return r; }
@@ -497,7 +632,9 @@ act('fs-tri-concluir', () => {
     toast('"' + esc(semPasso[0].nome) + '" ficou sem rotina, projeto ou tarefa e saiu da escolha. Escreva o próximo passo para escolher de novo.', { ms: 6000 }); return;
   }
   if (escolhidas.length > 3) { toast('Escolha no máximo 3 metas-chave.'); return; }
-  const rev = fsRevisaoDe('trimestral', q.fim), ativadasAntes = fsLista(objOu(rev && rev.respostas).ativadas), ativadas = [];
+  const agendar = px.ini > spHoje(), era = fsAgendaDe(px), pendente = era && !era.aplicado, agenda = [];
+  // com as escolhas ainda agendadas, a revisão anterior não ativou nenhuma meta
+  const rev = fsRevisaoDe('trimestral', q.fim), ativadasAntes = pendente && era.ini > spHoje() ? [] : fsLista(objOu(rev && rev.respostas).ativadas), ativadas = [];
   const missoes = fsMissoes(q.ini, q.fim), decidir = fsMetasParaDecidir(q);
   const metricas = { ano: q.ano, trimestre: q.tri, metas: fsMetasDoTri(q).map(fsFotoMeta), semanas_fechadas: new Set(T('revisoes').filter(x => x.tipo === 'semanal' && x.periodo_fim >= q.ini && x.periodo_fim <= q.fim).map(x => x.periodo_fim)).size,
     missoes: { ...missoes, lista: undefined } };
@@ -516,8 +653,13 @@ act('fs-tri-concluir', () => {
     const patch = {};
     if (v.status !== MetasCalc.statusDe(m)) { patch.status = v.status; patch.concluida = v.status === 'batida'; }
     for (const c of ['ano', 'prazo', 'trimestres_chave']) if (v[c] !== m[c]) patch[c] = v[c];
-    if (Object.keys(patch).length) dbPatch('metas', m.id, patch);
+    if (!agendar) { if (Object.keys(patch).length) dbPatch('metas', m.id, patch); continue; }
+    // guarda também a que perde a marca do trimestre novo e a que hoje é meta-chave, para a tela dizer o que muda
+    const para = {}; for (const c of ['status', 'ano', 'prazo']) if (c in patch) para[c] = patch[c];
+    if (on || Object.keys(patch).length || MetasCalc.metasChave([m], spHoje()).length) agenda.push({ id: m.id, nome: m.nome, chave: on, de: { status: MetasCalc.statusDe(m), ano: m.ano ?? null, prazo: m.prazo || null }, para });
   }
+  if (agendar) setCfg(fsAgendaChave(px), { ano: px.ano, tri: px.tri, ini: px.ini, em: nowISO(), aplicado: null, metas: agenda });
+  else if (pendente) { setCfg(fsAgendaChave(px), { ...era, aplicado: nowISO() }); delete FLAGS.agendaLocal; saveFlags(); } // refeita já no trimestre novo: esta vale
   const lista = getCfg('metas_para_revisao', null);
   if (Array.isArray(lista)) {
     const resta = lista.filter(x => { const m = x && byId('metas', x.meta_id); return m && !r.decisoes[m.id] && !['batida', 'encerrada'].includes(MetasCalc.statusDe(m)); });
@@ -530,7 +672,7 @@ act('fs-tri-concluir', () => {
     metas_chave: escolhidas.map(id => ({ id, nome: byId('metas', id).nome })), proximo: { ano: px.ano, trimestre: px.tri }, frase, ativadas });
   fsRascunhoApagar(fsChaveTri(k));
   nav('revisao/ver/' + g.id);
-  toast('Trimestre revisado.', { icone: fsIco('circle-check'), ms: 5500 });
+  toast('Trimestre revisado.' + (agendar ? ' As escolhas entram em vigor em ' + fmtDataBR(px.ini) + '.' : ''), { icone: fsIco('circle-check'), ms: 5500 });
 });
 function revisaoTrimestreHTML(param) {
   garantirCarga();
@@ -540,7 +682,8 @@ function revisaoTrimestreHTML(param) {
     + (q.chave !== atual.chave ? '<button type="button" class="btn ghost" data-act="nav" data-r="revisao/trimestre/' + atual.chave + '">Revisar o trimestre atual</button>' : '')
     + fsPassosHTML(['Perguntas', 'Metas', 'Próximo'], passo)
     + (passo === 1 ? fsTriPerguntas(q, r) : passo === 2 ? fsTriMetas(q, r) : fsTriProximoHTML(q, r))
-    + fsRodape(passo, 3, 'fs-tri-concluir', 'Concluir a revisão') + '</div>';
+    + fsRodape(passo, 3, 'fs-tri-concluir', 'Concluir a revisão')
+    + (passo === 3 && fsTriProximo(q).ini > spHoje() ? '<p class="fs-v">' + fsIco('calendar-check') + ' Nada muda agora: as escolhas entram em vigor em ' + fmtDataBR(fsTriProximo(q).ini) + '.</p>' : '') + '</div>';
 }
 
 /* ============ NO HISTÓRICO ============ */
@@ -555,7 +698,7 @@ function fsSemanaGravadaHTML(rev) {
   const m = objOu(rev.metricas), r = objOu(rev.respostas), focos = fsLista(r.focos).filter(Boolean), antiga = !Array.isArray(m.metas);
   const n = (l, v) => '<div><dt>' + l + '</dt><dd>' + v + '</dd></div>', ms = objOu(m.missoes), al = objOu(m.alinhamento);
   const extras = [['treinos', m.treinos], ['km de corrida', m.km], ['páginas', m.paginas], ['palavras', m.palavras], ['min de foco', m.foco_min]].filter(x => Number(x[1]) > 0).map(x => fmtNum(x[1], 1) + ' ' + x[0]);
-  return '<div class="fs"><div class="rv-m">' + n('Tarefas feitas', m.tarefas ?? '—') + n('Hábitos', m.habitos_pct != null ? m.habitos_pct + '%' : '—')
+  return '<div class="fs"><div class="rv-m">' + n('Tarefas feitas', m.tarefas ?? '—') + n('Rotinas', m.habitos_pct != null ? m.habitos_pct + '%' : '—')
     + (antiga ? '' : n('Alinhamento', fsPct(al.pct))) + (m.energia_media != null ? n('Energia média', fmtNum(m.energia_media, 1) + '/5') : '') + '</div>'
     + (extras.length ? '<p class="fs-n">Também: ' + extras.join(', ') + '.</p>' : '')
     + (antiga ? '' : fsBloco('Metas-chave', fsMetasGravadas(m.metas) || '<p class="fs-v">Sem metas-chave na semana.</p>')
@@ -571,8 +714,9 @@ function fsSemanaGravadaHTML(rev) {
 function fsTriGravadoHTML(rev) {
   const m = objOu(rev.metricas), r = objOu(rev.respostas), px = objOu(r.proximo), conhecidas = new Set(['decisoes', 'metas_chave', 'proximo', 'frase', 'ativadas', 'q1', 'q2', 'q3', 'q4', 'q5', 'q6']);
   const acao = { batida: ['flag-checkered', 'batida'], encerrada: ['box-archive', 'encerrada'], manter: ['arrows-rotate', 'mantida'] };
+  const ag = px.ano && px.trimestre ? fsAgendaDe({ ano: px.ano, tri: px.trimestre }) : null;
   const prox = px.ano && px.trimestre ? ' do ' + fsTriNome({ ano: px.ano, tri: px.trimestre }) : ' do próximo trimestre';
-  return '<div class="fs">' + fsBloco('Metas-chave do trimestre', fsMetasGravadas(m.metas))
+  return '<div class="fs">' + (ag && !ag.aplicado && ag.ini > spHoje() ? fsAgendaHTML(ag) : '') + fsBloco('Metas-chave do trimestre', fsMetasGravadas(m.metas))
     + (m.semanas_fechadas != null ? '<p class="fs-n">' + fsPlural(m.semanas_fechadas, 'semana fechada', 'semanas fechadas') + ' no trimestre.</p>' : '')
     + FS_PERGUNTAS_TRI.map((p, i) => fsBloco(p, fsTexto(r['q' + (i + 1)]))).join('')
     + fsBloco('Decisões', fsItens(fsLista(r.decisoes).filter(d => d && acao[d.acao]).map(d => esc(d.nome) + '<small>' + fsIco(acao[d.acao][0]) + ' ' + acao[d.acao][1] + '</small>')))
