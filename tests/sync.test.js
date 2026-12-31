@@ -18,8 +18,10 @@ const T = (id, extra) => Object.assign({ id, titulo: 'tarefa ' + id, prioridade:
       if (!u.pathname.startsWith('/rest/v1/')) return r.abort();
       if (derrubarRede) return r.abort();
       const t = u.pathname.replace('/rest/v1/', ''), m = r.request().method();
-      if (m === 'GET') return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(nuvem[t] || []) });
-      if (m === 'POST') { const rows = JSON.parse(r.request().postData() || '[]'); posts.push([t, rows.map(x => x.id)]);
+      if (m === 'GET') { const body = JSON.stringify(nuvem[t] || []); if (ctl.depoisDaFoto) await ctl.depoisDaFoto(t); // a foto já foi tirada: o que mudar agora não está nela
+        return r.fulfill({ status: 200, contentType: 'application/json', body }); }
+      if (m === 'POST') { const rows = JSON.parse(r.request().postData() || '[]'); if (ctl.antesDoPost && await ctl.antesDoPost(t, rows) === 'cair') return r.abort();
+        posts.push([t, rows.map(x => x.id)]);
         for (const x of rows) { nuvem[t] = (nuvem[t] || []).filter(y => y.id !== x.id).concat([x]); } return r.fulfill({ status: 204, body: '' }); }
       if (m === 'DELETE') { if (ctl.antesDoDelete) await ctl.antesDoDelete(t);
         const [k, v] = u.search.slice(1).split('='), id = decodeURIComponent(v).replace(/^eq\./, ''); dels.push([t, id]);
@@ -144,6 +146,59 @@ const T = (id, extra) => Object.assign({ id, titulo: 'tarefa ' + id, prioridade:
     const ordem = c.posts.filter(p => p[0] === 'projetos').map(p => p[1][0]);
     ok(ordem.indexOf('fr') >= 0 && ordem.indexOf('fr') < ordem.indexOf('pj'), 'J: a frente é enviada antes do projeto que está dentro dela (' + ordem.join(',') + ')');
     ok(c.nuvem.projetos.find(p => p.id === 'pj').nome === 'Projeto novo', 'J: edição feita durante o envio também chega à nuvem');
+  });
+
+  /* ---- foto da nuvem mais velha que um envio (K): não pode sobrescrever o aparelho ---- */
+  const titulo = (pg, id) => pg.evaluate(i => (byId('tarefas', i) || {}).titulo, id);
+  const tNuvem = (c, id) => (c.nuvem.tarefas.find(t => t.id === id) || {}).titulo;
+  const base = async (pg, c) => { c.nuvem.tarefas = [T('t1'), T('t2')]; await pg.evaluate(() => { S.queue = []; S.deadQueue = []; }); await pg.evaluate(() => pullAll(true)); };
+  const enviar = (pg, fn) => pg.evaluate('(async () => { (' + fn + ')(); await flush(true); })()');
+
+  await cenario('Ka', base, async (pg, c) => {
+    c.antesDoPost = async () => { c.antesDoPost = null; await pg.evaluate(() => { dbPatch('tarefas', 't2', { titulo: 'editada no envio' }); }); };
+    await pg.evaluate(() => { dbUpsert('tarefas', { id: 'novo', titulo: 'criada offline' }); dbPatch('tarefas', 't1', { titulo: 'editada offline' }); });
+    await pg.evaluate(() => pullAll(true));
+    ok(await titulo(pg, 'novo') === 'criada offline', 'Ka: editar outra linha durante o envio não some com o item criado offline');
+    ok(await titulo(pg, 't1') === 'editada offline' && await titulo(pg, 't2') === 'editada no envio', 'Ka: nenhuma edição volta atrás (' + await titulo(pg, 't1') + ', ' + await titulo(pg, 't2') + ')');
+    await esperarFila(pg); await pg.evaluate(() => pullAll(true));
+    ok(tNuvem(c, 'novo') === 'criada offline' && tNuvem(c, 't1') === 'editada offline' && tNuvem(c, 't2') === 'editada no envio', 'Ka: a nuvem termina com as três mudanças');
+  });
+
+  await cenario('Kb', base, async (pg, c) => {
+    c.depoisDaFoto = async t => { if (t !== 'tarefas') return; c.depoisDaFoto = null;
+      await enviar(pg, () => { dbPatch('tarefas', 't1', { titulo: 'editada no download' }); dbUpsert('tarefas', { id: 'novo', titulo: 'criada no download' }); dbDelete('tarefas', 't2'); }); };
+    const r = await pg.evaluate(() => pullAll(true));
+    ok(await titulo(pg, 't1') === 'editada no download', 'Kb: edição feita e enviada durante o download não volta atrás');
+    ok(await titulo(pg, 'novo') === 'criada no download', 'Kb: item criado e enviado durante o download não some');
+    ok(await titulo(pg, 't2') === undefined, 'Kb: item excluído durante o download não reaparece');
+    ok(r !== false && await pg.evaluate(() => S.vistos.t.tarefas.slice().sort().join()) === 'novo,t1', 'Kb: a foto aplicada é a posterior ao envio (' + r + ')');
+  });
+
+  await cenario('Kc', base, async (pg, c) => {
+    let fotos = 0;
+    c.depoisDaFoto = async t => { if (t !== 'tarefas') return; fotos++; if (fotos > 20) return;
+      await pg.evaluate(async n => { dbPatch('tarefas', 't1', { titulo: 'versão ' + n }); await flush(true); }, fotos); };
+    const r = await pg.evaluate(() => pullAll(true));
+    ok(r === false && fotos > 1 && fotos <= 5, 'Kc: se os envios não param, desiste depois de poucas tentativas (' + fotos + ' downloads, retorno ' + r + ')');
+    ok(await titulo(pg, 't1') === 'versão ' + fotos && await titulo(pg, 't2') === 'tarefa t2', 'Kc: e sai sem mexer no aparelho');
+    c.depoisDaFoto = null; ok(await pg.evaluate(() => pullAll(true)) !== false && await titulo(pg, 't1') === 'versão ' + fotos && tNuvem(c, 't1') === 'versão ' + fotos, 'Kc: o pull seguinte resolve');
+  });
+
+  await cenario('Kd', base, async (pg, c) => {
+    let n = 0; c.antesDoPost = async () => ++n > 1 ? 'cair' : ''; // o 1º envio chega, o 2º cai
+    await pg.evaluate(() => { dbUpsert('tarefas', { id: 'n1', titulo: 'n1' }); dbUpsert('tarefas', { id: 'n2', titulo: 'n2' }); dbPatch('tarefas', 't1', { titulo: 'editada' }); });
+    await pg.evaluate(() => pullAll(true));
+    ok(await titulo(pg, 'n1') === 'n1' && await titulo(pg, 'n2') === 'n2' && await titulo(pg, 't1') === 'editada', 'Kd: envio interrompido no meio pela rede não descarta nada do aparelho');
+    c.antesDoPost = null; await pg.evaluate(() => flush(true)); await esperarFila(pg);
+    ok(tNuvem(c, 'n1') === 'n1' && tNuvem(c, 'n2') === 'n2' && tNuvem(c, 't1') === 'editada', 'Kd: o que faltou chega depois');
+  });
+
+  await cenario('Ke', base, async (pg) => {
+    await pg.evaluate(() => { const t = { ...byId('tarefas', 't1') }; dbDelete('tarefas', 't1'); S.queue = [];
+      S.deadQueue = [{ op: 'del', t: 'tarefas', id: 't1', motivo: 'x', quando: nowISO() }, { op: 'del', t: 'tarefas', id: 't2', motivo: 'x', quando: nowISO() }, { op: 'del', t: 'metas', id: 't1', motivo: 'x', quando: nowISO() }]; saveDead();
+      dbUpsert('tarefas', t); });
+    const d = await pg.evaluate(() => [S.deadQueue, JSON.parse(localStorage.getItem(LSK.dead))].map(q => q.map(i => i.t + ':' + i.id).join()));
+    ok(d[0] === 'tarefas:t2,metas:t1' && d[1] === d[0], 'Ke: recriar o item retira da quarentena só a exclusão dele (' + d[0] + ')');
   });
 
   /* ---- metas, objetivos e missão do dia (M) ---- */

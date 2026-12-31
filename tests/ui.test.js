@@ -94,7 +94,8 @@ let falhas = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : 'FALHA ') + m)
     const L = (ano_mes, tipo, grupo_fluxo, categoria_app, total) => ({ ano_mes, tipo, grupo_fluxo, categoria_app, total });
     const CATS = [L('2026-08', 'despesa', 'operacional', 'Transporte', 700), L('2026-09', 'despesa', 'operacional', 'Transporte', 520), L('2026-09', 'despesa', 'operacional', 'Transporte', -20),
       L('2026-09', 'despesa', 'investimento', 'Transporte', 9999), L('2026-09', 'receita', 'operacional', 'Transporte', 8888), L('2026-10', 'despesa', 'operacional', 'Transporte', 90),
-      L('2026-08', 'receita', 'operacional', 'Salário', 5000), L('2026-09', 'receita', 'operacional', 'Salário', 5000), L('2026-09', 'receita', 'investimento', 'Salário', 100), L('2025-12', 'receita', 'operacional', 'Salário', 7777)];
+      L('2026-08', 'receita', 'operacional', 'Salário', 5000), L('2026-09', 'receita', 'operacional', 'Salário', 5000), L('2026-09', 'receita', 'investimento', 'Salário', 100), L('2025-12', 'receita', 'operacional', 'Salário', 7777),
+      L('2026-08', 'despesa', 'operacional', 'Lazer', 300)];
     await pm.route(/^https?:\/\/(?!localhost)/, async r => {
       const u = new URL(r.request().url()), t = u.pathname.replace('/rest/v1/', '');
       const js = x => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(x) });
@@ -139,6 +140,26 @@ let falhas = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : 'FALHA ') + m)
     ok(/10\.100 \/ 20\.000/.test(sl) && /dados até 24\/10\/2026/.test(sl), 'Metas: aumentar soma o ano e mostra até quando vão os dados');
     ok(/2\.500 \/ 2\.000/.test(ap) && /batida/.test(ap), 'Metas: vínculo com aportes soma os aportes do ano');
     ok(nReq === 2, 'Metas: consulta de Finanças feita uma vez só');
+    ok(/acima do teto/.test(g) && !/no caminho/.test(g), 'Metas: gasto acima do alvo mostra "acima do teto", não "no caminho"');
+    // cartões avulsos, sem entrar na lista da tela
+    const avulsa = (meta, cat) => pm.evaluate(([m, k]) => { if (k) S.data.categorias_financeiras.push({ id: 'cf-av', tipo: 'saida', ...k });
+      const d = document.createElement('div'); d.innerHTML = metaCardHTML({ id: 'av', nome: 'Avulsa', valor_alvo: 400, valor_inicial: 800, direcao: 'reduzir', ano: 2026, unidade: 'R$', vinculo_tipo: 'categoria_financeira', vinculo_id: 'cf-av', ...m });
+      S.data.categorias_financeiras = S.data.categorias_financeiras.filter(c => c.id !== 'cf-av'); return d.textContent; }, [meta, cat]);
+    const semUso = await avulsa({}, { nome: 'Categoria nova' }), semUso2 = await avulsa({ direcao: 'aumentar', valor_inicial: 0 }, { nome: 'Categoria nova' });
+    ok([semUso, semUso2].every(x => /nenhuma movimentação com esta categoria/.test(x) && /—/.test(x) && !/batida|0%/.test(x)), 'Metas: categoria sem nenhuma movimentação não vira zero nem batida');
+    ok(/500 \/ 400/.test(await avulsa({}, { nome: ' TRANSPORTE ' })), 'Metas: o nome da categoria casa sem diferenciar maiúsculas, acentos e espaços');
+    const lazer = await avulsa({}, { nome: 'Lazer' });
+    ok(/0 \/ 400/.test(lazer) && /batida/.test(lazer), 'Metas: categoria que existe e não teve gasto no mês vale zero');
+    const semAporte = await pm.evaluate(() => { const a = MOV.metas.aportes; MOV.metas.aportes = {}; const d = document.createElement('div'); d.innerHTML = metaCardHTML(byId('metas', 'aportes')); MOV.metas.aportes = a; return d.textContent; });
+    ok(/nenhum aporte encontrado/.test(semAporte) && /—/.test(semAporte), 'Metas: aportes sem nenhum mês não vira zero');
+    const semIni = await avulsa({ vinculo_tipo: null, valor_inicial: 0, meta: 1, valor_alvo: 80 }), semIniFin = await avulsa({ valor_inicial: 0 }, { nome: 'Transporte' }), semIniBatida = await avulsa({ valor_inicial: 0, valor_alvo: 600 }, { nome: 'Transporte' });
+    ok([semIni, semIniFin].every(x => /sem ponto de partida/.test(x) && /—/.test(x) && !/0%/.test(x)), 'Metas: reduzir sem valor inicial mostra "sem ponto de partida", não 0%');
+    ok(/100%/.test(semIniBatida) && /batida/.test(semIniBatida) && !/sem ponto de partida/.test(semIniBatida), 'Metas: reduzir sem valor inicial, mas já no alvo, continua batida');
+    const frentes = await pm.evaluate(() => { byId('projetos', 'f-tip').status = 'arquivado'; const x = document.createElement('i'); x.dataset.id = 'p-pitch'; Actions['proj-edit'](x);
+      const e = document.querySelector('.box [name=pai_id]'), r = { v: e.value, t: e.selectedOptions[0].textContent }; closeModal();
+      x.dataset.id = 'p-conv'; Actions['proj-edit'](x); r.outro = [...document.querySelectorAll('.box [name=pai_id] option')].some(o => o.value === 'f-tip'); closeModal(); byId('projetos', 'f-tip').status = 'ativo'; return r; });
+    ok(frentes.v === 'f-tip' && frentes.t === 'Tipolis (arquivada)' && !frentes.outro, 'Projeto: editar mantém a frente atual mesmo arquivada, só nele (' + frentes.t + ')');
+    await pm.waitForTimeout(200);
 
     const at = await pm.evaluate(() => ({ soltas: [...document.querySelectorAll('#main [data-act=meta-edit]')].filter(e => !e.closest('details')).map(e => e.dataset.id), grupos: [...document.querySelectorAll('#main details summary')].map(e => e.textContent.trim()) }));
     ok(at.soltas.join() === 'livros,gasto,salario,aportes,manual' && at.grupos.join() === 'Na fila (1),Concluídas (1),Encerradas (1)', 'Metas: fila e encerrada saem das ativas mas continuam na tela (' + at.grupos.join() + ')');

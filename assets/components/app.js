@@ -341,7 +341,9 @@ function enqueue(op, t, payload) {
       }
     } else S.queue.push({ op:'up', t, rows: payload.map(r => ({...r})) });
     // "Desfazer" antes do envio: o flush manda os 'del' por último e apagaria na nuvem o que acabou de voltar
-    S.queue = S.queue.filter(it => !(it.op === 'del' && it.t === t && payload.some(r => r[pk] === it.id)));
+    const desfeito = it => it.op === 'del' && it.t === t && payload.some(r => r[pk] === it.id);
+    S.queue = S.queue.filter(it => !desfeito(it));
+    if (S.deadQueue.some(desfeito)) { S.deadQueue = S.deadQueue.filter(it => !desfeito(it)); saveDead(); } // "reenviar" apagaria o item recriado
   } else {
     S.queue.push({ op:'del', t, id: payload });
   }
@@ -427,6 +429,7 @@ function notificarFalhaSync(e, it) {
   toast(msg + dica, { icone:'<i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>', ms:7000 });
 }
 
+let _enviados = 0; // linhas que a nuvem já confirmou (gravadas ou apagadas): diz ao pullAll se a foto baixada envelheceu
 async function flush(forcar) {
   if (S.flushing) return;
   if (S.syncPausado && !forcar) { atualizarSyncUI(); return; }   // não retenta em loop: espera o usuário
@@ -450,7 +453,7 @@ async function flush(forcar) {
     for (const it of ordenada) {
       if (S.queue.indexOf(it) < 0) continue;
       if (it.op === 'del') {
-        try { await sb('DELETE', it.t + '?' + TABLES[it.t] + '=eq.' + encodeURIComponent(it.id)); removerDaFila(it);
+        try { await sb('DELETE', it.t + '?' + TABLES[it.t] + '=eq.' + encodeURIComponent(it.id)); _enviados++; removerDaFila(it);
           // apagado por nós: se voltar por "Desfazer", o próximo pull não pode tomá-lo por exclusão remota
           if (S.vistos.t[it.t]) { S.vistos.t[it.t] = S.vistos.t[it.t].filter(id => id !== it.id); saveVistos(); } }
         catch (e) {
@@ -475,7 +478,7 @@ async function flush(forcar) {
         const payload = normalizar(it.t, s.row, me.id);   // cada linha pertence à conta logada (RLS)
         try {
           await sb('POST', it.t + '?on_conflict=' + oc, [payload], { Prefer: 'resolution=merge-duplicates,return=minimal' });
-          restantes.shift();
+          _enviados++; restantes.shift();
         } catch (e) {
           S.syncErr = e.msg || String(e);
           if (e.tipo === 'rede' || e.tipo === 'servidor') { transitorio = true; it.rows = restantes; saveQueue(); notificarFalhaSync(e); break laco; }
@@ -594,21 +597,33 @@ function memorizarVistos(novo) {
   S.vistos = { uid, t: Object.fromEntries(Object.keys(TABLES).map(t => [t, novo[t].map(r => r[TABLES[t]])])) };
   saveVistos();
 }
+/* A foto da nuvem só vale se nenhum envio terminou nem estava no ar enquanto ela era baixada: uma foto
+   anterior ao envio não tem o que acabou de sair da fila, e aplicá-la desfaria a mudança no aparelho. */
+const PULL_TENTATIVAS = 4;
+async function esperarEnvio() { for (let i = 0; S.flushing && i < 100; i++) await new Promise(ok => setTimeout(ok, 100)); } // no máximo 10 s
 async function pullAll(silencioso) {
   if (!CFG.url || !CFG.key || !usuarioAutenticado()) return false;
   if (!navigator.onLine) return false; // offline: não lê; pendências ficam na fila
-  let novo;
+  let novo, valida = false, jaEnviou = false;
   try {
-    novo = await baixarTudo();
-    // 1) exclusões feitas fora do app: limpa cache e fila ANTES de enviar qualquer coisa
-    const excl = detectarExcluidosNaNuvem(novo);
-    if (Object.keys(excl).length) aplicarExclusoesRemotas(excl);
-    // 2) quarentena velha deixa de existir (nunca é reenviada sozinha)
-    const vivos = S.deadQueue.filter(it => !quarentenaVelha(it));
-    if (vivos.length !== S.deadQueue.length) { S.deadQueue = vivos; saveDead(); }
-    // 3) envia o que sobrou e, se enviou algo, baixa de novo para o snapshot incluir o enviado
-    if (S.queue.length) { await flush(); if (!S.queue.length) novo = await baixarTudo(); }
+    for (let i = 0; i < PULL_TENTATIVAS && !valida; i++) {
+      await esperarEnvio();
+      const antes = _enviados, envelheceu = () => S.flushing || _enviados !== antes;
+      novo = await baixarTudo();
+      if (envelheceu()) continue;
+      // 1) exclusões feitas fora do app: limpa cache e fila ANTES de enviar qualquer coisa
+      const excl = detectarExcluidosNaNuvem(novo);
+      if (Object.keys(excl).length) aplicarExclusoesRemotas(excl);
+      // 2) quarentena velha deixa de existir (nunca é reenviada sozinha)
+      const vivos = S.deadQueue.filter(it => !quarentenaVelha(it));
+      if (vivos.length !== S.deadQueue.length) { S.deadQueue = vivos; saveDead(); }
+      // 3) envia o que sobrou (uma vez) e, se enviou algo, baixa de novo para a foto incluir o enviado;
+      //    o que entrar na fila depois disso é misturado por cima da foto, em mesclarPendentes
+      if (S.queue.length && !jaEnviou) { jaEnviou = true; await flush(); if (envelheceu()) continue; }
+      valida = true;
+    }
   } catch (e) { S.syncErr = e.msg || String(e); atualizarSyncUI(); return false; } // blip de rede: não sobrescreve
+  if (!valida) { S.syncErr = 'Há mudanças sendo enviadas agora. Tente atualizar de novo em instantes.'; atualizarSyncUI(); return false; } // o próximo pull resolve
   const totalNuvem = Object.values(novo).reduce((a, arr) => a + arr.length, 0);
   const totalLocal = Object.values(S.data).reduce((a, arr) => a + arr.length, 0);
   if (!totalNuvem && totalLocal) return 'vazio'; // resposta vazia nunca apaga o aparelho (RLS/sessão expirada devolve []); o chamador reenvia o local
@@ -2364,13 +2379,14 @@ const projFields = [
   {k:'prazo', t:'date', l:'Prazo', meia:1}
 ];
 const resolveOpts = fields => fields.map(f => ({...f, opts: typeof f.opts === 'function' ? f.opts() : f.opts}));
-const optsFrentes = () => [{v:'',t:'— escolha a frente —'}].concat(ordenar(T('projetos').filter(p => p.tipo !== 'projeto' && p.status !== 'arquivado'), p => norm(p.nome)).map(p => ({v:p.id, t:p.nome})));
+const optsFrentes = atual => [{v:'',t:'— escolha a frente —'}].concat(ordenar(T('projetos').filter(p => p.id === atual || (p.tipo !== 'projeto' && p.status !== 'arquivado')), p => norm(p.nome))
+  .map(p => ({v:p.id, t:p.nome + (p.status === 'arquivado' ? ' (arquivada)' : '')})));
 const projetosDaFrente = id => T('projetos').filter(p => p.pai_id === id);
 /* Formulário único de projeto (novo, editar e a partir do campo de tarefa).
    Frente: área obrigatória, sem origem. Projeto com fim: frente e prazo obrigatórios; a área vem da frente. */
 function projModal(o) { // {titulo, vals, id, onSave, onDelete}
   const fields = resolveOpts(projFields), campo = k => fields.find(f => f.k === k);
-  campo('pai_id').opts = campo('pai_id').opts.filter(x => x.v !== o.id);   // nunca dentro de si mesmo
+  campo('pai_id').opts = optsFrentes(o.vals.pai_id).filter(x => x.v !== o.id);   // nunca dentro de si mesmo
   editModal({ titulo: o.titulo, fields, vals: o.vals, onDelete: o.onDelete,
     onMount: ov => {
       const el = k => ov.querySelector('[name="'+k+'"]');
@@ -5043,8 +5059,9 @@ function metaFinanceira(m, ini, fim) {
   if (estado !== 'ok') return r;
   const c = MOV.metas, cat = m.vinculo_tipo === 'aportes' ? null : byId('categorias_financeiras', m.vinculo_id);
   if (m.vinculo_tipo !== 'aportes' && !cat) return { ...r, estado: 'sem_categoria' };
-  const porMes = cat ? c.porCat[(cat.tipo === 'entrada' ? 'receita' : 'despesa') + '|' + cat.nome] : c.aportes;
+  const porMes = cat ? c.porCat[movMetasChave(cat.tipo === 'entrada' ? 'receita' : 'despesa', cat.nome)] : c.aportes;
   r.ate = c.ultimaData;
+  if (!porMes || !Object.keys(porMes).length) return { ...r, estado: cat ? 'sem_movimentacao' : 'sem_aporte' }; // nome que não casa não é gasto zero
   if (m.direcao === 'reduzir') r.mes = MetasCalc.ultimoMesCompleto(c.ultimaData, spHoje());
   r.atual = MetasCalc.atualFinanceiro({ porMes, ini, fim, direcao: m.direcao, ultimaData: c.ultimaData, hoje: spHoje() });
   if (r.atual === null) r.estado = 'sem_mes';
@@ -5104,7 +5121,7 @@ const fmtDataBR = iso => String(iso).slice(0, 10).split('-').reverse().join('/')
 function metaSemDadosTxt(m, p) {
   if (!p.fin) return m.vinculo_tipo === 'peso' ? 'sem registro de peso' : 'sem dados';
   return { carregando: 'carregando dados…', erro: 'não consegui carregar', sem_categoria: 'escolha a categoria financeira',
-    sem_mes: 'nenhum mês completo no período' }[p.fin.estado] || 'sem dados de Finanças';
+    sem_movimentacao: 'nenhuma movimentação com esta categoria', sem_aporte: 'nenhum aporte encontrado', sem_mes: 'nenhum mês completo no período' }[p.fin.estado] || 'sem dados de Finanças';
 }
 function metaRitmoTxt(m, p) {
   if (p.ritmo == null || (p.reduzir ? p.ritmo >= 0 : p.ritmo <= 0)) return '';
@@ -5115,13 +5132,17 @@ function metaRitmoTxt(m, p) {
 function metaCardHTML(m) {
   const p = metaProgresso(m);
   const cor = p.status === 'batida' ? 'var(--ok)' : p.status === 'risco' ? 'var(--warn)' : p.status === 'vencida' ? 'var(--err)' : 'var(--acc)';
+  // reduzir sem valor inicial: não há de onde medir a barra
+  const semPartida = m.tipo !== 'sim_nao' && p.reduzir && !p.semDados && !p.atingida && p.inicial <= p.alvo;
+  const acimaDoTeto = p.fin && p.reduzir && !p.semDados && p.atual > p.alvo && p.status === 'andamento';
   const stBadge = p.semDados && p.status === 'andamento' ? '<span class="badge">sem dados</span>'
+    : acimaDoTeto ? '<span class="badge warn">acima do teto</span>'
     : { batida:'<span class="badge ok"><i class="fa-solid fa-champagne-glasses" aria-hidden="true"></i> batida</span>', risco:'<span class="badge warn">em risco</span>',
     vencida:'<span class="badge err">prazo vencido</span>', andamento:'<span class="badge acc">no caminho</span>',
     fila:'<span class="badge"><i class="fa-solid fa-hourglass-start" aria-hidden="true"></i> na fila</span>',
     encerrada:'<span class="badge"><i class="fa-solid fa-box-archive" aria-hidden="true"></i> encerrada</span>' }[p.status];
   const vinculo = VINCULOS_META.find(v => v[0] === (m.vinculo_tipo || ''));
-  const simNao = m.tipo === 'sim_nao', un = esc(m.unidade || ''), pct = p.semDados ? '—' : Math.round(p.pct*100)+'%';
+  const simNao = m.tipo === 'sim_nao', un = esc(m.unidade || ''), pct = p.semDados || semPartida ? '—' : Math.round(p.pct*100)+'%';
   const valor = simNao ? (p.passos.total ? '<b style="color:var(--txt)">'+p.passos.feitas+'</b> de '+p.passos.total+(p.passos.total === 1 ? ' tarefa' : ' tarefas') : 'nenhuma tarefa ligada')
     : p.semDados ? metaSemDadosTxt(m, p)+' · alvo '+fmtNum(p.alvo, 1)+' '+un
     : '<b style="color:var(--txt)">'+fmtNum(p.atual, 1)+'</b> / '+fmtNum(p.alvo, 1)+' '+un;
@@ -5132,6 +5153,7 @@ function metaCardHTML(m) {
     + '<b class="small">'+pct+'</b></div>'
     + '<div class="row wrap tiny muted">'
     + '<span>'+valor+(p.reduzir?' (reduzir)':'')+'</span>'
+    + (semPartida ? '<span>· sem ponto de partida</span>' : '')
     + (p.fin && p.fin.mes && !p.semDados ? '<span>· total de '+fmtMes(p.fin.mes)+', último mês completo</span>' : '')
     + (p.fin && p.fin.ate ? '<span>· dados até '+fmtDataBR(p.fin.ate)+'</span>' : '')
     + (vinculo && vinculo[0] ? '<span>· '+vinculo[1]+'</span>' : '')

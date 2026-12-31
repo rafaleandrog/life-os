@@ -185,10 +185,11 @@ function movInvalidarResumo(ym) {
 }
 
 /* ── Metas financeiras (vínculos categoria_financeira e aportes) ───────────────────
-   MOV.metas = { uid, status, quando, porCat: {'despesa|Transporte': {'2026-10': 123}},
+   MOV.metas = { uid, status, quando, porCat: {'despesa|transporte': {'2026-10': 123}},
    aportes: {'2026-10': 500}, ultimaData }. Total por mês de todo o histórico, buscado uma vez. */
 const MOV_METAS_VINCULOS = new Set(['categoria_financeira', 'aportes']);
 const MOV_METAS_ESPERA = 60000; // depois de um erro, só tenta sozinho passado esse tempo
+const movMetasChave = (tipo, nome) => tipo + '|' + norm(nome).trim(); // o nome é digitado à mão em categorias_financeiras
 const movMetasUid = () => (CFG.url && CFG.key && (usuarioAtual() || {}).id) || null;
 /* 'ok' | 'carregando' | 'erro' | 'vazio' (sem login ou sem movimentações) */
 function movMetasEstado() {
@@ -222,7 +223,7 @@ async function movCarregarMetas(c) { // se `c` for trocado no meio (recarregar, 
     ]);
     for (const l of cats) {
       if (l.tipo === 'despesa' && l.grupo_fluxo === 'investimento') continue; // aporte não é gasto (mesma regra de fetchMovCategoriaSerie)
-      const k = l.tipo + '|' + l.categoria_app, porMes = c.porCat[k] || (c.porCat[k] = {});
+      const k = movMetasChave(l.tipo, l.categoria_app), porMes = c.porCat[k] || (c.porCat[k] = {});
       porMes[l.ano_mes] = (porMes[l.ano_mes] || 0) + Number(l.total); // com sinal: há estornos negativos
     }
     for (const l of meses) c.aportes[l.ano_mes] = Number(l.aportes_investimento) || 0;
