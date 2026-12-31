@@ -85,6 +85,110 @@ let falhas = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : 'FALHA ') + m)
   ok(await pg2.evaluate(() => T('tarefas').filter(t => aberta(t) && t.vencimento && t.vencimento <= spHoje()).length === 0), '#59 "Tudo para amanhã" zera as pendências de hoje e atrasadas');
   ok(erros2.length === 0, 'sem erros de JavaScript no fechamento' + (erros2.length ? ': ' + erros2[0] : ''));
 
+  // Metas: situação, edição sem perda e números vindos de Finanças
+  {
+    const ctxM = await b.newContext({ viewport: { width: 390, height: 844 }, timezoneId: 'America/Sao_Paulo', locale: 'pt-BR' });
+    const pm = await ctxM.newPage(); const errosM = [];
+    pm.on('pageerror', e => errosM.push(e.message));
+    let modo = 'erro', nReq = 0;
+    const L = (ano_mes, tipo, grupo_fluxo, categoria_app, total) => ({ ano_mes, tipo, grupo_fluxo, categoria_app, total });
+    const CATS = [L('2026-08', 'despesa', 'operacional', 'Transporte', 700), L('2026-09', 'despesa', 'operacional', 'Transporte', 520), L('2026-09', 'despesa', 'operacional', 'Transporte', -20),
+      L('2026-09', 'despesa', 'investimento', 'Transporte', 9999), L('2026-09', 'receita', 'operacional', 'Transporte', 8888), L('2026-10', 'despesa', 'operacional', 'Transporte', 90),
+      L('2026-08', 'receita', 'operacional', 'Salário', 5000), L('2026-09', 'receita', 'operacional', 'Salário', 5000), L('2026-09', 'receita', 'investimento', 'Salário', 100), L('2025-12', 'receita', 'operacional', 'Salário', 7777),
+      L('2026-08', 'despesa', 'operacional', 'Lazer', 300)];
+    await pm.route(/^https?:\/\/(?!localhost)/, async r => {
+      const u = new URL(r.request().url()), t = u.pathname.replace('/rest/v1/', '');
+      const js = x => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(x) });
+      if (!u.pathname.startsWith('/rest/v1/')) return r.abort();
+      if (t === 'v_movimentacoes_categoria_mes') { nReq++; if (modo === 'erro') return r.abort(); if (modo === 'lento') await new Promise(k => setTimeout(k, 1200)); return js(modo === 'vazio' ? [] : CATS); }
+      if (t === 'v_movimentacoes_mensal') return js([{ ano_mes: '2026-08', aportes_investimento: 1000 }, { ano_mes: '2026-09', aportes_investimento: 1500 }, { ano_mes: '2025-12', aportes_investimento: 4000 }]);
+      if (t === 'movimentacoes') return js(modo === 'vazio' ? [] : [{ data: '2026-10-24' }]);
+      return js([]);
+    });
+    await pm.clock.install({ time: new Date('2026-12-31T10:00:00-03:00') });
+    await pm.addInitScript(fs.readFileSync(path.join(__dirname, 'mock.js'), 'utf8') + `;{const d={...window.__MOCK};
+      const m=(id,o)=>({id,nome:'Meta '+id,valor_alvo:10,valor_atual:0,direcao:'aumentar',ano:2026,concluida:false,criado_em:'2026-01-05T00:00:00Z',...o});
+      d.categorias_financeiras=[{id:'cf-t',nome:'Transporte',tipo:'saida'},{id:'cf-s',nome:'Salário',tipo:'entrada'}];
+      d.metas=[m('livros',{vinculo_tipo:'livros',valor_alvo:12,unidade:'livros'}),
+        m('gasto',{vinculo_tipo:'categoria_financeira',vinculo_id:'cf-t',direcao:'reduzir',valor_alvo:400,valor_inicial:800,unidade:'R$'}),
+        m('salario',{vinculo_tipo:'categoria_financeira',vinculo_id:'cf-s',valor_alvo:20000,unidade:'R$'}),
+        m('aportes',{vinculo_tipo:'aportes',valor_alvo:2000,unidade:'R$'}),
+        m('manual',{objetivo_id:'o1',trimestres_chave:[1,4],valor_inicial:4,mentor:'Fulano',ano:2027,status:'ativa'}),
+        m('fila',{status:'fila'}),m('encerrada',{status:'encerrada'}),m('antiga',{concluida:true})];
+      d.objetivos=[{id:'o1',nome:'Objetivo',ano:2027,status:'ativo'}];d.meta_registros=[{id:'mr1',meta_id:'manual',data:'2026-12-30',valor:3}];
+      localStorage.setItem('lifeos.dados',JSON.stringify(d));localStorage.setItem('lifeos.flags',JSON.stringify({onboarded:true,seeded:true}));}`);
+    const logar = () => pm.evaluate(() => { LifeOSAuth.state.user = { id: 'u1', email: 'a@b.c' }; LifeOSAuth.state.session = { access_token: 'x' }; CFG.url = 'https://x.supabase.co'; CFG.key = 'k'; S.syncPausado = true; });
+    const cartao = id => pm.evaluate(i => { const e = document.querySelector('#main [data-act=meta-edit][data-id="' + i + '"]'); return e ? e.closest('.card').textContent : ''; }, id);
+    await pm.goto(BASE + '#/metas'); await pm.waitForTimeout(600);
+    ok(/sem dados de Finanças/.test(await cartao('salario')) && nReq === 0, 'Metas: sem login não busca Finanças nem mostra zero');
+
+    await logar(); await pm.evaluate(() => render()); await pm.waitForTimeout(500);
+    ok(/não consegui carregar/.test(await cartao('gasto')) && !/batida/.test(await cartao('gasto')), 'Metas: falha de rede aparece no cartão, sem "batida"');
+    for (let i = 0; i < 5; i++) await pm.evaluate(() => render());
+    await pm.waitForTimeout(500);
+    ok(nReq === 1, 'Metas: depois do erro não fica repetindo a consulta (' + nReq + ')');
+
+    modo = 'lento'; await pm.click('[data-act=meta-fin-recarregar]'); await pm.waitForTimeout(200);
+    ok(/carregando dados/.test(await cartao('gasto')) && nReq === 2, 'Metas: "Tentar de novo" busca de novo e mostra "carregando"');
+    await pm.click('[data-act=meta-edit][data-id=manual]'); await pm.waitForSelector('#mt-nome'); await pm.fill('#mt-nome', 'Meta editada');
+    await pm.clock.runFor(3000); await pm.waitForTimeout(1500);
+    ok(await pm.$eval('#mt-nome', e => e.value) === 'Meta editada' && /carregando dados/.test(await cartao('gasto')), 'Metas: com um formulário aberto a tela não é redesenhada');
+    await pm.click('[data-act=m-close]'); await pm.clock.runFor(2500); await pm.waitForTimeout(300);
+    const g = await cartao('gasto'), sl = await cartao('salario'), ap = await cartao('aportes');
+    ok(/500 \/ 400/.test(g) && /setembro 2026, último mês completo/.test(g), 'Metas: reduzir usa o último mês completo, com estorno e sem investimento');
+    ok(/75%/.test(g) && /precisa reduzir 100 R\$ por mês/.test(g), 'Metas: a barra parte do valor inicial e o ritmo de reduzir é claro');
+    ok(/10\.100 \/ 20\.000/.test(sl) && /dados até 24\/10\/2026/.test(sl), 'Metas: aumentar soma o ano e mostra até quando vão os dados');
+    ok(/2\.500 \/ 2\.000/.test(ap) && /batida/.test(ap), 'Metas: vínculo com aportes soma os aportes do ano');
+    ok(nReq === 2, 'Metas: consulta de Finanças feita uma vez só');
+    ok(/acima do teto/.test(g) && !/no caminho/.test(g), 'Metas: gasto acima do alvo mostra "acima do teto", não "no caminho"');
+    // cartões avulsos, sem entrar na lista da tela
+    const avulsa = (meta, cat) => pm.evaluate(([m, k]) => { if (k) S.data.categorias_financeiras.push({ id: 'cf-av', tipo: 'saida', ...k });
+      const d = document.createElement('div'); d.innerHTML = metaCardHTML({ id: 'av', nome: 'Avulsa', valor_alvo: 400, valor_inicial: 800, direcao: 'reduzir', ano: 2026, unidade: 'R$', vinculo_tipo: 'categoria_financeira', vinculo_id: 'cf-av', ...m });
+      S.data.categorias_financeiras = S.data.categorias_financeiras.filter(c => c.id !== 'cf-av'); return d.textContent; }, [meta, cat]);
+    const semUso = await avulsa({}, { nome: 'Categoria nova' }), semUso2 = await avulsa({ direcao: 'aumentar', valor_inicial: 0 }, { nome: 'Categoria nova' });
+    ok([semUso, semUso2].every(x => /nenhuma movimentação com esta categoria/.test(x) && /—/.test(x) && !/batida|0%/.test(x)), 'Metas: categoria sem nenhuma movimentação não vira zero nem batida');
+    ok(/500 \/ 400/.test(await avulsa({}, { nome: ' TRANSPORTE ' })), 'Metas: o nome da categoria casa sem diferenciar maiúsculas, acentos e espaços');
+    const lazer = await avulsa({}, { nome: 'Lazer' });
+    ok(/0 \/ 400/.test(lazer) && /batida/.test(lazer), 'Metas: categoria que existe e não teve gasto no mês vale zero');
+    const semAporte = await pm.evaluate(() => { const a = MOV.metas.aportes; MOV.metas.aportes = {}; const d = document.createElement('div'); d.innerHTML = metaCardHTML(byId('metas', 'aportes')); MOV.metas.aportes = a; return d.textContent; });
+    ok(/nenhum aporte encontrado/.test(semAporte) && /—/.test(semAporte), 'Metas: aportes sem nenhum mês não vira zero');
+    const semIni = await avulsa({ vinculo_tipo: null, valor_inicial: 0, meta: 1, valor_alvo: 80 }), semIniFin = await avulsa({ valor_inicial: 0 }, { nome: 'Transporte' }), semIniBatida = await avulsa({ valor_inicial: 0, valor_alvo: 600 }, { nome: 'Transporte' });
+    ok([semIni, semIniFin].every(x => /sem ponto de partida/.test(x) && /—/.test(x) && !/0%/.test(x)), 'Metas: reduzir sem valor inicial mostra "sem ponto de partida", não 0%');
+    ok(/100%/.test(semIniBatida) && /batida/.test(semIniBatida) && !/sem ponto de partida/.test(semIniBatida), 'Metas: reduzir sem valor inicial, mas já no alvo, continua batida');
+    const frentes = await pm.evaluate(() => { byId('projetos', 'f-tip').status = 'arquivado'; const x = document.createElement('i'); x.dataset.id = 'p-pitch'; Actions['proj-edit'](x);
+      const e = document.querySelector('.box [name=pai_id]'), r = { v: e.value, t: e.selectedOptions[0].textContent }; closeModal();
+      x.dataset.id = 'p-conv'; Actions['proj-edit'](x); r.outro = [...document.querySelectorAll('.box [name=pai_id] option')].some(o => o.value === 'f-tip'); closeModal(); byId('projetos', 'f-tip').status = 'ativo'; return r; });
+    ok(frentes.v === 'f-tip' && frentes.t === 'Tipolis (arquivada)' && !frentes.outro, 'Projeto: editar mantém a frente atual mesmo arquivada, só nele (' + frentes.t + ')');
+    await pm.waitForTimeout(200);
+
+    const at = await pm.evaluate(() => ({ soltas: [...document.querySelectorAll('#main [data-act=meta-edit]')].filter(e => !e.closest('details')).map(e => e.dataset.id), grupos: [...document.querySelectorAll('#main details summary')].map(e => e.textContent.trim()) }));
+    ok(at.soltas.join() === 'livros,gasto,salario,aportes,manual' && at.grupos.join() === 'Na fila (1),Concluídas (1),Encerradas (1)', 'Metas: fila e encerrada saem das ativas mas continuam na tela (' + at.grupos.join() + ')');
+
+    await pm.click('[data-act=meta-edit][data-id=manual]'); await pm.waitForSelector('#mt-nome');
+    ok(await pm.$$eval('#mt-vinc option', e => e.some(o => o.value === 'aportes') && e.every(o => !/[\u2190-\u2BFF\u{1F000}-\u{1FFFF}]/u.test(o.textContent))), 'Metas: opções de vínculo só com texto, incluindo aportes');
+    await pm.fill('#mt-alvo', '4'); await pm.click('[data-act=meta-save]'); await pm.waitForTimeout(100);
+    ok(await pm.$('#mt-nome') !== null && await pm.evaluate(() => byId('metas', 'manual').valor_alvo) === 10, 'Metas: alvo igual ao valor inicial é recusado');
+    await pm.fill('#mt-alvo', '20'); await pm.click('[data-act=meta-save]'); await pm.waitForTimeout(200);
+    const ed = await pm.evaluate(() => byId('metas', 'manual'));
+    ok(ed.valor_alvo === 20 && ed.objetivo_id === 'o1' && ed.trimestres_chave.join() === '1,4' && ed.valor_inicial === 4 && ed.mentor === 'Fulano' && ed.criado_em === '2026-01-05T00:00:00Z' && ed.status === 'ativa', 'Metas: editar preserva objetivo, trimestres, valor inicial, mentor e criação');
+    const marcar = async (id, v) => { await pm.evaluate(i => metaModal(byId('metas', i)), id); await pm.waitForSelector('#mt-conc'); await pm.setChecked('#mt-conc', v); await pm.click('[data-act=meta-save]'); await pm.waitForTimeout(150); return pm.evaluate(i => byId('metas', i).status + ' ' + byId('metas', i).concluida, id); };
+    ok(await marcar('manual', true) === 'batida true' && await marcar('manual', false) === 'ativa false' && await marcar('fila', false) === 'fila false' && await marcar('encerrada', false) === 'encerrada false', 'Metas: marcar e desmarcar concluída muda o status; fila e encerrada são mantidas');
+
+    await pm.evaluate(() => $$('#main details').forEach(d => d.open = true));
+    for (const w of [360, 390, 430]) for (const rota of ['metas', 'metas/ano/2026']) {
+      await pm.setViewportSize({ width: w, height: 844 }); await pm.evaluate(r => nav(r), rota); await pm.waitForTimeout(200);
+      await pm.evaluate(() => $$('#main details').forEach(d => d.open = true));
+      ok(await pm.evaluate(() => Math.max(document.documentElement.scrollWidth, document.querySelector('#main').scrollWidth) <= innerWidth), 'Metas: ' + rota + ' sem rolagem horizontal em ' + w + 'px');
+    }
+    ok(!(await pm.evaluate(() => /[\u2190-\u21FF\u2300-\u23FF\u25A0-\u27BF\u2B00-\u2BFF\u{1F000}-\u{1FFFF}]/u.test(document.querySelector('#main').innerText))), 'Metas: sem emoji nem glifo na tela');
+
+    modo = 'vazio'; await pm.evaluate(() => { movInvalidarResumo('2026-12'); render(); }); await pm.waitForTimeout(500);
+    ok(/sem dados de Finanças/.test(await cartao('gasto')) && !/batida/.test(await cartao('gasto')), 'Metas: Finanças vazia não vira zero nem batida; recarregar Finanças descarta o que estava guardado');
+    for (const r of ['dashboard', 'revisao/semanal', 'retro', 'financas/investimentos']) { await pm.evaluate(x => nav(x), r); await pm.waitForTimeout(200); }
+    ok(errosM.length === 0, 'Metas: sem erros de JavaScript' + (errosM.length ? ': ' + errosM[0] : ''));
+    await ctxM.close();
+  }
+
   // PR D — #60 Geral unificado + #61 Backlog
   await pg.goto(BASE + '#/tarefas/v/inbox'); await pg.reload(); await pg.waitForTimeout(700);
   ok(await pg.evaluate(() => location.hash) === '#/geral/v/inbox' && await pg.$('.tar-aside') !== null, '#60 #/tarefas/... redireciona para #/geral/... e mostra a vista antiga');
@@ -171,6 +275,120 @@ let falhas = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : 'FALHA ') + m)
   await pg.reload(); await pg.waitForTimeout(600);
   ok(await pg.$('#timerpill .pill') !== null && await pg.evaluate(() => pomoConcluidas().length) === 2, '#64 pílula e ciclo persistem ao recarregar');
   await pg.evaluate(() => { TIMER = null; timerSalvar(); renderTimerPill(); });
+
+  // Fase 1 — planejar o dia, avisos, segunda-feira certa, desfazer meta e projeto com fim (celular)
+  const MOCK = fs.readFileSync(path.join(__dirname, 'mock.js'), 'utf8') + `;const d={};for(const k of Object.keys(window.__MOCK))d[k]=window.__MOCK[k];if(!localStorage.getItem('lifeos.dados'))localStorage.setItem('lifeos.dados',JSON.stringify(d));localStorage.setItem('lifeos.flags',JSON.stringify({onboarded:true,seeded:true}));`;
+  const GLIFO = '[\\u2190-\\u21ff\\u2300-\\u23ff\\u25a0-\\u27bf\\u2b00-\\u2bff\\u{1F000}-\\u{1FFFF}]';
+  const errosM = [];
+  async function celular(quando) {
+    const c = await b.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, timezoneId: 'America/Sao_Paulo', locale: 'pt-BR' });
+    const p = await c.newPage(); p.on('pageerror', e => { if (!/Access is denied/.test(e.message)) errosM.push(e.message); });
+    await p.route(/^https?:\/\/(?!localhost)/, r => r.abort());
+    if (quando) await p.clock.install({ time: new Date(quando) });
+    await p.addInitScript(MOCK); await p.goto(BASE + '#/hoje'); await p.waitForTimeout(700); return p;
+  }
+  const foto = async (p, nome) => { if (process.env.FOTOS) await p.screenshot({ path: path.join(process.env.FOTOS, nome + '.png') }); };
+  // em 360/390/430: sem rolagem horizontal, sem glifo e com alvos de 44px dentro de `raiz`
+  async function confere(p, raiz, nome) {
+    const ruins = [];
+    for (const width of [360, 390, 430]) {
+      await p.setViewportSize({ width, height: 844 }); await p.waitForTimeout(150);
+      ruins.push(...await p.evaluate(([raiz, w, gl]) => {
+        const out = [], R = document.querySelector(raiz); if (!R) return ['sem ' + raiz];
+        if (document.documentElement.scrollWidth > w || R.scrollWidth > R.clientWidth + 1) out.push(w + ': rolagem horizontal');
+        if (new RegExp(gl, 'u').test(R.innerText)) out.push(w + ': glifo');
+        for (const e of R.querySelectorAll('button:not(.anel):not(.check),[data-act=plan-atr-tog],select,input,.banner')) { const r = e.getBoundingClientRect(); if (!r.width || e.closest('.tr')) continue;
+          if (r.height < 43.5 || r.width < 43.5) out.push(w + ': alvo ' + Math.round(r.width) + 'x' + Math.round(r.height) + ' ' + (e.dataset.act || e.name || e.className));
+          if (r.right > w + 1 || r.left < -1) out.push(w + ': fora da tela ' + (e.dataset.act || e.name)); }
+        return out; }, [raiz, width, GLIFO]));
+    }
+    await p.setViewportSize({ width: 390, height: 844 });
+    ok(!ruins.length, 'F1 ' + nome + ': 360/390/430 sem rolagem, sem glifo, alvos de 44px' + (ruins.length ? ' — ' + [...new Set(ruins)].slice(0, 4).join('; ') : ''));
+  }
+  let m = await celular();
+  ok(/Planejar o dia/.test(await m.$eval('[data-act=ritual-planejar]', e => e.textContent)) && await m.$('[data-act=ritual-encerrar]') === null, 'F1 Principal tem "Planejar o dia" e não tem "Encerrar o dia"');
+  ok(await m.$eval('.banner[data-r="revisao/semanal"]', e => e.tagName === 'BUTTON'), 'F1 aviso da revisão semanal voltou, como botão');
+  await m.evaluate(() => { HojeExtras.alertas.unshift(() => { throw new Error('x'); }); dbUpsert('lancamentos_financeiros', { tipo: 'saida', valor: 10, data: spHoje(), pago: false }); window._lim = finLimitesStatusMes; finLimitesStatusMes = () => ({ estourou: [1, 2], perto: [1] }); MOV.status[mesDe(hoje())] = 'ok';
+    LifeOSAuth.state = { ready: true, user: null }; CFG.url = 'https://x.supabase.co'; CFG.key = 'k'; S.queue = []; render(); });
+  const avs = await m.$$eval('.banner', e => e.map(x => x.textContent.trim()));
+  ok(avs.length === 3 && avs.some(a => /2 categorias estouraram o limite · .*1 perto do limite/.test(a)) && avs.some(a => /entrar com o Google/.test(a)) && !avs.some(a => /vencendo/.test(a)), 'F1 avisos: limites, revisão e login aparecem; contas vencendo não; aviso com erro não derruba os outros (' + avs.length + ')');
+  await confere(m, '#main', 'Principal'); await foto(m, 'principal');
+  await m.click('.banner[data-r="revisao/semanal"]'); await m.waitForTimeout(300);
+  ok(/Revisão semanal/.test(await m.$eval('#main .h1', e => e.textContent)), 'F1 o aviso abre a revisão semanal, não a das 22h');
+  await m.evaluate(() => { HojeExtras.alertas.shift(); finLimitesStatusMes = window._lim; CFG.url = ''; CFG.key = ''; nav('hoje'); }); await m.waitForTimeout(300);
+  await m.tap('[data-act=ritual-planejar]'); await m.waitForSelector('[data-act=plan-atr-tog]');
+  await confere(m, '#overlays .box', 'planejar 1/2'); await foto(m, 'planejar-1');
+  const idA = await m.$eval('[data-act=plan-atr-tog]', e => e.dataset.id);
+  await m.tap('[data-act=plan-atr-tog]'); await m.tap('[data-act=plan-atr-ok]'); await m.waitForSelector('[data-act=plan-concluir]');
+  ok(await m.$('#plan-box .banner .fa-alarm-clock') !== null && /entra no dia/.test(await m.$eval('#plan-box .banner', e => e.textContent)), 'F1 planejar 2/2 usa ícone Font Awesome no aviso das atrasadas');
+  await confere(m, '#overlays .box', 'planejar 2/2'); await foto(m, 'planejar-2');
+  await m.tap('[data-act=plan-concluir]'); await m.waitForTimeout(300);
+  ok(await m.evaluate(id => byId('dias', spHoje()).planejado === true && byId('tarefas', id).vencimento === spHoje(), idA) && /Dia planejado/.test(await m.$eval('[data-act=ritual-planejar]', e => e.textContent)), 'F1 planejar grava o dia, traz a atrasada escolhida e o botão vira "Dia planejado"');
+
+  // projeto com fim dentro da frente Nobi, pelo celular
+  await m.tap('#tabbar [data-r=geral]'); await m.waitForSelector('.pg-h [data-act=proj-add]');
+  await confere(m, '#main .pg-h', 'cabeçalho do Geral'); await foto(m, 'geral');
+  await m.selectOption('[data-chg=g-sel-m]', 'f:f-nobi'); await m.waitForTimeout(300);
+  await confere(m, '#main .g-main', 'pasta da frente');
+  await m.tap('.pg-h [data-act=proj-add]'); await m.waitForSelector('[name=pai_id]');
+  const visivel = k => m.$eval('[name=' + k + ']', e => e.getClientRects().length > 0);
+  ok(await m.$eval('[name=tipo]', e => e.value) === 'projeto' && await m.$eval('[name=pai_id]', e => e.value) === 'f-nobi' && await visivel('pai_id') && !(await visivel('area_id')), 'F1 "Novo projeto" com a frente aberta já vem dentro dela e não pede área');
+  await m.fill('[name=nome]', 'Site novo da Nobi'); await m.tap('.box button[type=submit]'); await m.waitForTimeout(200);
+  ok(await m.$('[name=nome]') !== null && !(await m.evaluate(() => T('projetos').some(p => p.nome === 'Site novo da Nobi'))), 'F1 projeto com fim exige prazo');
+  await m.selectOption('[name=pai_id]', ''); await m.fill('[name=prazo]', '2027-03-31'); await m.tap('.box button[type=submit]'); await m.waitForTimeout(200);
+  ok(await m.$('[name=nome]') !== null && !(await m.evaluate(() => T('projetos').some(p => p.nome === 'Site novo da Nobi'))), 'F1 projeto com fim exige frente');
+  await m.selectOption('[name=pai_id]', 'f-nobi'); await m.waitForTimeout(1000);
+  await confere(m, '#overlays .box', 'formulário de projeto'); await foto(m, 'projeto-form');
+  await m.tap('.box button[type=submit]'); await m.waitForTimeout(400);
+  const np = await m.evaluate(() => { const p = T('projetos').find(p => p.nome === 'Site novo da Nobi'); return p && { id: p.id, tipo: p.tipo, pai: p.pai_id, area: p.area_id, prazo: p.prazo }; });
+  ok(np && np.tipo === 'projeto' && np.pai === 'f-nobi' && np.area === 'a-trab' && np.prazo === '2027-03-31', 'F1 projeto criado dentro da Nobi pelo celular, com a área da frente e o prazo');
+  ok(await m.evaluate(() => location.hash) === '#/geral/projeto/' + np.id && /Site novo da Nobi/.test(await m.$eval('#main .h1', e => e.textContent)) && await m.$('#main [data-act=proj-edit]') !== null, 'F1 depois de salvar abre a página do projeto, com o botão de editar');
+  await m.goBack(); await m.waitForTimeout(300);
+  ok(await m.evaluate(() => location.hash) === '#/geral', 'F1 Voltar do celular sai da página do projeto para o Geral');
+  await m.goForward(); await m.waitForTimeout(300);
+  await confere(m, '#main', 'página do projeto'); await foto(m, 'projeto-pagina');
+  await m.evaluate(() => nav('geral')); await m.waitForTimeout(300);
+  ok(await m.$('[data-chg=g-sel-m] option[value="p:' + np.id + '"]') !== null, 'F1 o projeto aparece no seletor de pastas dentro da frente');
+  // editar
+  const abreEdit = async id => { await m.evaluate(id => { const x = document.createElement('i'); x.dataset.id = id; Actions['proj-edit'](x); }, id); await m.waitForSelector('[name=tipo]'); };
+  await m.evaluate(() => dbUpsert('projetos', { id: 'f-arq', nome: 'Arquivada', tipo: 'frente', area_id: 'a-trab', status: 'arquivado' }));
+  await abreEdit('f-nobi');
+  ok(!(await visivel('pai_id')) && await visivel('area_id'), 'F1 frente pede área e não mostra frente de origem');
+  await m.selectOption('[name=tipo]', 'projeto');
+  const ops = await m.$$eval('[name=pai_id] option', e => e.map(x => x.value));
+  ok(ops.includes('f-tip') && !ops.includes('f-nobi') && !ops.includes('f-arq') && !ops.includes('p-pitch'), 'F1 origem só lista frentes não arquivadas e nunca o próprio projeto');
+  await m.selectOption('[name=pai_id]', 'f-tip'); await m.fill('[name=prazo]', '2027-01-31'); await m.tap('.box button[type=submit]'); await m.waitForTimeout(200);
+  ok(await m.evaluate(() => byId('projetos', 'f-nobi').tipo) === 'frente' && /tem 1 projeto dentro/.test(await m.$eval('#toasts', e => e.textContent)), 'F1 frente com projeto dentro não vira projeto com fim, e avisa');
+  await m.selectOption('[name=tipo]', 'frente'); await m.selectOption('[name=area_id]', 'a-fin'); await m.tap('.box button[type=submit]'); await m.waitForTimeout(200);
+  ok(await m.evaluate(id => byId('projetos', 'f-nobi').area_id === 'a-fin' && byId('projetos', 'f-nobi').pai_id === null && byId('projetos', id).area_id === 'a-fin', np.id), 'F1 mudar a área da frente leva os projetos de dentro');
+  await abreEdit('f-nobi'); await m.evaluate(() => { gFiltro().sel = 'f:f-nobi'; }); await m.tap('[data-act=em-del]'); await m.tap('[data-act=m-yes]'); await m.waitForTimeout(400);
+  ok(await m.evaluate(id => !byId('projetos', 'f-nobi') && byId('projetos', id).pai_id === null && byId('projetos', id).tipo === 'projeto', np.id) && await m.$('[data-chg=g-sel-m] option[value="f:' + np.id + '"]') !== null, 'F1 excluir a frente solta os projetos de dentro, que continuam visíveis no Geral');
+  // a partir do campo de tarefa
+  await m.evaluate(() => { nav('hoje'); Actions['qa-tarefa'](); }); await m.waitForSelector('.box .qa-inp');
+  await m.fill('.box .qa-inp', 'Escolher fornecedor #reforma'); await m.tap('[data-act=qa-sub-modal]'); await m.tap('[data-act=qa-criaproj]'); await m.waitForSelector('[name=tipo]');
+  await m.selectOption('[name=tipo]', 'projeto'); await m.selectOption('[name=pai_id]', 'f-casa'); await m.fill('[name=prazo]', '2027-02-10'); await m.tap('.box button[type=submit]'); await m.waitForTimeout(400);
+  ok(await m.evaluate(() => { const p = T('projetos').find(x => x.nome === 'Reforma'), t = T('tarefas').find(x => /fornecedor/.test(x.titulo)); return p && p.pai_id === 'f-casa' && p.area_id === 'a-pes' && t && t.projeto_id === p.id; }), 'F1 criar projeto com fim a partir do campo de tarefa');
+
+  // desfazer exclusão de meta
+  await m.evaluate(() => { dbUpsert('metas', { id: 'mt', nome: 'Meta teste', valor_alvo: 10, valor_atual: 0, vinculo_tipo: 'manual', direcao: 'aumentar' }); dbUpsert('meta_registros', { id: 'mr1', meta_id: 'mt', data: spHoje(), valor: 3 }); dbUpsert('meta_registros', { id: 'mr2', meta_id: 'mt', data: spHoje(), valor: 4 });
+    const x = document.createElement('i'); x.dataset.id = 'mt'; Actions['meta-del'](x); });
+  ok(await m.evaluate(() => !byId('metas', 'mt') && !T('meta_registros').length), 'F1 excluir a meta apaga os registros');
+  await m.evaluate(() => [...document.querySelectorAll('.toast button')].pop().click());
+  ok(await m.evaluate(() => !!byId('metas', 'mt') && T('meta_registros').map(r => r.id + r.valor).sort().join() === 'mr13,mr24'), 'F1 desfazer recria a meta e os registros com os mesmos ids e valores');
+  await m.context().close();
+
+  // prioridades da semana: 12/12/2026 é sábado; segunda = 14/12
+  for (const [q, esp, txt] of [['2026-12-12', '2026-12-14', 'segunda'], ['2026-12-13', '2026-12-14', 'segunda'], ['2026-12-14', '2026-12-14', 'segunda'], ['2026-12-16', '2026-12-16', 'hoje']]) {
+    m = await celular(q + 'T10:00:00-03:00');
+    await m.evaluate(() => { window._revPasso = 3; nav('revisao/semanal'); }); await m.waitForSelector('#rev-p0');
+    await m.fill('#rev-p0', 'Prioridade A'); await m.tap('[data-act=rev-prox]'); await m.waitForSelector('[data-act=rev-concluir]');
+    const pass = await m.$eval('#main', e => e.textContent);
+    await m.tap('[data-act=rev-concluir]'); await m.waitForTimeout(300);
+    const v = await m.evaluate(() => T('tarefas').find(t => t.titulo === 'Prioridade A').vencimento), tt = await m.$eval('#toasts', e => e.textContent);
+    ok(v === esp && tt.includes('P1 de ' + txt) && pass.includes(txt), 'F1 revisão em ' + q + ': prioridade vence em ' + v + ' (' + txt + ')');
+    await m.context().close();
+  }
+  ok(errosM.length === 0, 'F1 sem erros de JavaScript no celular' + (errosM.length ? ': ' + errosM[0] : ''));
 
   // sem emoji / glifo na tela
   const gl = await pg.evaluate(() => /[←-⇿⌀-⏿■-➿⬀-⯿\u{1F000}-\u{1FFFF}]/u.test(document.body.innerText));

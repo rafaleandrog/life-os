@@ -91,6 +91,13 @@ create table if not exists dias (
   encerrado boolean default false);
 
 -- ===== METAS =====
+create table if not exists objetivos (
+  id uuid primary key default gen_random_uuid(),
+  area_id uuid references areas(id) on delete set null,
+  nome text not null, ano int not null,
+  status text not null default 'ativo' check (status in ('ativo','concluido','encerrado')),
+  ordem int default 0, criado_em timestamptz default now());
+
 create table if not exists metas (
   id uuid primary key default gen_random_uuid(),
   nome text not null,
@@ -326,12 +333,17 @@ function enqueue(op, t, payload) {
   if (op === 'up') {
     const pk = TABLES[t];
     const last = S.queue[S.queue.length - 1];
-    if (last && last.op === 'up' && last.t === t) {
+    // com um envio em andamento não se junta a um item que pode já estar saindo: a mudança se perderia
+    if (!S.flushing && last && last.op === 'up' && last.t === t) {
       for (const r of payload) {
         const i = last.rows.findIndex(x => x[pk] === r[pk]);
         if (i < 0) last.rows.push({...r}); else last.rows[i] = {...r};
       }
     } else S.queue.push({ op:'up', t, rows: payload.map(r => ({...r})) });
+    // "Desfazer" antes do envio: o flush manda os 'del' por último e apagaria na nuvem o que acabou de voltar
+    const desfeito = it => it.op === 'del' && it.t === t && payload.some(r => r[pk] === it.id);
+    S.queue = S.queue.filter(it => !desfeito(it));
+    if (S.deadQueue.some(desfeito)) { S.deadQueue = S.deadQueue.filter(it => !desfeito(it)); saveDead(); } // "reenviar" apagaria o item recriado
   } else {
     S.queue.push({ op:'del', t, id: payload });
   }
@@ -345,7 +357,7 @@ const scheduleFlush = debounce(() => flush(), 900);
 
 /* Rótulos amigáveis das tabelas (mensagens de erro em pt-BR) */
 const TABELA_ROTULO = { areas:'área', projetos:'projeto', secoes:'seção', tarefas:'tarefa',
-  habitos:'hábito', habito_registros:'registro de hábito', metas:'meta', meta_registros:'registro de meta',
+  objetivos:'objetivo', habitos:'hábito', habito_registros:'registro de hábito', metas:'meta', meta_registros:'registro de meta',
   lancamentos_financeiros:'lançamento', investimentos_ativos:'ativo', investimentos_movimentos:'movimento',
   investimentos_saldos:'saldo', treino_planilhas:'planilha de treino', treino_sessoes:'sessão de treino',
   treino_registros:'registro de treino', corridas:'corrida', corpo_registros:'medida corporal',
@@ -386,6 +398,13 @@ function normalizar(t, row, userId) {
   if (!cols) { Object.assign(out, row); }
   else for (const c of cols) { const v = row[c]; out[c] = (v === undefined ? null : v); }
   if (t === 'projetos' && !out.tipo) out.tipo = 'frente'; // coluna NOT NULL no banco
+  if (t === 'metas') { // idem: linha criada antes da migração não tem esses campos
+    if (!out.tipo) out.tipo = 'numero';
+    if (!out.status) out.status = out.concluida ? 'batida' : 'ativa';
+    if (out.valor_inicial == null) out.valor_inicial = 0;
+    if (!Array.isArray(out.trimestres_chave)) out.trimestres_chave = [];
+  }
+  if (t === 'objetivos' && !out.status) out.status = 'ativo';
   if (userId != null) out.user_id = userId;
   return out;
 }
@@ -410,6 +429,7 @@ function notificarFalhaSync(e, it) {
   toast(msg + dica, { icone:'<i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>', ms:7000 });
 }
 
+let _enviados = 0; // linhas que a nuvem já confirmou (gravadas ou apagadas): diz ao pullAll se a foto baixada envelheceu
 async function flush(forcar) {
   if (S.flushing) return;
   if (S.syncPausado && !forcar) { atualizarSyncUI(); return; }   // não retenta em loop: espera o usuário
@@ -433,8 +453,11 @@ async function flush(forcar) {
     for (const it of ordenada) {
       if (S.queue.indexOf(it) < 0) continue;
       if (it.op === 'del') {
-        try { await sb('DELETE', it.t + '?' + TABLES[it.t] + '=eq.' + encodeURIComponent(it.id)); removerDaFila(it); }
+        try { await sb('DELETE', it.t + '?' + TABLES[it.t] + '=eq.' + encodeURIComponent(it.id)); _enviados++; removerDaFila(it);
+          // apagado por nós: se voltar por "Desfazer", o próximo pull não pode tomá-lo por exclusão remota
+          if (S.vistos.t[it.t]) { S.vistos.t[it.t] = S.vistos.t[it.t].filter(id => id !== it.id); saveVistos(); } }
         catch (e) {
+          if (S.queue.indexOf(it) < 0) continue;   // desfeito durante o envio: não há mais o que apagar
           S.syncErr = e.msg || String(e);
           if (e.tipo === 'rede' || e.tipo === 'servidor') { transitorio = true; notificarFalhaSync(e); break laco; }
           if (e.tipo === 'auth' || e.tipo === 'tabela') { S.syncPausado = true; notificarFalhaSync(e); break laco; }
@@ -447,6 +470,7 @@ async function flush(forcar) {
       // 'up' — UM registro por requisição, normalizado (à prova de "All object keys must match")
       const oc = ON_CONFLICT[it.t] || TABLES[it.t];
       const restantes = it.rows.slice();
+      if (it.t === 'projetos') restantes.sort((a, b) => (a.pai_id ? 1 : 0) - (b.pai_id ? 1 : 0)); // frente antes do projeto dentro dela
       while (restantes.length) {
         const r = restantes[0];
         const s = sanearLinha(it.t, r);
@@ -454,7 +478,7 @@ async function flush(forcar) {
         const payload = normalizar(it.t, s.row, me.id);   // cada linha pertence à conta logada (RLS)
         try {
           await sb('POST', it.t + '?on_conflict=' + oc, [payload], { Prefer: 'resolution=merge-duplicates,return=minimal' });
-          restantes.shift();
+          _enviados++; restantes.shift();
         } catch (e) {
           S.syncErr = e.msg || String(e);
           if (e.tipo === 'rede' || e.tipo === 'servidor') { transitorio = true; it.rows = restantes; saveQueue(); notificarFalhaSync(e); break laco; }
@@ -476,6 +500,8 @@ async function flush(forcar) {
     if (typeof document !== 'undefined' && document.querySelector && document.querySelector('.task .saving')) render({ manterScroll:true, semFade:true });
   } else if (transitorio && !S.syncPausado) {
     agendarRetry();
+  } else if (!S.syncPausado && S.queue.length && me && me.id) {
+    scheduleFlush();   // mudanças feitas durante o envio
   }
   atualizarSyncUI();
 }
@@ -571,21 +597,33 @@ function memorizarVistos(novo) {
   S.vistos = { uid, t: Object.fromEntries(Object.keys(TABLES).map(t => [t, novo[t].map(r => r[TABLES[t]])])) };
   saveVistos();
 }
+/* A foto da nuvem só vale se nenhum envio terminou nem estava no ar enquanto ela era baixada: uma foto
+   anterior ao envio não tem o que acabou de sair da fila, e aplicá-la desfaria a mudança no aparelho. */
+const PULL_TENTATIVAS = 4;
+async function esperarEnvio() { for (let i = 0; S.flushing && i < 100; i++) await new Promise(ok => setTimeout(ok, 100)); } // no máximo 10 s
 async function pullAll(silencioso) {
   if (!CFG.url || !CFG.key || !usuarioAutenticado()) return false;
   if (!navigator.onLine) return false; // offline: não lê; pendências ficam na fila
-  let novo;
+  let novo, valida = false, jaEnviou = false;
   try {
-    novo = await baixarTudo();
-    // 1) exclusões feitas fora do app: limpa cache e fila ANTES de enviar qualquer coisa
-    const excl = detectarExcluidosNaNuvem(novo);
-    if (Object.keys(excl).length) aplicarExclusoesRemotas(excl);
-    // 2) quarentena velha deixa de existir (nunca é reenviada sozinha)
-    const vivos = S.deadQueue.filter(it => !quarentenaVelha(it));
-    if (vivos.length !== S.deadQueue.length) { S.deadQueue = vivos; saveDead(); }
-    // 3) envia o que sobrou e, se enviou algo, baixa de novo para o snapshot incluir o enviado
-    if (S.queue.length) { await flush(); if (!S.queue.length) novo = await baixarTudo(); }
+    for (let i = 0; i < PULL_TENTATIVAS && !valida; i++) {
+      await esperarEnvio();
+      const antes = _enviados, envelheceu = () => S.flushing || _enviados !== antes;
+      novo = await baixarTudo();
+      if (envelheceu()) continue;
+      // 1) exclusões feitas fora do app: limpa cache e fila ANTES de enviar qualquer coisa
+      const excl = detectarExcluidosNaNuvem(novo);
+      if (Object.keys(excl).length) aplicarExclusoesRemotas(excl);
+      // 2) quarentena velha deixa de existir (nunca é reenviada sozinha)
+      const vivos = S.deadQueue.filter(it => !quarentenaVelha(it));
+      if (vivos.length !== S.deadQueue.length) { S.deadQueue = vivos; saveDead(); }
+      // 3) envia o que sobrou (uma vez) e, se enviou algo, baixa de novo para a foto incluir o enviado;
+      //    o que entrar na fila depois disso é misturado por cima da foto, em mesclarPendentes
+      if (S.queue.length && !jaEnviou) { jaEnviou = true; await flush(); if (envelheceu()) continue; }
+      valida = true;
+    }
   } catch (e) { S.syncErr = e.msg || String(e); atualizarSyncUI(); return false; } // blip de rede: não sobrescreve
+  if (!valida) { S.syncErr = 'Há mudanças sendo enviadas agora. Tente atualizar de novo em instantes.'; atualizarSyncUI(); return false; } // o próximo pull resolve
   const totalNuvem = Object.values(novo).reduce((a, arr) => a + arr.length, 0);
   const totalLocal = Object.values(S.data).reduce((a, arr) => a + arr.length, 0);
   if (!totalNuvem && totalLocal) return 'vazio'; // resposta vazia nunca apaga o aparelho (RLS/sessão expirada devolve []); o chamador reenvia o local
@@ -603,7 +641,8 @@ async function pullAll(silencioso) {
 async function fullPush() { // conectar depois: envia tudo que existe localmente
   for (const t of Object.keys(TABLES)) {
     if (SOMENTE_LEITURA.has(t)) continue;
-    const rows = T(t);
+    // frente antes do projeto que aponta para ela (pai_id é chave para a própria tabela)
+    const rows = t === 'projetos' ? ordenar(T(t), p => p.pai_id ? 1 : 0) : T(t);
     for (let i = 0; i < rows.length; i += 200) enqueue('up', t, rows.slice(i, i + 200));
   }
   await flush();
@@ -613,11 +652,11 @@ async function fullPush() { // conectar depois: envia tudo que existe localmente
    para o registro canônico (o mais antigo) e apagando os excedentes no banco.
    Corrige bancos que já acumularam áreas/categorias/etc. repetidas. Retorna nº removido. */
 const DEDUP_PLANOS = [
-  { t:'areas', chave:r=>r.nome, filhos:[['projetos','area_id'],['tarefas','area_id'],['habitos','area_id'],['metas','area_id'],['livros','area_id'],['textos','area_id'],['blocos','area_id']] },
+  { t:'areas', chave:r=>r.nome, filhos:[['projetos','area_id'],['tarefas','area_id'],['habitos','area_id'],['objetivos','area_id'],['metas','area_id'],['livros','area_id'],['textos','area_id'],['blocos','area_id']] },
   { t:'categorias_financeiras', chave:r=>r.nome, filhos:[['lancamentos_financeiros','categoria_id']] },
   { t:'contas_financeiras', chave:r=>r.nome, filhos:[['lancamentos_financeiros','conta_id']] },
   { t:'etiquetas', chave:r=>r.nome, filhos:[] }, // referenciadas por nome (text[]), sem repontar
-  { t:'projetos', chave:r=>(r.area_id||'')+'|'+r.nome, filhos:[['secoes','projeto_id'],['tarefas','projeto_id'],['blocos','projeto_id']] },
+  { t:'projetos', chave:r=>(r.area_id||'')+'|'+(r.tipo||'frente')+'|'+(r.pai_id||'')+'|'+r.nome, filhos:[['projetos','pai_id'],['secoes','projeto_id'],['tarefas','projeto_id'],['blocos','projeto_id']] },
   { t:'secoes', chave:r=>(r.projeto_id||'')+'|'+r.nome, filhos:[['tarefas','secao_id']] },
   { t:'treino_planilhas', chave:r=>r.nome, filhos:[['treino_exercicios','planilha_id'],['treino_sessoes','planilha_id']] },
   { t:'investimentos_ativos', chave:r=>r.nome, filhos:[['investimentos_movimentos','ativo_id'],['investimentos_saldos','ativo_id']] }
@@ -744,7 +783,8 @@ async function sincronizarNuvemInicial(silencioso) {
   }
 }
 window.LifeOSAfterAuthChange = state => {
-  if (state && state.user) sincronizarNuvemInicial(true).catch(e => { S.syncErr = e.msg || String(e); atualizarSyncUI(); });
+  if (state && state.user) sincronizarNuvemInicial(true).catch(e => { S.syncErr = e.msg || String(e); atualizarSyncUI(); })
+    .then(() => { if (ROTAS_COM_METAS.has(rotaAtual().nome)) metasGarantirFinancas(); }); // a 1ª tela sai antes do login
 };
 window.addEventListener('online', () => {
   toast('Internet de volta — sincronizando…', {icone:'<i class="fa-solid fa-globe" aria-hidden="true"></i>'});
@@ -852,8 +892,8 @@ function lerForm(box, fields) {
   }
   return ok ? o : null;
 }
-function editModal(o) { // {titulo, fields, vals, onSave, onDelete, extra, salvar}
-  modal('<div class="bx-h"><div class="h2">'+esc(o.titulo)+'</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
+function editModal(o) { // {titulo, fields, vals, onSave, onDelete, extra, salvar, validar(vals) → mensagem de erro}
+  modal('<div class="bx-h"><div class="h2">'+esc(o.titulo)+'</div><button class="iconbtn" data-act="m-close" aria-label="Fechar"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + '<form data-sub="em-save">'+formHTML(o.fields, o.vals)+(o.extra||'')
     + '<div class="bx-foot">'
     + (o.onDelete ? '<button type="button" class="btn danger" data-act="em-del">Excluir</button><span class="sp"></span>' : '')
@@ -861,7 +901,9 @@ function editModal(o) { // {titulo, fields, vals, onSave, onDelete, extra, salva
     + '<button type="submit" class="btn primary">'+esc(o.salvar||'Salvar')+'</button></div></form>',
     { onMount: ov => {
         ov._fields = o.fields;
-        Actions['em-save'] = form => { const vals = lerForm(form, o.fields); if (!vals) return; closeModal(); o.onSave(vals); };
+        Actions['em-save'] = form => { const vals = lerForm(form, o.fields); if (!vals) return;
+          const erro = o.validar && o.validar(vals); if (erro) { toast(erro, {icone:'<i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>', ms:6000}); return; }
+          closeModal(); o.onSave(vals); };
         if (o.onDelete) Actions['em-del'] = () => confirmBox('Excluir mesmo? Você poderá desfazer logo em seguida.', () => { closeModal(); o.onDelete(); }, {perigo:1, sim:'Excluir'});
         if (o.onMount) o.onMount(ov);
       } });
@@ -1043,6 +1085,27 @@ alter table nutricao_perfil add column if not exists peso numeric;
 alter table nutricao_perfil add column if not exists objetivo text;
 alter table nutricao_perfil add column if not exists meta_peso_semana numeric;
 alter table nutricao_perfil add column if not exists nivel_atividade text;
+
+-- metas e missão do dia (mesmo conteúdo de supabase/migrations/20261231_metas_missao.sql)
+grant select, insert, update, delete on objetivos to authenticated;
+alter table metas add column if not exists objetivo_id uuid references objetivos(id) on delete set null;
+alter table metas add column if not exists valor_inicial numeric not null default 0;
+alter table metas add column if not exists tipo text not null default 'numero' check (tipo in ('numero','sim_nao'));
+alter table metas add column if not exists status text not null default 'ativa' check (status in ('fila','ativa','batida','encerrada'));
+alter table metas add column if not exists trimestres_chave int[] not null default '{}' check (trimestres_chave <@ array[1,2,3,4]);
+alter table metas add column if not exists mentor text;
+alter table projetos add column if not exists meta_id uuid references metas(id) on delete set null;
+alter table habitos add column if not exists meta_id uuid references metas(id) on delete set null;
+alter table habitos add column if not exists hora time;
+alter table habitos add column if not exists duracao_min int check (duracao_min > 0);
+alter table habitos add column if not exists versao_minima text;
+alter table tarefas add column if not exists meta_id uuid references metas(id) on delete set null;
+alter table tarefas add column if not exists versao_minima text;
+alter table dias add column if not exists missao_tipo text check (missao_tipo in ('tarefa','rotina'));
+alter table dias add column if not exists missao_id uuid;
+alter table dias add column if not exists missao_resultado text check (missao_resultado in ('completa','minima','nao_feita'));
+alter table dias add column if not exists missao_motivo text check (missao_motivo in ('tempo','clareza','energia','sentido'));
+update metas set status = 'batida' where concluida and status = 'ativa';
 
 -- chaves únicas passam a valer por usuário
 alter table etiquetas drop constraint if exists etiquetas_nome_key;
@@ -1726,7 +1789,7 @@ function ofereceCriarProjeto(p, depois) {
     + '<button class="btn primary" data-act="qa-criaproj">Criar projeto</button></div>');
   Actions['qa-semproj'] = () => { closeModal(); p.projeto_id = null; p.projetoDesconhecido = null; depois(); };
   Actions['qa-criaproj'] = () => { closeModal();
-    editModal({ titulo:'Novo projeto', fields: resolveOpts(projFields), vals:{ nome: ucfirst(nome), icone:'<i class="fa-solid fa-folder" aria-hidden="true"></i>', status:'ativo' },
+    projModal({ titulo:'Novo projeto', vals:{ nome: ucfirst(nome), icone:'<i class="fa-solid fa-folder" aria-hidden="true"></i>', status:'ativo' },
       onSave: v => { const np = dbUpsert('projetos', v); p.projeto_id = np.id; p.projetoDesconhecido = null; depois(); } });
   };
 }
@@ -2211,9 +2274,12 @@ function vistaProjetoHTML(pid) {
   const todas = T('tarefas').filter(t => t.projeto_id === pid && !t.abandonada);
   const feitas = todas.filter(t => t.concluida).length;
   const pct = todas.length ? Math.round(feitas/todas.length*100) : 0;
-  let html = '<div class="row" style="margin-bottom:6px"><div class="h1" style="flex:1">'+projLabelHTML(p)+'</div>'
-    + '<button class="btn small" data-act="proj-edit" data-id="'+pid+'"><i class="fa-solid fa-pen" aria-hidden="true"></i></button></div>'
-    + '<div class="row" style="margin-bottom:10px">'+areaChipHTML(p.area_id)
+  const pai = p.tipo === 'projeto' && byId('projetos', p.pai_id);
+  let html = '<div class="row" style="margin-bottom:6px"><div class="h1" style="flex:1;min-width:0;overflow-wrap:anywhere">'+projLabelHTML(p)+'</div>'
+    + '<button class="btn small" data-act="proj-edit" data-id="'+pid+'" aria-label="Editar projeto"><i class="fa-solid fa-pen" aria-hidden="true"></i></button></div>'
+    + (p.tipo !== 'projeto' && p.status !== 'arquivado' ? '<div class="row" style="margin-bottom:10px"><button class="btn" data-act="proj-add" data-pai="'+pid+'"><i class="fa-solid fa-folder-plus" aria-hidden="true"></i> Novo projeto nesta frente</button></div>' : '')
+    + '<div class="row wrap" style="margin-bottom:10px">'+areaChipHTML(p.area_id)
+    + (pai ? '<span class="badge">'+esc(pai.nome)+'</span>' : '')
     + '<span class="badge'+(p.status==='ativo'?' ok':'')+'">'+esc(p.status||'ativo')+'</span>'
     + (p.prazo?'<span class="badge">até '+fmtData(p.prazo)+'</span>':'')
     + '<div class="bar" style="flex:1;max-width:200px"><i style="width:'+pct+'%"></i></div><span class="tiny muted">'+pct+'%</span></div>'
@@ -2305,25 +2371,66 @@ act('filtro-del', el => { const f = {...byId('filtros', el.dataset.id)}; dbDelet
 /* ---- projetos / seções CRUD ---- */
 const projFields = [
   {k:'nome', l:'Nome', req:1, foco:1},
+  {k:'tipo', t:'sel', l:'Tipo', def:'frente', opts:[{v:'frente',t:'Frente (assunto contínuo)'},{v:'projeto',t:'Projeto com fim (dentro de uma frente)'}]},
+  {k:'pai_id', t:'sel', l:'Frente de origem', dica:'a área do projeto é a da frente', opts: () => optsFrentes()},
   {k:'icone', l:'Emoji do projeto', meia:1, def:'📁'},
   {k:'area_id', t:'sel', l:'Área da vida (obrigatória)', meia:1, req:1, opts: () => optsAreas(true)},
   {k:'status', t:'sel', l:'Status', meia:1, opts:[['ativo','ativo'],['pausado','pausado'],['concluido','concluído'],['arquivado','arquivado']].map(([v,t])=>({v,t}))},
   {k:'prazo', t:'date', l:'Prazo', meia:1}
 ];
 const resolveOpts = fields => fields.map(f => ({...f, opts: typeof f.opts === 'function' ? f.opts() : f.opts}));
-act('proj-add', () => { closeModal(); editModal({ titulo:'Novo projeto', fields: resolveOpts(projFields),
-  onSave: v => { const p = dbUpsert('projetos', v); nav('geral/projeto/'+p.id); } }); });
+const optsFrentes = atual => [{v:'',t:'— escolha a frente —'}].concat(ordenar(T('projetos').filter(p => p.id === atual || (p.tipo !== 'projeto' && p.status !== 'arquivado')), p => norm(p.nome))
+  .map(p => ({v:p.id, t:p.nome + (p.status === 'arquivado' ? ' (arquivada)' : '')})));
+const projetosDaFrente = id => T('projetos').filter(p => p.pai_id === id);
+/* Formulário único de projeto (novo, editar e a partir do campo de tarefa).
+   Frente: área obrigatória, sem origem. Projeto com fim: frente e prazo obrigatórios; a área vem da frente. */
+function projModal(o) { // {titulo, vals, id, onSave, onDelete}
+  const fields = resolveOpts(projFields), campo = k => fields.find(f => f.k === k);
+  campo('pai_id').opts = optsFrentes(o.vals.pai_id).filter(x => x.v !== o.id);   // nunca dentro de si mesmo
+  editModal({ titulo: o.titulo, fields, vals: o.vals, onDelete: o.onDelete,
+    onMount: ov => {
+      const el = k => ov.querySelector('[name="'+k+'"]');
+      const ajustar = () => {
+        const comFim = el('tipo').value === 'projeto';
+        campo('pai_id').req = campo('prazo').req = comFim ? 1 : 0; campo('area_id').req = comFim ? 0 : 1;
+        el('pai_id').closest('.field').style.display = comFim ? '' : 'none';
+        el('area_id').closest('.field').style.display = comFim ? 'none' : '';
+        for (const k of ['pai_id', 'prazo']) el(k).closest('.field').querySelector('label').textContent = campo(k).l + (comFim ? ' *' : '');
+      };
+      el('tipo').addEventListener('change', ajustar); ajustar();
+    },
+    validar: v => {
+      const n = o.id ? projetosDaFrente(o.id).length : 0;
+      if (v.tipo === 'projeto' && n) return 'Esta frente tem '+n+' projeto'+(n===1?'':'s')+' dentro. Mova '+(n===1?'esse projeto':'esses projetos')+' para outra frente antes de mudar o tipo.';
+      if (v.tipo === 'projeto' && !byId('projetos', v.pai_id)) return 'Escolha a frente de origem.';
+      return '';
+    },
+    onSave: v => {
+      if (v.tipo === 'projeto') v.area_id = byId('projetos', v.pai_id).area_id; else v.pai_id = null;
+      o.onSave(v);
+    } });
+}
+/* data-pai: abre já como projeto com fim dentro dessa frente */
+act('proj-add', el => { const pai = (el && el.dataset.pai) || ''; closeModal();
+  projModal({ titulo:'Novo projeto', vals:{ tipo: optsFrentes().length > 1 ? 'projeto' : 'frente', pai_id: pai },
+    onSave: v => { const p = dbUpsert('projetos', v); nav('geral/projeto/'+p.id); } }); });
 act('proj-edit', el => {
-  const p = byId('projetos', el.dataset.id);
-  editModal({ titulo:'Editar projeto', fields: resolveOpts(projFields), vals: p,
-    onSave: v => { dbPatch('projetos', p.id, v); render(); },
+  const p = byId('projetos', el.dataset.id); if (!p) return;
+  projModal({ titulo:'Editar projeto', id: p.id, vals: p,
+    onSave: v => {
+      dbPatch('projetos', p.id, v);
+      projetosDaFrente(p.id).filter(f => f.area_id !== p.area_id).forEach(f => dbPatch('projetos', f.id, { area_id: p.area_id }));
+      render();
+    },
     onDelete: () => {
-      const secs = T('secoes').filter(s => s.projeto_id === p.id);
+      const secs = T('secoes').filter(s => s.projeto_id === p.id), filhos = projetosDaFrente(p.id);
       T('tarefas').filter(t => t.projeto_id === p.id).forEach(t => dbPatch('tarefas', t.id, {projeto_id:null, secao_id:null}));
+      filhos.forEach(f => dbPatch('projetos', f.id, { pai_id: null }));
       secs.forEach(s => dbDelete('secoes', s.id));
       dbDelete('projetos', p.id);
+      if (FILTROS.geral && /^[fp]:/.test(FILTROS.geral.sel || '') && FILTROS.geral.sel.slice(2) === p.id) FILTROS.geral.sel = '';
       nav('geral');
-      toast('Projeto excluído. As tarefas foram para a caixa de entrada.');
+      toast('Projeto excluído. As tarefas foram para a caixa de entrada.' + (filhos.length ? ' Os projetos que estavam dentro continuam, sem frente.' : ''));
     } });
 });
 /* Seções criadas à mão saíram de cena com o padrão automático (#24). A tabela
@@ -3063,8 +3170,8 @@ function ritualBotoesHTML() {
    sendo de hoje). Atrasadas e a semana ficam em seções próprias na tela Hoje, de onde
    você pode enviar ao plano quando quiser. O plano é salvo em `configuracoes` (chave
    plano_dia): { data, projetos: [chaves selecionadas], ordem: [ids no plano] }. */
-function planoDia() { const p = getCfg('plano_dia', null); return (p && p.data === hoje() && Array.isArray(p.ordem)) ? p : null; }
-function salvarPlanoDia(projetos, ordem) { setCfg('plano_dia', { data: hoje(), projetos, ordem }); }
+function planoDia() { const p = getCfg('plano_dia', null); return (p && p.data === spHoje() && Array.isArray(p.ordem)) ? p : null; }
+function salvarPlanoDia(projetos, ordem) { setCfg('plano_dia', { data: spHoje(), projetos, ordem }); }
 function janelaMin() { return Math.max(1, Number(getCfg('janela_util', 8))) * 60; }
 /* ---- Passo 1 do ritual: decidir as atrasadas (#23) ----
    Atrasadas ficavam fora do "Planejar o dia" e eram esquecidas. Agora são a
@@ -3073,7 +3180,7 @@ function janelaMin() { return Math.max(1, Number(getCfg('janela_util', 8))) * 60
    (prioridade → duração, corte na janela útil). As não escolhidas continuam
    atrasadas, intactas, para decidir depois na tela Hoje. */
 function planejarDia() {
-  const atrasadas = ordenar(tarefasPendentes().filter(secaoPadrao('atrasadas').teste), t => t.vencimento);
+  const atrasadas = ordenar(tarefasPendentes().filter(t => t.vencimento && t.vencimento < spHoje()), t => t.vencimento);
   window._planAtr = { lista: atrasadas, sel: new Set() };
   if (!atrasadas.length) { planejarProjetos(); return; }
   modal('<div id="plan-box"></div>', { onMount: () => planAtrasadasDraw(), fixo: true });
@@ -3082,7 +3189,7 @@ function planAtrasadasDraw() {
   const box = $('#plan-box'); if (!box) return;
   const A = window._planAtr;
   const linha = t => {
-    const on = A.sel.has(t.id), proj = byId('projetos', t.projeto_id), dias = diffDias(t.vencimento, hoje());
+    const on = A.sel.has(t.id), proj = byId('projetos', t.projeto_id), dias = diffDias(t.vencimento, spHoje());
     return '<div class="item" data-act="plan-atr-tog" data-id="'+t.id+'">'
       + '<span class="check p'+(t.prioridade||4)+(on?' ck':'')+'" style="pointer-events:none"></span>'
       + '<div class="grow"><div class="ttl">'+esc(t.titulo)+'</div><div class="sub">'
@@ -3091,7 +3198,7 @@ function planAtrasadasDraw() {
   };
   const escolhidas = A.lista.filter(t => A.sel.has(t.id));
   const soma = sum(escolhidas.map(estMin)), janela = janelaMin();
-  box.innerHTML = '<div class="bx-h"><div class="h2"><i class="fa-solid fa-sun" aria-hidden="true"></i> 1/2 · Atrasadas</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
+  box.innerHTML = '<div class="bx-h"><div class="h2"><i class="fa-solid fa-sun" aria-hidden="true"></i> 1/2 · Atrasadas</div><button class="iconbtn" data-act="m-close" aria-label="Fechar"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + '<p class="muted small" style="margin-top:0">Antes de montar o dia: <b>quais destas '+A.lista.length+' atrasada'+(A.lista.length===1?'':'s')+' entram hoje?</b> '
     + 'As escolhidas passam a valer como tarefas de hoje e seguem as regras normais do planejamento. As demais continuam atrasadas — dá para decidir depois na tela Hoje.</p>'
     + '<div class="row wrap" style="gap:6px;margin-bottom:8px"><button class="btn small" data-act="plan-atr-todas">Selecionar todas</button>'
@@ -3111,14 +3218,14 @@ act('plan-atr-ok', () => planejarProjetos());
 function planejarProjetos() {
   const A = window._planAtr || { sel: new Set() };
   // as atrasadas escolhidas entram no mesmo bolo das de hoje
-  const doDia = tarefasPendentes().filter(t => t.vencimento === hoje() || A.sel.has(t.id));
+  const doDia = tarefasPendentes().filter(t => t.vencimento === spHoje() || A.sel.has(t.id));
   const grupos = {};
   for (const t of doDia) { const k = t.projeto_id || '__none__'; (grupos[k] = grupos[k] || []).push(t); }
   const chaves = Object.keys(grupos).sort((a, b) => (a === '__none__') - (b === '__none__')
     || (byId('projetos', a) ? norm(byId('projetos', a).nome) : '').localeCompare(byId('projetos', b) ? norm(byId('projetos', b).nome) : ''));
   const veioDoPasso1 = !!$('#plan-box');   // já existe caixa aberta: reaproveita em vez de empilhar
   if (!chaves.length) {
-    const vazio = '<div class="bx-h"><div class="h2"><i class="fa-solid fa-sun" aria-hidden="true"></i> Planejar o dia</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
+    const vazio = '<div class="bx-h"><div class="h2"><i class="fa-solid fa-sun" aria-hidden="true"></i> Planejar o dia</div><button class="iconbtn" data-act="m-close" aria-label="Fechar"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
       + '<div class="empty"><span class="em"><i class="fa-solid fa-cloud-sun" aria-hidden="true"></i></span>Nenhuma tarefa com vencimento hoje.'
       + (A.lista && A.lista.length ? '<br>Você deixou todas as atrasadas de fora — volte e escolha alguma, ou crie tarefas para hoje.' : '<br>Crie tarefas para hoje (ou envie atrasadas/da semana ao plano) e volte aqui.')
       + '</div><div class="bx-foot">'
@@ -3166,11 +3273,11 @@ function planDraw() {
   const foraN = tarefas.length - cut, over = soma > janela;
   const A = window._planAtr || { lista: [], sel: new Set() };
   const temPasso1 = !!(A.lista && A.lista.length);
-  box.innerHTML = '<div class="bx-h"><div class="h2"><i class="fa-solid fa-sun" aria-hidden="true"></i> '+(temPasso1?'2/2 · ':'')+'Planejar o dia</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
+  box.innerHTML = '<div class="bx-h"><div class="h2"><i class="fa-solid fa-sun" aria-hidden="true"></i> '+(temPasso1?'2/2 · ':'')+'Planejar o dia</div><button class="iconbtn" data-act="m-close" aria-label="Fechar"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + (temPasso1 ? '<div class="banner '+(A.sel.size?'acc':'warn')+'">'+(A.sel.size
-        ? '⏰ '+A.sel.size+' atrasada'+(A.sel.size===1?'':'s')+' entra'+(A.sel.size===1?'':'m')+' no dia — passam a valer como de hoje ao confirmar.'
-        : '⏰ Nenhuma atrasada escolhida — elas continuam atrasadas.')
-      + '<span class="sp"></span><button class="btn small ghost" data-act="plan-voltar-atr">rever</button></div>' : '')
+        ? '<i class="fa-solid fa-alarm-clock" aria-hidden="true"></i><span class="bn-t">'+A.sel.size+' atrasada'+(A.sel.size===1?'':'s')+' entra'+(A.sel.size===1?'':'m')+' no dia — passam a valer como de hoje ao confirmar.'
+        : '<i class="fa-solid fa-alarm-clock" aria-hidden="true"></i><span class="bn-t">Nenhuma atrasada escolhida — elas continuam atrasadas.')
+      + '</span><button class="btn small ghost" data-act="plan-voltar-atr">rever</button></div>' : '')
     + '<p class="muted small" style="margin-top:0">Escolha os projetos do dia (todos já vêm marcados). A lista é montada por <b>prioridade da tarefa</b> <i class="fa-solid fa-arrow-right" aria-hidden="true"></i> menor duração, até o limite de <b>'+fmtMin(janela)+'</b>. O que passar fica <b>fora do plano</b> (mas continua de hoje).</p>'
     + '<div class="row wrap" style="gap:6px;margin-bottom:10px">'+(chips || '<span class="tiny muted">Nenhum projeto com tarefa hoje.</span>')+'</div>'
     + '<div class="card pad0"><div class="list" style="padding:0 10px;max-height:44vh;overflow:auto">'
@@ -3188,9 +3295,9 @@ act('plan-concluir', () => {
   const ordem = tarefas.slice(0, cut).map(t => t.id);   // só o que coube no limite entra no plano
   // só agora as atrasadas escolhidas viram tarefas de hoje: cancelar no meio não mexe em nada
   let repro = 0;
-  for (const t of tarefas) if (A.sel.has(t.id) && t.vencimento !== hoje()) { dbPatch('tarefas', t.id, { vencimento: hoje() }); repro++; }
+  for (const t of tarefas) if (A.sel.has(t.id) && t.vencimento !== spHoje()) { dbPatch('tarefas', t.id, { vencimento: spHoje() }); repro++; }
   salvarPlanoDia([...P.sel], ordem);
-  dbUpsert('dias', { data: hoje(), ...(diaRow()||{}), planejado: true });
+  dbUpsert('dias', { data: spHoje(), ...(diaRow(spHoje())||{}), planejado: true });
   closeModal(true); render();
   const foraN = tarefas.length - cut;
   toast('Dia planejado — '+ordem.length+' no plano'+(foraN?' · '+foraN+' fora':'')+(repro?' · '+repro+' atrasada'+(repro===1?'':'s')+' para hoje':'')+'', {icone:'<i class="fa-solid fa-sun" aria-hidden="true"></i>', ms:4000});
@@ -3198,14 +3305,14 @@ act('plan-concluir', () => {
 /* enviar uma tarefa (de hoje-fora-do-plano, atrasada ou da semana) ao plano do dia — nunca bloqueia, só avisa se estourar 8h */
 act('plan-add', el => {
   const t = byId('tarefas', el.dataset.id); if (!t) return;
-  if (t.vencimento !== hoje()) dbPatch('tarefas', t.id, { vencimento: hoje() });
+  if (t.vencimento !== spHoje()) dbPatch('tarefas', t.id, { vencimento: spHoje() });
   const p = planoDia();
   const projs = p && Array.isArray(p.projetos) ? p.projetos.slice() : [];
   const pk = t.projeto_id || '__none__'; if (!projs.includes(pk)) projs.push(pk);
   const ordem = p ? p.ordem.slice() : [];
   if (!ordem.includes(t.id)) ordem.push(t.id);
   salvarPlanoDia(projs, ordem);
-  dbUpsert('dias', { data: hoje(), ...(diaRow()||{}), planejado: true });
+  dbUpsert('dias', { data: spHoje(), ...(diaRow(spHoje())||{}), planejado: true });
   const cap = capacidadeDia();
   if (cap.pct > 1) toast('“'+esc(t.titulo)+'” no plano — dia acima de '+fmtMin(cap.janela)+' ('+fmtMin(cap.min)+')', {icone:'<i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>', ms:3800});
   else toast('“'+esc(t.titulo)+'” no plano', {icone:'<i class="fa-solid fa-thumbtack" aria-hidden="true"></i>'});
@@ -4929,25 +5036,47 @@ function relatorioTabHTML(ini) {
     + svgPizza(linhas.map(l => ({ label: l.a.nome, valor: Math.round(l.plan), cor: l.a.cor })), { fmt: v => fmtMin(v) }) + '</div>';
 }
 /* ════════════════ ETAPA 12 — METAS (vínculos automáticos + visão anual) ════════════════ */
-const VINCULOS_META = [
-  ['', '✋ manual'], ['habito', '🔁 hábito'], ['categoria_financeira', '💰 categoria financeira'],
-  ['corrida_km', '🏃 km de corrida'], ['livros', '📚 livros concluídos'],
-  ['treino_sessoes', '🏋️ sessões de treino'], ['peso', '⚖️ peso corporal'], ['patrimonio', '📈 patrimônio']
+const VINCULOS_META = [ // só texto: os rótulos vão para <option>
+  ['', 'manual'], ['habito', 'hábito'], ['categoria_financeira', 'categoria financeira'], ['aportes', 'aportes em investimentos'],
+  ['corrida_km', 'km de corrida'], ['livros', 'livros concluídos'],
+  ['treino_sessoes', 'sessões de treino'], ['peso', 'peso corporal'], ['patrimonio', 'patrimônio']
 ];
 function janelaMeta(m) {
   if (m.ano) return [m.ano + '-01-01', m.ano + '-12-31'];
   const ini = (m.criado_em || nowISO()).slice(0, 10);
   return [ini, m.prazo || '9999-12-31'];
 }
+/* As regras ficam em assets/services/metas.js (MetasCalc); aqui só se juntam os dados. */
+const projetoPorId = id => byId('projetos', id);
+const metaAtiva = m => MetasCalc.metaAtiva(m);
+const metaDe = tarefa => byId('metas', MetasCalc.metaIdDe(tarefa, projetoPorId)) || null;
+function metaBatida(m) { const p = metaProgresso(m); return MetasCalc.batida(m, p.semDados ? null : p.atual); }
+
+/* Valor vindo de Finanças: { atual (null = não sei), estado, ate, mes (o mês usado nas metas de reduzir) } */
+function metaFinanceira(m, ini, fim) {
+  metasGarantirFinancas();
+  const estado = movMetasEstado(), r = { atual: null, estado, ate: null, mes: null };
+  if (estado !== 'ok') return r;
+  const c = MOV.metas, cat = m.vinculo_tipo === 'aportes' ? null : byId('categorias_financeiras', m.vinculo_id);
+  if (m.vinculo_tipo !== 'aportes' && !cat) return { ...r, estado: 'sem_categoria' };
+  const porMes = cat ? c.porCat[movMetasChave(cat.tipo === 'entrada' ? 'receita' : 'despesa', cat.nome)] : c.aportes;
+  r.ate = c.ultimaData;
+  if (!porMes || !Object.keys(porMes).length) return { ...r, estado: cat ? 'sem_movimentacao' : 'sem_aporte' }; // nome que não casa não é gasto zero
+  if (m.direcao === 'reduzir') r.mes = MetasCalc.ultimoMesCompleto(c.ultimaData, spHoje());
+  r.atual = MetasCalc.atualFinanceiro({ porMes, ini, fim, direcao: m.direcao, ultimaData: c.ultimaData, hoje: spHoje() });
+  if (r.atual === null) r.estado = 'sem_mes';
+  return r;
+}
 function metaProgresso(m) { // regra 4: sempre recalculável do histórico
   const [ini, fim] = janelaMeta(m);
   const dentro = d => d >= ini && d <= fim;
-  let atual = 0;
-  switch (m.vinculo_tipo) {
+  let atual = null, fin = null, passos = null;
+  if (m.tipo === 'sim_nao') { passos = MetasCalc.atualSimNao(m, T('tarefas'), projetoPorId); atual = passos.atual; }
+  else switch (m.vinculo_tipo) {
     case 'habito':
       atual = sum(T('habito_registros').filter(r => r.habito_id === m.vinculo_id && dentro(r.data)).map(r => r.valor)) * (Number(m.fator_conversao) || 1); break;
-    case 'categoria_financeira':
-      atual = sum(T('lancamentos_financeiros').filter(l => l.categoria_id === m.vinculo_id && l.pago && dentro(l.data)).map(l => l.valor)); break;
+    case 'categoria_financeira': case 'aportes':
+      fin = metaFinanceira(m, ini, fim); atual = fin.atual; break;
     case 'corrida_km':
       atual = sum(T('corridas').filter(c => dentro(c.data)).map(c => c.distancia_km)); break;
     case 'livros':
@@ -4956,53 +5085,83 @@ function metaProgresso(m) { // regra 4: sempre recalculável do histórico
       atual = T('treino_sessoes').filter(s => dentro(s.data)).length; break;
     case 'peso': {
       const regs = ordenar(T('corpo_registros').filter(r => r.peso_kg != null), r => r.data);
-      atual = regs.length ? Number(regs[regs.length - 1].peso_kg) : 0; break;
+      atual = regs.length ? Number(regs[regs.length - 1].peso_kg) : null; break;
     }
     case 'patrimonio':
       atual = window.patrimonioTotal ? patrimonioTotal() : 0; break;
     default:
-      atual = (Number(m.valor_atual) || 0) + sum(T('meta_registros').filter(r => r.meta_id === m.id).map(r => r.valor));
+      atual = MetasCalc.atualManual(m, T('meta_registros'));
   }
-  const alvo = Number(m.valor_alvo) || 1;
-  const reduzir = m.direcao === 'reduzir';
-  const atingida = reduzir ? (atual > 0 && atual <= alvo) : atual >= alvo;
-  const pct = reduzir ? (atual > 0 ? clamp(alvo / atual, 0, 1) : 0) : clamp(atual / alvo, 0, 1);
-  // ritmo necessário
-  const fimReal = m.prazo || (m.ano ? m.ano + '-12-31' : null);
-  let ritmo = null, semanasRestantes = null;
-  if (fimReal && fimReal >= hoje() && !reduzir && !atingida) {
-    semanasRestantes = Math.max(1, Math.ceil(diffDias(hoje(), fimReal) / 7));
-    ritmo = (alvo - atual) / semanasRestantes;
-  }
-  // status (heurística linear)
-  let status = 'andamento';
-  if (m.concluida || atingida) status = 'batida';
-  else if (fimReal && fimReal < hoje()) status = 'vencida';
-  else if (fimReal && !reduzir) {
-    const [i2] = janelaMeta(m);
-    const total = Math.max(1, diffDias(i2, fimReal));
-    const decorrido = clamp(diffDias(i2, hoje()) / total, 0, 1);
-    if (pct < decorrido * 0.7) status = 'risco';
-  }
-  return { atual, alvo, pct, atingida, ritmo, semanasRestantes, status, reduzir };
+  const p = MetasCalc.progresso(m, atual, spHoje(), { ini });
+  // sem o valor em mãos não dá para dizer que o prazo venceu sem bater
+  if (fin && p.semDados && p.status === 'vencida') p.status = 'andamento';
+  return { ...p, fin, passos };
+}
+
+/* ---- metas que dependem de Finanças: busca uma vez e redesenha quando chega ---- */
+const ROTAS_COM_METAS = new Set(['metas', 'dashboard', 'revisao', 'retro']);
+function metasGarantirFinancas(forcar) {
+  const p = movGarantirMetas(forcar);
+  if (p) p.then(metasRedesenhar);
+}
+let _metasRedesenho = null;
+function metasRedesenhar() {
+  clearTimeout(_metasRedesenho); _metasRedesenho = null;
+  if (!ROTAS_COM_METAS.has(rotaAtual().nome)) return;
+  // redesenhar agora apagaria o que está sendo digitado: espera terminar
+  const f = document.activeElement;
+  const ocupado = _modals.length || (f && (f.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(f.tagName)))
+    || $$('#main input, #main textarea').some(e => e.value !== e.defaultValue);
+  if (ocupado) { _metasRedesenho = setTimeout(metasRedesenhar, 1000); return; }
+  render({manterScroll:true, semFade:true});
+}
+act('meta-fin-recarregar', () => { metasGarantirFinancas(true); render({manterScroll:true, semFade:true}); });
+
+const fmtDataBR = iso => String(iso).slice(0, 10).split('-').reverse().join('/');
+function metaSemDadosTxt(m, p) {
+  if (!p.fin) return m.vinculo_tipo === 'peso' ? 'sem registro de peso' : 'sem dados';
+  return { carregando: 'carregando dados…', erro: 'não consegui carregar', sem_categoria: 'escolha a categoria financeira',
+    sem_movimentacao: 'nenhuma movimentação com esta categoria', sem_aporte: 'nenhum aporte encontrado', sem_mes: 'nenhum mês completo no período' }[p.fin.estado] || 'sem dados de Finanças';
+}
+function metaRitmoTxt(m, p) {
+  if (p.ritmo == null || (p.reduzir ? p.ritmo >= 0 : p.ritmo <= 0)) return '';
+  const un = m.unidade ? ' ' + esc(m.unidade) : '', b = (v, por) => '<b style="color:var(--warn)">' + fmtNum(Math.abs(v), 1) + un + por + '</b>';
+  if (!p.reduzir) return 'precisa de ' + b(p.ritmo, '/sem');
+  return 'precisa reduzir ' + (p.fin ? b(p.atual - p.alvo, ' por mês') : b(p.ritmo, '/sem')); // gasto é total do mês, não acumula por semana
 }
 function metaCardHTML(m) {
   const p = metaProgresso(m);
   const cor = p.status === 'batida' ? 'var(--ok)' : p.status === 'risco' ? 'var(--warn)' : p.status === 'vencida' ? 'var(--err)' : 'var(--acc)';
-  const stBadge = { batida:'<span class="badge ok"><i class="fa-solid fa-champagne-glasses" aria-hidden="true"></i> batida</span>', risco:'<span class="badge warn">em risco</span>',
-    vencida:'<span class="badge err">prazo vencido</span>', andamento:'<span class="badge acc">no caminho</span>' }[p.status];
+  // reduzir sem valor inicial: não há de onde medir a barra
+  const semPartida = m.tipo !== 'sim_nao' && p.reduzir && !p.semDados && !p.atingida && p.inicial <= p.alvo;
+  const acimaDoTeto = p.fin && p.reduzir && !p.semDados && p.atual > p.alvo && p.status === 'andamento';
+  const stBadge = p.semDados && p.status === 'andamento' ? '<span class="badge">sem dados</span>'
+    : acimaDoTeto ? '<span class="badge warn">acima do teto</span>'
+    : { batida:'<span class="badge ok"><i class="fa-solid fa-champagne-glasses" aria-hidden="true"></i> batida</span>', risco:'<span class="badge warn">em risco</span>',
+    vencida:'<span class="badge err">prazo vencido</span>', andamento:'<span class="badge acc">no caminho</span>',
+    fila:'<span class="badge"><i class="fa-solid fa-hourglass-start" aria-hidden="true"></i> na fila</span>',
+    encerrada:'<span class="badge"><i class="fa-solid fa-box-archive" aria-hidden="true"></i> encerrada</span>' }[p.status];
   const vinculo = VINCULOS_META.find(v => v[0] === (m.vinculo_tipo || ''));
+  const simNao = m.tipo === 'sim_nao', un = esc(m.unidade || ''), pct = p.semDados || semPartida ? '—' : Math.round(p.pct*100)+'%';
+  const valor = simNao ? (p.passos.total ? '<b style="color:var(--txt)">'+p.passos.feitas+'</b> de '+p.passos.total+(p.passos.total === 1 ? ' tarefa' : ' tarefas') : 'nenhuma tarefa ligada')
+    : p.semDados ? metaSemDadosTxt(m, p)+' · alvo '+fmtNum(p.alvo, 1)+' '+un
+    : '<b style="color:var(--txt)">'+fmtNum(p.atual, 1)+'</b> / '+fmtNum(p.alvo, 1)+' '+un;
+  const ritmo = metaRitmoTxt(m, p);
   return '<div class="card"><div class="card-h"><div class="h2" style="font-size:15px">'+esc(m.nome)+'</div>'+stBadge
-    + '<button class="iconbtn" data-act="meta-edit" data-id="'+m.id+'"><i class="fa-solid fa-pen" aria-hidden="true"></i></button></div>'
-    + '<div class="row" style="margin-bottom:6px"><div class="bar thick" style="flex:1"><i style="width:'+Math.round(p.pct*100)+'%;background:'+cor+'"></i></div>'
-    + '<b class="small">'+Math.round(p.pct*100)+'%</b></div>'
+    + '<button class="iconbtn" data-act="meta-edit" data-id="'+m.id+'" aria-label="Editar meta"><i class="fa-solid fa-pen" aria-hidden="true"></i></button></div>'
+    + '<div class="row" style="margin-bottom:6px"><div class="bar thick" style="flex:1"><i style="width:'+(p.semDados ? 0 : Math.round(p.pct*100))+'%;background:'+cor+'"></i></div>'
+    + '<b class="small">'+pct+'</b></div>'
     + '<div class="row wrap tiny muted">'
-    + '<span><b style="color:var(--txt)">'+fmtNum(p.atual, 1)+'</b> / '+fmtNum(p.alvo, 1)+' '+esc(m.unidade||'')+(p.reduzir?' (reduzir)':'')+'</span>'
+    + '<span>'+valor+(p.reduzir?' (reduzir)':'')+'</span>'
+    + (semPartida ? '<span>· sem ponto de partida</span>' : '')
+    + (p.fin && p.fin.mes && !p.semDados ? '<span>· total de '+fmtMes(p.fin.mes)+', último mês completo</span>' : '')
+    + (p.fin && p.fin.ate ? '<span>· dados até '+fmtDataBR(p.fin.ate)+'</span>' : '')
     + (vinculo && vinculo[0] ? '<span>· '+vinculo[1]+'</span>' : '')
     + (m.prazo ? '<span>· até '+fmtData(m.prazo)+'</span>' : m.ano ? '<span>· '+m.ano+'</span>' : '')
-    + (p.ritmo != null && p.ritmo > 0 ? '<span>· precisa de <b style="color:var(--warn)">'+fmtNum(p.ritmo, 1)+' '+esc(m.unidade||'')+'/sem</b></span>' : '')
+    + (ritmo ? '<span>· '+ritmo+'</span>' : '')
     + (areaDe(m.area_id) ? '<span>· '+areaChipHTML(m.area_id)+'</span>' : '') + '</div>'
-    + (!m.vinculo_tipo ? '<button class="btn small" data-act="meta-reg" data-id="'+m.id+'" style="margin-top:8px"><i class="fa-solid fa-plus" aria-hidden="true"></i> Registrar progresso</button>' : '')
+    + (p.fin && p.fin.estado === 'erro' ? '<button class="btn small" data-act="meta-fin-recarregar" style="margin-top:8px"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i> Tentar de novo</button>' : '')
+    + (!m.vinculo_tipo && !simNao && p.status !== 'encerrada' ? '<button class="btn small" data-act="meta-reg" data-id="'+m.id+'" style="margin-top:8px"><i class="fa-solid fa-plus" aria-hidden="true"></i> Registrar progresso</button>' : '')
     + '</div>';
 }
 reg('metas', {
@@ -5014,14 +5173,15 @@ reg('metas', {
       + '<button class="'+(aba==='ano'?'on':'')+'" data-act="nav" data-r="metas/ano">Visão anual</button></div>'
       + '<button class="btn primary small" data-act="meta-add"><i class="fa-solid fa-plus" aria-hidden="true"></i> Meta</button></div>';
     if (aba === 'ativas') {
-      const ativas = T('metas').filter(m => !m.concluida);
-      const concluidas = T('metas').filter(m => m.concluida);
+      const ativas = T('metas').filter(metaAtiva);
+      const com = st => T('metas').filter(m => MetasCalc.statusDe(m) === st);
+      const grupo = (ms, icone, rotulo) => ms.length ? '<details class="help"><summary><i class="fa-solid '+icone+'" aria-hidden="true"></i> '+rotulo+' ('+ms.length+')</summary>'+ms.map(metaCardHTML).join('')+'</details>' : '';
       html += ativas.map(metaCardHTML).join('') || '<div class="card"><div class="empty"><span class="em"><i class="fa-solid fa-bullseye" aria-hidden="true"></i></span>Metas viram progresso visível — crie a primeira.</div></div>';
-      if (concluidas.length) html += '<details class="help"><summary><i class="fa-solid fa-flag-checkered" aria-hidden="true"></i> Concluídas ('+concluidas.length+')</summary>'+concluidas.map(metaCardHTML).join('')+'</details>';
+      html += grupo(com('fila'), 'fa-hourglass-start', 'Na fila') + grupo(com('batida'), 'fa-flag-checkered', 'Concluídas') + grupo(com('encerrada'), 'fa-box-archive', 'Encerradas');
     } else {
       const ano = Number(params[1]) || new Date().getFullYear();
       const doAno = T('metas').filter(m => (m.ano || (m.prazo ? anoDe(m.prazo) : null)) === ano);
-      const batidas = doAno.filter(m => metaProgresso(m).atingida || m.concluida).length;
+      const batidas = doAno.filter(metaBatida).length;
       html += '<div class="row" style="margin-bottom:10px"><button class="btn small" data-act="nav" data-r="metas/ano/'+(ano-1)+'"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i></button>'
         + '<b style="flex:1;text-align:center">'+ano+'</b><button class="btn small" data-act="nav" data-r="metas/ano/'+(ano+1)+'"><i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button></div>'
         + '<div class="grid3"><div class="kpi"><div class="l">metas do ano</div><div class="v">'+doAno.length+'</div></div>'
@@ -5044,7 +5204,7 @@ function metaModal(m) {
     + '<div class="frow"><div class="field"><label>Vínculo automático</label><select class="select" id="mt-vinc" data-chg="mt-vinc-chg">'
     + VINCULOS_META.map(([v,l]) => '<option value="'+v+'"'+(v===(vals.vinculo_tipo||'')?' selected':'')+'>'+l+'</option>').join('')+'</select></div>'
     + '<div class="field"><label>Direção</label><select class="select" id="mt-dir">'
-    + [['aumentar','<i class="fa-solid fa-upload" aria-hidden="true"></i> aumentar'],['reduzir','<i class="fa-solid fa-download" aria-hidden="true"></i> reduzir']].map(([v,l]) => '<option value="'+v+'"'+(v===vals.direcao?' selected':'')+'>'+l+'</option>').join('')+'</select></div></div>'
+    + [['aumentar','aumentar'],['reduzir','reduzir']].map(([v,l]) => '<option value="'+v+'"'+(v===vals.direcao?' selected':'')+'>'+l+'</option>').join('')+'</select></div></div>'
     + '<div class="field" id="mt-vinc-id-box" style="'+(vincOpts(vals.vinculo_tipo).length?'':'display:none')+'"><label>Qual?</label><select class="select" id="mt-vinc-id">'
     + vincOpts(vals.vinculo_tipo).map(o => '<option value="'+o.v+'"'+(o.v===vals.vinculo_id?' selected':'')+'>'+esc(o.t)+'</option>').join('')+'</select></div>'
     + '<div class="frow"><div class="field"><label>Ano (opcional)</label><input class="input" type="number" id="mt-ano" value="'+(vals.ano||'')+'"></div>'
@@ -5052,7 +5212,7 @@ function metaModal(m) {
     + '<div class="frow"><div class="field"><label>Área</label><select class="select" id="mt-area">'
     + optsAreas().map(o => '<option value="'+o.v+'"'+(o.v===(vals.area_id||'')?' selected':'')+'>'+esc(o.t)+'</option>').join('')+'</select></div>'
     + '<div class="field"><label>Fator de conversão</label><input class="input" type="number" step="any" id="mt-fator" value="'+(vals.fator_conversao??1)+'"></div></div>'
-    + (m ? '<label class="checkline"><input type="checkbox" id="mt-conc"'+(m.concluida?' checked':'')+'> marcar como concluída</label>' : '')
+    + (m ? '<label class="checkline"><input type="checkbox" id="mt-conc"'+(MetasCalc.statusDe(m) === 'batida'?' checked':'')+'> marcar como concluída</label>' : '')
     + '<div class="bx-foot">'+(m?'<button class="btn danger" data-act="meta-del" data-id="'+m.id+'">Excluir</button><span class="sp"></span>':'')
     + '<button class="btn ghost" data-act="m-close">Cancelar</button><button class="btn primary" data-act="meta-save" data-id="'+(m?m.id:'')+'">Salvar</button></div>');
 }
@@ -5071,18 +5231,22 @@ act('meta-save', el => {
   const nome = $('#mt-nome').value.trim(), alvo = Number($('#mt-alvo').value);
   if (!nome || !(alvo > 0)) { toast('Preencha nome e alvo.'); return; }
   const tipo = $('#mt-vinc').value || null;
-  dbUpsert('metas', { id: el.dataset.id || undefined, nome, valor_alvo: alvo, unidade: $('#mt-uni').value.trim() || null,
+  const ant = el.dataset.id ? byId('metas', el.dataset.id) : null, stAnt = ant ? MetasCalc.statusDe(ant) : 'ativa';
+  if (!(ant && ant.tipo === 'sim_nao') && alvo === (Number(ant && ant.valor_inicial) || 0)) { toast('O alvo precisa ser diferente do valor inicial.'); return; }
+  const status = $('#mt-conc') && $('#mt-conc').checked ? 'batida' : stAnt === 'batida' ? 'ativa' : stAnt;
+  // parte da linha que já existe: o formulário não mostra todos os campos
+  dbUpsert('metas', { tipo: 'numero', valor_inicial: 0, trimestres_chave: [], valor_atual: 0, ...ant, id: el.dataset.id || undefined, nome, valor_alvo: alvo, unidade: $('#mt-uni').value.trim() || null,
     vinculo_tipo: tipo, vinculo_id: ($('#mt-vinc-id-box').style.display === 'none' ? null : $('#mt-vinc-id').value || null),
     direcao: $('#mt-dir').value, ano: Number($('#mt-ano').value) || null, prazo: $('#mt-prazo').value || null,
     area_id: $('#mt-area').value || null, fator_conversao: Number($('#mt-fator').value) || 1,
-    valor_atual: el.dataset.id ? byId('metas', el.dataset.id).valor_atual : 0,
-    concluida: $('#mt-conc') ? $('#mt-conc').checked : false });
+    status, concluida: status === 'batida' });
   closeModal(); render();
 });
 act('meta-del', el => { const m = {...byId('metas', el.dataset.id)};
-  T('meta_registros').filter(r => r.meta_id === m.id).forEach(r => dbDelete('meta_registros', r.id));
+  const regs = T('meta_registros').filter(r => r.meta_id === m.id).map(r => ({...r}));
+  regs.forEach(r => dbDelete('meta_registros', r.id));
   dbDelete('metas', el.dataset.id); closeModal(); render();
-  toast('Meta excluída.', {undo: () => { dbUpsert('metas', m); render(); }}); });
+  toast('Meta excluída.', {undo: () => { dbUpsert('metas', m); regs.forEach(r => dbUpsert('meta_registros', r)); render(); }}); });
 act('meta-reg', el => {
   const m = byId('metas', el.dataset.id);
   modal('<div class="bx-h"><div class="h2">'+esc(m.nome)+'</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
@@ -5202,8 +5366,13 @@ function gerarRecorrenciasDoMes() {
 }
 BootHooks.push(() => { if (FLAGS.onboarded) gerarRecorrenciasDoMes(); });
 
-/* alerta na Hoje: contas vencendo ≤ 3 dias */
-HojeExtras.alertas.push(() => {
+/* Aviso clicável da Principal: botão de verdade (teclado e toque de 44px); o texto fica num bloco só para quebrar linha */
+function avisoHTML(cls, acao, icone, texto) {
+  return '<button type="button" class="banner bn-b '+cls+'" '+acao+'><i class="fa-solid fa-'+icone+'" aria-hidden="true"></i><span class="bn-t">'+texto+'</span><i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button>';
+}
+/* contas vencendo ≤ 3 dias — FORA de HojeExtras.alertas de propósito: depende de lancamentos_financeiros,
+   que está vazia (os lançamentos reais vivem em movimentacoes). Mantida para religar quando houver fonte. */
+function alertaContasVencendo() {
   const limite = addDias(hoje(), 3);
   const venc = T('lancamentos_financeiros').filter(l => !l.pago && l.data <= limite);
   if (!venc.length) return '';
@@ -5211,7 +5380,7 @@ HojeExtras.alertas.push(() => {
   return '<div class="banner '+(atrasos ? 'err' : 'warn')+'" data-act="nav" data-r="financas" style="cursor:pointer"><i class="fa-solid fa-money-bill-transfer" aria-hidden="true"></i> '
     + venc.length + ' conta'+(venc.length>1?'s':'')+' vencendo em até 3 dias ('+fmtBRL(sum(venc.map(l=>l.valor)))+')'
     + (atrasos ? ' — '+atrasos+' já vencida'+(atrasos>1?'s':'') : '') + ' <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></div>';
-});
+}
 /* alerta na Hoje: categorias com limite estourado ou perto (≥80%) no mês corrente */
 HojeExtras.alertas.push(() => {
   const ym = mesDe(hoje());
@@ -5219,10 +5388,9 @@ HojeExtras.alertas.push(() => {
   const { estourou, perto } = finLimitesStatusMes(ym);
   if (!estourou.length && !perto.length) return '';
   const partes = [];
-  if (estourou.length) partes.push('🔴 ' + estourou.length + ' categoria'+(estourou.length>1?'s':'')+' estourou'+(estourou.length>1?'aram':'')+' o limite');
-  if (perto.length) partes.push('🟡 ' + perto.length + ' perto do limite');
-  return '<div class="banner '+(estourou.length ? 'err' : 'warn')+'" data-act="nav" data-r="financas" style="cursor:pointer"><i class="fa-solid fa-bullseye" aria-hidden="true"></i> '
-    + partes.join(' · ') + ' este mês <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></div>';
+  if (estourou.length) partes.push('<i class="fa-solid fa-circle" style="color:var(--err)" aria-hidden="true"></i> ' + estourou.length + ' categoria'+(estourou.length>1?'s':'')+(estourou.length>1?' estouraram':' estourou')+' o limite');
+  if (perto.length) partes.push('<i class="fa-solid fa-circle" style="color:var(--warn)" aria-hidden="true"></i> ' + perto.length + ' perto do limite');
+  return avisoHTML(estourou.length ? 'err' : 'warn', 'data-act="nav" data-r="financas"', 'bullseye', partes.join(' · ') + ' este mês');
 });
 /* pré-carrega o mês corrente para o alerta acima funcionar mesmo sem visitar Finanças */
 BootHooks.push(() => { if (FLAGS.onboarded) movCarregarMes(mesDe(hoje())).then(() => {
@@ -6099,7 +6267,7 @@ function investTabHTML() {
     + '<div class="row wrap" style="margin:2px 0 14px"><button class="btn primary" data-act="qa-aporte"><i class="fa-solid fa-plus" aria-hidden="true"></i> Aporte / resgate</button>'
     + '<button class="btn" data-act="ativo-add"><i class="fa-solid fa-plus" aria-hidden="true"></i> Ativo</button></div>';
   // meta de patrimônio
-  const metaPatr = T('metas').find(m => m.vinculo_tipo === 'patrimonio' && !m.concluida);
+  const metaPatr = T('metas').find(m => m.vinculo_tipo === 'patrimonio' && metaAtiva(m));
   if (metaPatr) {
     const p = metaProgresso(metaPatr);
     const fimMeta = metaPatr.prazo || (metaPatr.ano ? metaPatr.ano + '-12-31' : null);
@@ -6191,17 +6359,19 @@ act('saldo-salvar', el => {
   render();
 });
 /* ════════════════ ETAPA 15 — REVISÃO SEMANAL GUIADA ════════════════ */
-function semanaEmRevisao() { // semana (seg–dom) cujo domingo já chegou
+function semanaEmRevisao() { // última semana (dom–sáb) cujo sábado já chegou
   const dom = fimSemana(hoje());
   const fim = dom <= hoje() ? dom : addDias(dom, -7);
   return { ini: addDias(fim, -6), fim };
 }
+/* dia das prioridades: a segunda-feira depois do sábado `fim`; se ela já passou, hoje (não nasce atrasada) */
+function diaDasPrioridades(fim) { const seg = addDias(fim, 2), h = spHoje(); return seg < h ? h : seg; }
 function revisaoPendente() {
   const { fim } = semanaEmRevisao();
   return !T('revisoes').some(r => r.tipo === 'semanal' && r.periodo_fim === fim);
 }
 HojeExtras.alertas.push(() => revisaoPendente()
-  ? '<div class="banner acc" data-act="nav" data-r="revisao" style="cursor:pointer"><i class="fa-solid fa-compass" aria-hidden="true"></i> Revisão semanal pendente — ~10 min para fechar a semana com clareza <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></div>' : '');
+  ? avisoHTML('acc', 'data-act="nav" data-r="revisao/semanal"', 'compass', 'Revisão semanal pendente — ~10 min para fechar a semana com clareza') : '');
 
 function metricasSemana(ini, fim) {
   const noPeriodo = d => d >= ini && d <= fim;
@@ -6257,7 +6427,7 @@ reg('revisao', {
         + '<button class="btn primary big" data-act="rev-prox">Continuar <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button>';
     } else if (passo === 2) {
       const streaks = habitosAtivos().map(h => ({ h, s: habitoStreak(h) })).filter(x => x.s.atual > 0).sort((a, b) => b.s.atual - a.s.atual).slice(0, 5);
-      const emRisco = T('metas').filter(m => !m.concluida).map(m => ({ m, p: metaProgresso(m) })).filter(x => x.p.status === 'risco' || x.p.status === 'vencida');
+      const emRisco = T('metas').filter(metaAtiva).map(m => ({ m, p: metaProgresso(m) })).filter(x => x.p.status === 'risco' || x.p.status === 'vencida');
       html += '<div class="card"><div class="h2">2/4 · Streaks vivos <i class="fa-solid fa-fire" aria-hidden="true"></i></div>'
         + (streaks.length ? '<div class="row wrap">'+streaks.map(x => '<span class="chip">'+x.h.icone+' '+esc(x.h.nome)+' <b>'+x.s.atual+(x.h.tipo==='semanal'?'sem':'d')+'</b></span>').join('')+'</div>'
           : '<span class="muted small">Nenhum streak ativo — recomeçar também é constância.</span>') + '</div>'
@@ -6275,7 +6445,7 @@ reg('revisao', {
         + '<button class="btn primary big" data-act="rev-prox">Continuar <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button>';
     } else {
       html += '<div class="card"><div class="h2">4/4 · Planejar a semana</div>'
-        + '<p class="muted small">Suas prioridades virarão tarefas P1 na segunda-feira.</p>'
+        + '<p class="muted small">Suas prioridades virarão tarefas P1 '+(diaDasPrioridades(fim) === addDias(fim, 2) ? 'na segunda-feira' : 'de hoje')+' ('+fmtDataCurta(diaDasPrioridades(fim))+').</p>'
         + '<button class="btn primary big" data-act="rev-concluir"><i class="fa-solid fa-check" aria-hidden="true"></i> Concluir revisão</button></div>';
     }
     return html;
@@ -6296,13 +6466,13 @@ act('rev-concluir', () => {
   const anterior = T('revisoes').find(r => r.tipo === 'semanal' && r.periodo_fim === fim);
   if (anterior) dbDelete('revisoes', anterior.id);
   dbUpsert('revisoes', { tipo:'semanal', periodo_inicio: ini, periodo_fim: fim, metricas: mx, respostas: resp });
-  const segunda = addDias(fim, 1);
-  (resp.prioridades || []).forEach((p, i) => dbUpsert('tarefas', { titulo: p, prioridade: 1, vencimento: segunda,
+  const dia = diaDasPrioridades(fim), nPri = (resp.prioridades || []).length;
+  (resp.prioridades || []).forEach((p, i) => dbUpsert('tarefas', { titulo: p, prioridade: 1, vencimento: dia,
     origem: 'revisao_semanal', ordem: i, subtarefas: [], etiquetas: [], comentarios: [], links: [],
     abandonada: false, concluida: false }));
   window._revPasso = 1; window._revResp = null;
   nav('hoje');
-  toast(' Semana fechada! ' + ((resp.prioridades||[]).length ? (resp.prioridades.length + ' prioridades viraram tarefas P1 de segunda.') : 'Boa semana!'), {ms:5500});
+  toast(' Semana fechada! ' + (nPri ? nPri + (nPri === 1 ? ' prioridade virou tarefa P1 de ' : ' prioridades viraram tarefas P1 de ') + (dia === addDias(fim, 2) ? 'segunda' : 'hoje') + ' (' + fmtDataCurta(dia) + ').' : 'Boa semana!'), {ms:5500});
   if (window.checkConquistas) checkConquistas('revisao');
 });
 function revisaoHistoricoHTML() {
@@ -6344,8 +6514,8 @@ reg('dashboard', {
     let melhor = null;
     for (const h of habitosAtivos()) { const s = habitoStreak(h); if (s.atual > 0 && (!melhor || s.atual > melhor.atual)) melhor = { atual: s.atual, h }; }
     // metas
-    const metasAtivas = T('metas').filter(m => !m.concluida);
-    const metasBatidas = T('metas').filter(m => m.concluida || metaProgresso(m).atingida).length;
+    const metasAtivas = T('metas').filter(metaAtiva);
+    const metasBatidas = T('metas').filter(metaBatida).length;
     const metasRisco = metasAtivas.filter(m => { const st = metaProgresso(m).status; return st === 'risco' || st === 'vencida'; });
     // tarefas concluídas por dia — 14 dias
     const barras = [];
@@ -6387,8 +6557,8 @@ reg('dashboard', {
       + (topMetas.length ? '<div class="card"><div class="card-h"><div class="h2"><i class="fa-solid fa-bullseye" aria-hidden="true"></i> Metas em destaque</div>'
         + '<button class="btn small" data-act="nav" data-r="metas">ver todas <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button></div>'
         + topMetas.map(x => '<div class="row" style="margin-bottom:8px"><span class="small grow" style="font-weight:600">' + esc(x.m.nome) + '</span>'
-          + '<div class="bar" style="width:130px"><i style="width:' + Math.round(x.p.pct * 100) + '%"></i></div>'
-          + '<b class="small" style="width:42px;text-align:right">' + Math.round(x.p.pct * 100) + '%</b></div>').join('')
+          + '<div class="bar" style="width:130px"><i style="width:' + (x.p.semDados ? 0 : Math.round(x.p.pct * 100)) + '%"></i></div>'
+          + '<b class="small" style="width:42px;text-align:right">' + (x.p.semDados ? '—' : Math.round(x.p.pct * 100) + '%') + '</b></div>').join('')
         + (metasRisco.length ? '<div class="banner warn tiny" style="margin-top:6px"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> ' + metasRisco.length + ' meta' + (metasRisco.length > 1 ? 's' : '') + ' em risco ou vencida' + (metasRisco.length > 1 ? 's' : '') + '</div>' : '')
         + '</div>' : '')
       + '<div class="card"><div class="card-h"><div class="h2"><i class="fa-solid fa-trophy" aria-hidden="true"></i> Conquistas</div>'
@@ -6434,7 +6604,7 @@ const CONQUISTAS_DEF = [
   { id:'patrimonio_100k', icon:'💰', nome:'Seis dígitos', desc:'Patrimônio acima de R$ 100 mil.',
     check: () => patrimonioTotal() >= 100000 },
   { id:'meta_batida', icon:'🏆', nome:'Alvo no centro', desc:'Bata uma meta.',
-    check: () => T('metas').some(m => m.concluida || metaProgresso(m).atingida) }
+    check: () => T('metas').some(metaBatida) }
 ];
 function conquistasMapa() { const m = {}; for (const c of T('conquistas')) m[c.codigo] = c.desbloqueada_em || true; return m; }
 function checkConquistas(origem) {
@@ -6488,7 +6658,7 @@ HojeExtras.alertas.push(() => {
   if (!CFG.url || !CFG.key) return '';
   const auth = window.LifeOSAuth && window.LifeOSAuth.state;
   if (!auth || !auth.ready || auth.user) return '';
-  return '<div class="banner warn" data-act="auth-login" style="cursor:pointer"><i class="fa-solid fa-key" aria-hidden="true"></i> Sincronização pausada — toque para entrar com o Google e salvar tudo na nuvem <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></div>';
+  return avisoHTML('warn', 'data-act="auth-login"', 'key', 'Sincronização pausada — toque para entrar com o Google e salvar tudo na nuvem');
 });
 
 /* ============ ETAPA 17: Retrospectiva Anual ============ */
@@ -6511,7 +6681,7 @@ reg('retro', {
     const palavras = sum(Object.keys(log).filter(noAno).map(d => log[d]));
     const focoMin = sum(T('blocos').filter(b => b.foco && b.inicio && noAno(dISO(new Date(b.inicio)))).map(b => b.tempo_real_min || 0));
     const revisoes = T('revisoes').filter(r => r.tipo === 'semanal' && noAno(r.periodo_fim)).length;
-    const metasBatidas = T('metas').filter(m => (m.ano === ano || (m.prazo && anoDe(m.prazo) === ano)) && (m.concluida || metaProgresso(m).atingida)).length;
+    const metasBatidas = T('metas').filter(m => (m.ano === ano || (m.prazo && anoDe(m.prazo) === ano)) && metaBatida(m)).length;
     const lancsAno = T('lancamentos_financeiros').filter(l => l.pago && noAno(l.data));
     const entradas = sum(lancsAno.filter(l => l.tipo === 'entrada').map(l => l.valor));
     const saidas = sum(lancsAno.filter(l => l.tipo === 'saida').map(l => l.valor));

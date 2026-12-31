@@ -451,3 +451,11 @@ button>.fa-solid:only-child,.iconbtn>.fa-solid,.tb .fa-solid{margin-right:0}
 .foco-b .btn{display:inline-flex;align-items:center;gap:7px;min-height:44px;text-decoration:none}
 .foco-sp{width:100%;border-radius:12px;min-height:152px}
 @media (max-width:899px){.foco-card{grid-template-columns:minmax(0,1fr)}}
+
+/* Fase 1: avisos clicáveis, planejar o dia e ações do projeto */
+.bn-b{width:100%;min-height:44px;text-align:left;font-family:inherit;line-height:1.35;cursor:pointer}
+.bn-t{flex:1;min-width:0;overflow-wrap:anywhere}
+.hj-plan{width:100%;max-width:960px;min-height:44px;margin-bottom:12px}
+.pj-ac{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 10px}
+.pg-h+.bn-b,.pg-h+.hj-plan{margin-top:8px}
+.tar-vistas .chip{flex:none} /* as vistas rolam de lado; sem isto os rótulos se sobrepõem */

@@ -120,6 +120,15 @@ setInterval(() => { try {
   const a = fechamentoAtivo(); if (_fcEstado === null) { _fcEstado = a; return; }
   if (a !== _fcEstado) { _fcEstado = a; if (typeof rotaAtual === 'function' && rotaAtual().nome === 'hoje' && !document.hidden) render({ manterScroll: true, semFade: true }); }
 } catch (_) {} }, 30000);
+/* ---- avisos e planejar o dia (HojeExtras, avisos e ritual vivem em app.js) ---- */
+function avisosHTML() {
+  let h = ''; for (const fn of HojeExtras.alertas) { try { h += fn() || ''; } catch (_) {} } // um aviso com erro não derruba os outros
+  return h;
+}
+function planejarBotaoHTML() {
+  const ok = !!(byId('dias', spHoje()) || {}).planejado;
+  return '<button class="btn hj-plan ' + (ok ? 'ok' : 'primary') + '" data-act="ritual-planejar"><i class="fa-solid fa-' + (ok ? 'check' : 'play') + '" aria-hidden="true"></i> ' + (ok ? 'Dia planejado' : 'Planejar o dia') + '</button>';
+}
 /* ---- dia ---- */
 function diaHTML() {
   const hoje0 = spHoje(), c = cargaDia(hoje0);
@@ -128,7 +137,7 @@ function diaHTML() {
   const doDia = ordenar(todas.filter(t => t.vencimento === hoje0 || feitaEm(t, hoje0)), t => (t.hora ? '0' + t.hora : '1') + prioDe(t));
   const { dia, itens } = itensDoDia(hoje0);
   const vazio = !dia.length && !itens.length && !doDia.length && !atras.length;
-  return cargaBarraHTML(c) + indicadoresDia(hoje0, c)
+  return avisosHTML() + planejarBotaoHTML() + cargaBarraHTML(c) + indicadoresDia(hoje0, c)
     + (vazio && !respondeHTML() ? '<div class="vazio"><div class="vazio-t">Nada marcado para hoje.</div></div>' : '')
     + fechamentoHTML(atras, doDia)
     + '<div class="hj-un">'
