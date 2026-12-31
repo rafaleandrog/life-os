@@ -1,7 +1,6 @@
 'use strict';
 /* ============ METAS — funções comuns às telas (Metas, Principal, Revisão, Importar) ============
    O cálculo puro fica em assets/services/metas.js (MetasCalc); aqui só se junta dado e cálculo. */
-const projetoPorId = id => byId('projetos', id);
 const metasChaveAgora = () => MetasCalc.metasChave(T('metas'), spHoje());
 /* frase do ano e dos trimestres: configuracoes.temporadas = {"2027":{"frase":"","1":"","2":"","3":"","4":""}} */
 function temporada(ano) { return { frase: '', 1: '', 2: '', 3: '', 4: '', ...((getCfg('temporadas', {}) || {})[ano] || {}) }; }
