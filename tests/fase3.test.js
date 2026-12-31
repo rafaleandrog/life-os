@@ -213,7 +213,7 @@ const DADOS = `;{const d={...window.__MOCK};
 
   /* cada tela e modal novo: sem rolagem lateral, sem glifo, toque >= 44px e campos com 16px */
   async function larguras(w) {
-    const p = await abrir(w); await p.evaluate(() => { window.importarMetasBotaoHTML = () => '<button class="btn">Importar metas</button>'; });
+    const p = await abrir(w);
     const ruins = [];
     const ver = async nome => {
       await p.waitForTimeout(40);
@@ -243,8 +243,29 @@ const DADOS = `;{const d={...window.__MOCK};
     ok(!ruins.length, 'Telas e modais sem rolagem lateral, glifo ou alvo pequeno em ' + w + 'px' + (ruins.length ? ':\n      ' + ruins.join('\n      ') : ''));
     await p.context().close();
   }
+  /* pontos de contato com as Fases 4 (missão), 5 (fechamento) e 7 (importar) */
+  async function entreFases() {
+    const p = await abrir(), hash = () => p.evaluate(() => location.hash);
+    ok(await p.$$eval('.pg-h [data-act=metas-importar]', e => e.length) === 1, 'Fase 7: o botão Importar metas aparece uma vez na tela Metas');
+    const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.tap('.pg-h [data-act=metas-importar]')]); ok(!!fc, 'Fase 7: o botão abre a escolha de arquivo');
+    await p.ir('hoje'); await p.tap('.ms-meta >> nth=0'); await p.waitForSelector('.mt-volta');
+    ok(/^#\/metas\/ver\/m[123]$/.test(await hash()), 'Fase 4: a meta no topo da Principal abre a página dela');
+    // meta da fila ligada, ativada e marcada como chave vira candidata a missão
+    await p.evaluate(() => { dbPatch('metas', 'mf', { ano: 2026, prazo: '2026-12-31' }); dbPatch('metas', 'm3', { trimestres_chave: [] }); });
+    const cand = async () => { await p.ir('hoje'); await p.act('ms-escolher'); await p.waitForSelector('#ms-box'); const r = /Comprar óculos de natação/.test(await p.txt('#ms-box')); await p.evaluate(() => closeModal(true)); return r; };
+    await p.evaluate(() => dbUpsert('tarefas', { titulo: 'Comprar óculos de natação', status: 'aberta', prioridade: 2, meta_id: 'mf', vencimento: '2026-12-16' }));
+    ok(!await cand(), 'Fase 4: tarefa de meta na fila não é candidata a missão');
+    await p.act('mt-status', { id: 'mf', st: 'ativa' }); await p.evaluate(() => mtDefinirChave('mf', [4])); await p.waitForTimeout(60);
+    ok(await p.evaluate(() => byId('metas', 'mf').status) === 'ativa' && await cand(), 'Fase 4: meta ativada e chave do trimestre oferece a tarefa como missão');
+    // convites, sem nenhuma meta-chave
+    await p.evaluate(() => T('metas').slice().forEach(m => dbPatch('metas', m.id, { trimestres_chave: [] })));
+    for (const [rota, s, n] of [['hoje', '.ms-convite', '4'], ['revisao/semanal', '.fs [data-r=metas]', '5']]) {
+      await p.ir(rota); await p.tap(s); await p.waitForSelector('.mt-abas'); ok(await hash() === '#/metas', 'Fase ' + n + ': o convite em ' + rota + ' abre Metas');
+    }
+    await p.context().close();
+  }
   const corre = async (n, f) => { try { await f(); } catch (e) { ok(false, n + ' parou: ' + String(e.message).split('\n').slice(0, 3).join(' ')); } };
-  await Promise.all([corre('critério', criterio), corre('chaves', chaves), corre('ligar', ligar), corre('formulário', formulario)]);
+  await Promise.all([corre('critério', criterio), corre('chaves', chaves), corre('ligar', ligar), corre('formulário', formulario), corre('entre fases', entreFases)]);
   await Promise.all([360, 390, 430].map(w => corre('larguras ' + w, () => larguras(w))));
   ok(!erros.length, 'sem erros de JavaScript' + (erros.length ? ': ' + [...new Set(erros)].slice(0, 3).join(' | ') : ''));
   await b.close(); console.log(falhas ? '\n' + falhas + ' falha(s)' : '\nTodos os testes passaram'); process.exit(falhas ? 1 : 0);
