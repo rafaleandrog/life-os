@@ -87,7 +87,7 @@ Cada peça do plano foi verificada contra a realidade atual das plataformas. Res
 - Alertas: contas vencendo ≤ 3 dias; revisão semanal pendente.
 
 ### 3.2 Tarefas e Rotina (conceito Todoist completo)
-- **Criação por linguagem natural** no input rápido: texto interpreta data e **hora** ("amanhã 9h", "sexta 14:30"), recorrência ("toda segunda 7h", "todo dia", "a cada 3 dias"), projeto ("#trabalho"), etiqueta ("@urgente") e prioridade ("p1"–"p4"), com confirmação visual dos tokens reconhecidos antes de salvar.
+- **Criação por linguagem natural** no input rápido: texto interpreta data e **hora** ("amanhã 9h", "sexta 14:30"), recorrência ("toda segunda 7h", "todo dia", "a cada 3 dias"), projeto ("#trabalho"), etiqueta ("@urgente"), meta ativa (">contratos"), missão de hoje ("!missao") e prioridade ("p1"–"p4"), com confirmação visual dos tokens reconhecidos antes de salvar.
 - **Estrutura:** Área → Projeto → **Seções** (agrupamentos ordenáveis dentro do projeto, ex.: "Backlog / Fazendo / Feito") → Tarefa → Subtarefas (checklist).
 - **Campos:** título, descrição, projeto/seção, **etiquetas** (com cor, gerenciáveis), prioridade P1–P4 (cores: vermelho/laranja/azul/cinza), data de vencimento, **hora** (opcional — entra na agenda do dia), estimativa, recorrência, subtarefas.
 - **Comentários e anexos:** cada tarefa tem um fio de comentários com data; anexos são **links/URLs nomeados** (documentos, referências, sites).
@@ -470,7 +470,7 @@ create table if not exists configuracoes (chave text primary key, valor jsonb);
 16. Conquistas: verificadas após registros relevantes; desbloqueio único.
 17. Ritual diário opcional, sem penalidade.
 18. PWA: `manifest.webmanifest` e `sw.js` como arquivos próprios (navegadores não aceitam service worker inline); o `sw.js` cacheia o app shell e as bibliotecas de CDN para abertura offline e instantânea.
-19. **Parser de linguagem natural** (tarefas): reconhece data/hora pt-BR ("amanhã", "sexta", "9h", "14:30"), recorrência, "#projeto", "@etiqueta", "p1"–"p4"; tokens destacados antes de salvar; criar "#projeto" ou "@etiqueta" inexistente oferece criação na hora.
+19. **Parser de linguagem natural** (tarefas): reconhece data/hora pt-BR ("amanhã", "sexta", "9h", "14:30"), recorrência, "#projeto", "@etiqueta", ">meta" (só com ">" colado à palavra), "!missao", "p1"–"p4"; tokens destacados antes de salvar; criar "#projeto" ou "@etiqueta" inexistente oferece criação na hora.
 20. Tarefa com hora aparece na agenda do dia como item de horário (distinto de bloco; pode ser convertida em bloco com duração).
 
 ---

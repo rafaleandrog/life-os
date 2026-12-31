@@ -239,7 +239,7 @@ hr.sep{border:none;border-top:1px solid var(--line-strong);margin:12px 0}
 
 /* ---------- Menu ➕ (radial/grade) ---------- */
 .fabmenu{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;padding:4px 2px 8px}
-.fabmenu button{background:var(--elev);border:1px solid var(--border);border-radius:8px;padding:14px 6px;cursor:pointer;
+.fabmenu button{min-width:0;background:var(--elev);border:1px solid var(--border);border-radius:8px;padding:14px 6px;cursor:pointer;
   display:flex;flex-direction:column;align-items:center;gap:6px;color:var(--txt);font-weight:600;font-size:12.5px;transition:all .12s}
 .fabmenu button:hover{border-color:var(--acc);background:var(--acc-soft)}
 .fabmenu .em{font-size:23px}
@@ -315,17 +315,26 @@ hr.sep{border:none;border-top:1px solid var(--line-strong);margin:12px 0}
 
 /* ---------- Quick add / parser ---------- */
 .qa-box{position:relative}
-.qa-tokens{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;min-height:4px}
+.qa-tokens{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;min-height:4px}
 .tok{display:inline-flex;align-items:center;gap:5px;padding:3px 10px;border-radius:7px;font-size:12px;font-weight:700;animation:up .15s}
 .tok.dt{background:var(--ok-soft);color:var(--ok)} .tok.hr{background:rgba(106,168,255,.14);color:var(--p3)}
 .tok.rec{background:var(--acc-soft);color:var(--acc)} .tok.proj{background:var(--warn-soft);color:var(--warn)}
 .tok.tag{background:rgba(106,168,255,.14);color:var(--p3)} .tok.pri{background:var(--err-soft);color:var(--err)}
 .tok.dur{background:rgba(192,132,252,.16);color:#c084fc}
-.tok button{border:none;background:none;color:inherit;cursor:pointer;padding:0;font-size:11px;opacity:.7}
+.tok.meta{background:var(--acc-soft);color:var(--acc)}
+.tok{max-width:100%;min-height:36px}.tok>span{min-width:0;overflow-wrap:anywhere}
+.tok button{flex:none;width:44px;height:44px;margin:-4px -10px -4px -8px;border:none;background:none;color:inherit;cursor:pointer;padding:0;font-size:12px;opacity:.8}
+/* no celular a folha cresce com a lista; solta, ela ficava cortada no pé da tela */
+@media (max-width:899px){.box .qa-ac{position:static;margin-top:4px}}
+.qa-ac-n{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.qa-metas{display:flex;flex-direction:column;gap:8px}
+.qa-metas .btn{height:auto;min-height:44px;padding:8px 12px;justify-content:flex-start;text-align:left;white-space:normal}
+.qa-metas .btn span{min-width:0;overflow-wrap:anywhere}.qa-metas small{display:block;color:var(--txt2);font-weight:400}
+.qa-perg>p{overflow-wrap:anywhere}.qa-perg-pe{flex-wrap:wrap;gap:8px}.qa-perg-pe .btn{min-height:44px}
 .qa-inwrap{position:relative}
 .qa-ac{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:55;background:var(--elev);
   border:1px solid var(--border);border-radius:10px;box-shadow:0 8px 18px rgba(0,0,0,.4);overflow:hidden auto;max-height:260px}
-.qa-ac-item{display:flex;align-items:center;gap:8px;padding:9px 12px;cursor:pointer;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.qa-ac-item{display:flex;align-items:center;gap:8px;min-height:44px;padding:9px 12px;cursor:pointer;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .qa-ac-item.on,.qa-ac-item:hover{background:rgba(47,181,160,.18)}
 .escrita-cards{display:flex;gap:12px;overflow-x:auto;padding:4px 2px 12px;-webkit-overflow-scrolling:touch}
 .txt-card{flex:0 0 218px;background:var(--card);border:1px solid var(--border);border-radius:12px;padding:14px;cursor:pointer;transition:border-color .12s,transform .12s}

@@ -21,3 +21,8 @@
 - Interface: `NODE_PATH=$(npm root -g) node tests/ui.test.js` (servidor estático na porta 8765, dados de `tests/mock.js`). Cobre semana, chips, gaveta, Agenda por frente, fechamento do dia, Geral e Backlog.
 - Recorrência (motor puro): `node tests/recorrencia.test.js`.
 - Metas (cálculo puro): `node tests/metas.test.js`.
+- Metas (Fase 3): `NODE_PATH=$(npm root -g) node tests/fase3.test.js` (servidor estático na porta 8765). Cobre Trimestre, Ano, Fila, página da meta, vínculos e registro de avanço.
+- Missão do dia (Fase 4): `NODE_PATH=$(npm root -g) node tests/fase4.test.js` (servidor estático na porta 8765). Cobre topo da Principal, escolha, Planejar o dia e fechamento.
+- Fechamento da semana e revisão do trimestre (Fase 5): `NODE_PATH=$(npm root -g) node tests/fase5.test.js` (servidor estático na porta 8765). Cobre registro das metas, remarcação das atrasadas, focos da semana, rascunho, histórico e revisão do trimestre.
+- Criar tarefa (Fase 6): `NODE_PATH=$(npm root -g) node tests/fase6.test.js` (servidor estático na porta 8765). Cobre `>meta`, `!missao`, regressões do `parseNL`, botão de adicionar e meta na Triagem.
+- Importar metas (Fase 7): `NODE_PATH=$(npm root -g) node tests/fase7.test.js` (servidor estático na porta 8765). Cobre leitura do arquivo, prévia, gravação, reimportação sem duplicar, desfazer e sincronização.
