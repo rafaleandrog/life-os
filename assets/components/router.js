@@ -2,7 +2,13 @@
 /* ============ ROTEADOR HASH ============ */
 const Views = {};   // nome → {titulo, render(params) → html, mount(params)?}
 function reg(nome, v) { Views[nome] = v; }
-function nav(h) { if (location.hash === '#/'+h) render(); else location.hash = '#/' + h; }
+function nav(h) {
+  if (location.hash === '#/'+h) { render(); return; }
+  // modal fechado neste mesmo clique: a rota nova ocupa a entrada de histórico dele. Empilhar outra faria o
+  // history.go(-1) do fechamento desfazer a navegação (salvar e ir para a página do projeto voltava para trás)
+  if (_histReal > _modals.length) { _histReal = _modals.length; location.replace('#/' + h); return; }
+  location.hash = '#/' + h;
+}
 function rotaAtual() {
   const h = decodeURIComponent(location.hash.replace(/^#\/?/, '')) || 'hoje';
   const [nome, ...params] = h.split('/');

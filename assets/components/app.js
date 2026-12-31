@@ -326,12 +326,15 @@ function enqueue(op, t, payload) {
   if (op === 'up') {
     const pk = TABLES[t];
     const last = S.queue[S.queue.length - 1];
-    if (last && last.op === 'up' && last.t === t) {
+    // com um envio em andamento não se junta a um item que pode já estar saindo: a mudança se perderia
+    if (!S.flushing && last && last.op === 'up' && last.t === t) {
       for (const r of payload) {
         const i = last.rows.findIndex(x => x[pk] === r[pk]);
         if (i < 0) last.rows.push({...r}); else last.rows[i] = {...r};
       }
     } else S.queue.push({ op:'up', t, rows: payload.map(r => ({...r})) });
+    // "Desfazer" antes do envio: o flush manda os 'del' por último e apagaria na nuvem o que acabou de voltar
+    S.queue = S.queue.filter(it => !(it.op === 'del' && it.t === t && payload.some(r => r[pk] === it.id)));
   } else {
     S.queue.push({ op:'del', t, id: payload });
   }
@@ -433,8 +436,11 @@ async function flush(forcar) {
     for (const it of ordenada) {
       if (S.queue.indexOf(it) < 0) continue;
       if (it.op === 'del') {
-        try { await sb('DELETE', it.t + '?' + TABLES[it.t] + '=eq.' + encodeURIComponent(it.id)); removerDaFila(it); }
+        try { await sb('DELETE', it.t + '?' + TABLES[it.t] + '=eq.' + encodeURIComponent(it.id)); removerDaFila(it);
+          // apagado por nós: se voltar por "Desfazer", o próximo pull não pode tomá-lo por exclusão remota
+          if (S.vistos.t[it.t]) { S.vistos.t[it.t] = S.vistos.t[it.t].filter(id => id !== it.id); saveVistos(); } }
         catch (e) {
+          if (S.queue.indexOf(it) < 0) continue;   // desfeito durante o envio: não há mais o que apagar
           S.syncErr = e.msg || String(e);
           if (e.tipo === 'rede' || e.tipo === 'servidor') { transitorio = true; notificarFalhaSync(e); break laco; }
           if (e.tipo === 'auth' || e.tipo === 'tabela') { S.syncPausado = true; notificarFalhaSync(e); break laco; }
@@ -447,6 +453,7 @@ async function flush(forcar) {
       // 'up' — UM registro por requisição, normalizado (à prova de "All object keys must match")
       const oc = ON_CONFLICT[it.t] || TABLES[it.t];
       const restantes = it.rows.slice();
+      if (it.t === 'projetos') restantes.sort((a, b) => (a.pai_id ? 1 : 0) - (b.pai_id ? 1 : 0)); // frente antes do projeto dentro dela
       while (restantes.length) {
         const r = restantes[0];
         const s = sanearLinha(it.t, r);
@@ -476,6 +483,8 @@ async function flush(forcar) {
     if (typeof document !== 'undefined' && document.querySelector && document.querySelector('.task .saving')) render({ manterScroll:true, semFade:true });
   } else if (transitorio && !S.syncPausado) {
     agendarRetry();
+  } else if (!S.syncPausado && S.queue.length && me && me.id) {
+    scheduleFlush();   // mudanças feitas durante o envio
   }
   atualizarSyncUI();
 }
@@ -852,8 +861,8 @@ function lerForm(box, fields) {
   }
   return ok ? o : null;
 }
-function editModal(o) { // {titulo, fields, vals, onSave, onDelete, extra, salvar}
-  modal('<div class="bx-h"><div class="h2">'+esc(o.titulo)+'</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
+function editModal(o) { // {titulo, fields, vals, onSave, onDelete, extra, salvar, validar(vals) → mensagem de erro}
+  modal('<div class="bx-h"><div class="h2">'+esc(o.titulo)+'</div><button class="iconbtn" data-act="m-close" aria-label="Fechar"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + '<form data-sub="em-save">'+formHTML(o.fields, o.vals)+(o.extra||'')
     + '<div class="bx-foot">'
     + (o.onDelete ? '<button type="button" class="btn danger" data-act="em-del">Excluir</button><span class="sp"></span>' : '')
@@ -861,7 +870,9 @@ function editModal(o) { // {titulo, fields, vals, onSave, onDelete, extra, salva
     + '<button type="submit" class="btn primary">'+esc(o.salvar||'Salvar')+'</button></div></form>',
     { onMount: ov => {
         ov._fields = o.fields;
-        Actions['em-save'] = form => { const vals = lerForm(form, o.fields); if (!vals) return; closeModal(); o.onSave(vals); };
+        Actions['em-save'] = form => { const vals = lerForm(form, o.fields); if (!vals) return;
+          const erro = o.validar && o.validar(vals); if (erro) { toast(erro, {icone:'<i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>', ms:6000}); return; }
+          closeModal(); o.onSave(vals); };
         if (o.onDelete) Actions['em-del'] = () => confirmBox('Excluir mesmo? Você poderá desfazer logo em seguida.', () => { closeModal(); o.onDelete(); }, {perigo:1, sim:'Excluir'});
         if (o.onMount) o.onMount(ov);
       } });
@@ -1726,7 +1737,7 @@ function ofereceCriarProjeto(p, depois) {
     + '<button class="btn primary" data-act="qa-criaproj">Criar projeto</button></div>');
   Actions['qa-semproj'] = () => { closeModal(); p.projeto_id = null; p.projetoDesconhecido = null; depois(); };
   Actions['qa-criaproj'] = () => { closeModal();
-    editModal({ titulo:'Novo projeto', fields: resolveOpts(projFields), vals:{ nome: ucfirst(nome), icone:'<i class="fa-solid fa-folder" aria-hidden="true"></i>', status:'ativo' },
+    projModal({ titulo:'Novo projeto', vals:{ nome: ucfirst(nome), icone:'<i class="fa-solid fa-folder" aria-hidden="true"></i>', status:'ativo' },
       onSave: v => { const np = dbUpsert('projetos', v); p.projeto_id = np.id; p.projetoDesconhecido = null; depois(); } });
   };
 }
@@ -2211,9 +2222,12 @@ function vistaProjetoHTML(pid) {
   const todas = T('tarefas').filter(t => t.projeto_id === pid && !t.abandonada);
   const feitas = todas.filter(t => t.concluida).length;
   const pct = todas.length ? Math.round(feitas/todas.length*100) : 0;
-  let html = '<div class="row" style="margin-bottom:6px"><div class="h1" style="flex:1">'+projLabelHTML(p)+'</div>'
-    + '<button class="btn small" data-act="proj-edit" data-id="'+pid+'"><i class="fa-solid fa-pen" aria-hidden="true"></i></button></div>'
-    + '<div class="row" style="margin-bottom:10px">'+areaChipHTML(p.area_id)
+  const pai = p.tipo === 'projeto' && byId('projetos', p.pai_id);
+  let html = '<div class="row" style="margin-bottom:6px"><div class="h1" style="flex:1;min-width:0;overflow-wrap:anywhere">'+projLabelHTML(p)+'</div>'
+    + '<button class="btn small" data-act="proj-edit" data-id="'+pid+'" aria-label="Editar projeto"><i class="fa-solid fa-pen" aria-hidden="true"></i></button></div>'
+    + (p.tipo !== 'projeto' && p.status !== 'arquivado' ? '<div class="row" style="margin-bottom:10px"><button class="btn" data-act="proj-add" data-pai="'+pid+'"><i class="fa-solid fa-folder-plus" aria-hidden="true"></i> Novo projeto nesta frente</button></div>' : '')
+    + '<div class="row wrap" style="margin-bottom:10px">'+areaChipHTML(p.area_id)
+    + (pai ? '<span class="badge">'+esc(pai.nome)+'</span>' : '')
     + '<span class="badge'+(p.status==='ativo'?' ok':'')+'">'+esc(p.status||'ativo')+'</span>'
     + (p.prazo?'<span class="badge">até '+fmtData(p.prazo)+'</span>':'')
     + '<div class="bar" style="flex:1;max-width:200px"><i style="width:'+pct+'%"></i></div><span class="tiny muted">'+pct+'%</span></div>'
@@ -2305,25 +2319,65 @@ act('filtro-del', el => { const f = {...byId('filtros', el.dataset.id)}; dbDelet
 /* ---- projetos / seções CRUD ---- */
 const projFields = [
   {k:'nome', l:'Nome', req:1, foco:1},
+  {k:'tipo', t:'sel', l:'Tipo', def:'frente', opts:[{v:'frente',t:'Frente (assunto contínuo)'},{v:'projeto',t:'Projeto com fim (dentro de uma frente)'}]},
+  {k:'pai_id', t:'sel', l:'Frente de origem', dica:'a área do projeto é a da frente', opts: () => optsFrentes()},
   {k:'icone', l:'Emoji do projeto', meia:1, def:'📁'},
   {k:'area_id', t:'sel', l:'Área da vida (obrigatória)', meia:1, req:1, opts: () => optsAreas(true)},
   {k:'status', t:'sel', l:'Status', meia:1, opts:[['ativo','ativo'],['pausado','pausado'],['concluido','concluído'],['arquivado','arquivado']].map(([v,t])=>({v,t}))},
   {k:'prazo', t:'date', l:'Prazo', meia:1}
 ];
 const resolveOpts = fields => fields.map(f => ({...f, opts: typeof f.opts === 'function' ? f.opts() : f.opts}));
-act('proj-add', () => { closeModal(); editModal({ titulo:'Novo projeto', fields: resolveOpts(projFields),
-  onSave: v => { const p = dbUpsert('projetos', v); nav('geral/projeto/'+p.id); } }); });
+const optsFrentes = () => [{v:'',t:'— escolha a frente —'}].concat(ordenar(T('projetos').filter(p => p.tipo !== 'projeto' && p.status !== 'arquivado'), p => norm(p.nome)).map(p => ({v:p.id, t:p.nome})));
+const projetosDaFrente = id => T('projetos').filter(p => p.pai_id === id);
+/* Formulário único de projeto (novo, editar e a partir do campo de tarefa).
+   Frente: área obrigatória, sem origem. Projeto com fim: frente e prazo obrigatórios; a área vem da frente. */
+function projModal(o) { // {titulo, vals, id, onSave, onDelete}
+  const fields = resolveOpts(projFields), campo = k => fields.find(f => f.k === k);
+  campo('pai_id').opts = campo('pai_id').opts.filter(x => x.v !== o.id);   // nunca dentro de si mesmo
+  editModal({ titulo: o.titulo, fields, vals: o.vals, onDelete: o.onDelete,
+    onMount: ov => {
+      const el = k => ov.querySelector('[name="'+k+'"]');
+      const ajustar = () => {
+        const comFim = el('tipo').value === 'projeto';
+        campo('pai_id').req = campo('prazo').req = comFim ? 1 : 0; campo('area_id').req = comFim ? 0 : 1;
+        el('pai_id').closest('.field').style.display = comFim ? '' : 'none';
+        el('area_id').closest('.field').style.display = comFim ? 'none' : '';
+        for (const k of ['pai_id', 'prazo']) el(k).closest('.field').querySelector('label').textContent = campo(k).l + (comFim ? ' *' : '');
+      };
+      el('tipo').addEventListener('change', ajustar); ajustar();
+    },
+    validar: v => {
+      const n = o.id ? projetosDaFrente(o.id).length : 0;
+      if (v.tipo === 'projeto' && n) return 'Esta frente tem '+n+' projeto'+(n===1?'':'s')+' dentro. Mova '+(n===1?'esse projeto':'esses projetos')+' para outra frente antes de mudar o tipo.';
+      if (v.tipo === 'projeto' && !byId('projetos', v.pai_id)) return 'Escolha a frente de origem.';
+      return '';
+    },
+    onSave: v => {
+      if (v.tipo === 'projeto') v.area_id = byId('projetos', v.pai_id).area_id; else v.pai_id = null;
+      o.onSave(v);
+    } });
+}
+/* data-pai: abre já como projeto com fim dentro dessa frente */
+act('proj-add', el => { const pai = (el && el.dataset.pai) || ''; closeModal();
+  projModal({ titulo:'Novo projeto', vals:{ tipo: optsFrentes().length > 1 ? 'projeto' : 'frente', pai_id: pai },
+    onSave: v => { const p = dbUpsert('projetos', v); nav('geral/projeto/'+p.id); } }); });
 act('proj-edit', el => {
-  const p = byId('projetos', el.dataset.id);
-  editModal({ titulo:'Editar projeto', fields: resolveOpts(projFields), vals: p,
-    onSave: v => { dbPatch('projetos', p.id, v); render(); },
+  const p = byId('projetos', el.dataset.id); if (!p) return;
+  projModal({ titulo:'Editar projeto', id: p.id, vals: p,
+    onSave: v => {
+      dbPatch('projetos', p.id, v);
+      projetosDaFrente(p.id).filter(f => f.area_id !== p.area_id).forEach(f => dbPatch('projetos', f.id, { area_id: p.area_id }));
+      render();
+    },
     onDelete: () => {
-      const secs = T('secoes').filter(s => s.projeto_id === p.id);
+      const secs = T('secoes').filter(s => s.projeto_id === p.id), filhos = projetosDaFrente(p.id);
       T('tarefas').filter(t => t.projeto_id === p.id).forEach(t => dbPatch('tarefas', t.id, {projeto_id:null, secao_id:null}));
+      filhos.forEach(f => dbPatch('projetos', f.id, { pai_id: null }));
       secs.forEach(s => dbDelete('secoes', s.id));
       dbDelete('projetos', p.id);
+      if (FILTROS.geral && /^[fp]:/.test(FILTROS.geral.sel || '') && FILTROS.geral.sel.slice(2) === p.id) FILTROS.geral.sel = '';
       nav('geral');
-      toast('Projeto excluído. As tarefas foram para a caixa de entrada.');
+      toast('Projeto excluído. As tarefas foram para a caixa de entrada.' + (filhos.length ? ' Os projetos que estavam dentro continuam, sem frente.' : ''));
     } });
 });
 /* Seções criadas à mão saíram de cena com o padrão automático (#24). A tabela
@@ -3063,8 +3117,8 @@ function ritualBotoesHTML() {
    sendo de hoje). Atrasadas e a semana ficam em seções próprias na tela Hoje, de onde
    você pode enviar ao plano quando quiser. O plano é salvo em `configuracoes` (chave
    plano_dia): { data, projetos: [chaves selecionadas], ordem: [ids no plano] }. */
-function planoDia() { const p = getCfg('plano_dia', null); return (p && p.data === hoje() && Array.isArray(p.ordem)) ? p : null; }
-function salvarPlanoDia(projetos, ordem) { setCfg('plano_dia', { data: hoje(), projetos, ordem }); }
+function planoDia() { const p = getCfg('plano_dia', null); return (p && p.data === spHoje() && Array.isArray(p.ordem)) ? p : null; }
+function salvarPlanoDia(projetos, ordem) { setCfg('plano_dia', { data: spHoje(), projetos, ordem }); }
 function janelaMin() { return Math.max(1, Number(getCfg('janela_util', 8))) * 60; }
 /* ---- Passo 1 do ritual: decidir as atrasadas (#23) ----
    Atrasadas ficavam fora do "Planejar o dia" e eram esquecidas. Agora são a
@@ -3073,7 +3127,7 @@ function janelaMin() { return Math.max(1, Number(getCfg('janela_util', 8))) * 60
    (prioridade → duração, corte na janela útil). As não escolhidas continuam
    atrasadas, intactas, para decidir depois na tela Hoje. */
 function planejarDia() {
-  const atrasadas = ordenar(tarefasPendentes().filter(secaoPadrao('atrasadas').teste), t => t.vencimento);
+  const atrasadas = ordenar(tarefasPendentes().filter(t => t.vencimento && t.vencimento < spHoje()), t => t.vencimento);
   window._planAtr = { lista: atrasadas, sel: new Set() };
   if (!atrasadas.length) { planejarProjetos(); return; }
   modal('<div id="plan-box"></div>', { onMount: () => planAtrasadasDraw(), fixo: true });
@@ -3082,7 +3136,7 @@ function planAtrasadasDraw() {
   const box = $('#plan-box'); if (!box) return;
   const A = window._planAtr;
   const linha = t => {
-    const on = A.sel.has(t.id), proj = byId('projetos', t.projeto_id), dias = diffDias(t.vencimento, hoje());
+    const on = A.sel.has(t.id), proj = byId('projetos', t.projeto_id), dias = diffDias(t.vencimento, spHoje());
     return '<div class="item" data-act="plan-atr-tog" data-id="'+t.id+'">'
       + '<span class="check p'+(t.prioridade||4)+(on?' ck':'')+'" style="pointer-events:none"></span>'
       + '<div class="grow"><div class="ttl">'+esc(t.titulo)+'</div><div class="sub">'
@@ -3091,7 +3145,7 @@ function planAtrasadasDraw() {
   };
   const escolhidas = A.lista.filter(t => A.sel.has(t.id));
   const soma = sum(escolhidas.map(estMin)), janela = janelaMin();
-  box.innerHTML = '<div class="bx-h"><div class="h2"><i class="fa-solid fa-sun" aria-hidden="true"></i> 1/2 · Atrasadas</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
+  box.innerHTML = '<div class="bx-h"><div class="h2"><i class="fa-solid fa-sun" aria-hidden="true"></i> 1/2 · Atrasadas</div><button class="iconbtn" data-act="m-close" aria-label="Fechar"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + '<p class="muted small" style="margin-top:0">Antes de montar o dia: <b>quais destas '+A.lista.length+' atrasada'+(A.lista.length===1?'':'s')+' entram hoje?</b> '
     + 'As escolhidas passam a valer como tarefas de hoje e seguem as regras normais do planejamento. As demais continuam atrasadas — dá para decidir depois na tela Hoje.</p>'
     + '<div class="row wrap" style="gap:6px;margin-bottom:8px"><button class="btn small" data-act="plan-atr-todas">Selecionar todas</button>'
@@ -3111,14 +3165,14 @@ act('plan-atr-ok', () => planejarProjetos());
 function planejarProjetos() {
   const A = window._planAtr || { sel: new Set() };
   // as atrasadas escolhidas entram no mesmo bolo das de hoje
-  const doDia = tarefasPendentes().filter(t => t.vencimento === hoje() || A.sel.has(t.id));
+  const doDia = tarefasPendentes().filter(t => t.vencimento === spHoje() || A.sel.has(t.id));
   const grupos = {};
   for (const t of doDia) { const k = t.projeto_id || '__none__'; (grupos[k] = grupos[k] || []).push(t); }
   const chaves = Object.keys(grupos).sort((a, b) => (a === '__none__') - (b === '__none__')
     || (byId('projetos', a) ? norm(byId('projetos', a).nome) : '').localeCompare(byId('projetos', b) ? norm(byId('projetos', b).nome) : ''));
   const veioDoPasso1 = !!$('#plan-box');   // já existe caixa aberta: reaproveita em vez de empilhar
   if (!chaves.length) {
-    const vazio = '<div class="bx-h"><div class="h2"><i class="fa-solid fa-sun" aria-hidden="true"></i> Planejar o dia</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
+    const vazio = '<div class="bx-h"><div class="h2"><i class="fa-solid fa-sun" aria-hidden="true"></i> Planejar o dia</div><button class="iconbtn" data-act="m-close" aria-label="Fechar"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
       + '<div class="empty"><span class="em"><i class="fa-solid fa-cloud-sun" aria-hidden="true"></i></span>Nenhuma tarefa com vencimento hoje.'
       + (A.lista && A.lista.length ? '<br>Você deixou todas as atrasadas de fora — volte e escolha alguma, ou crie tarefas para hoje.' : '<br>Crie tarefas para hoje (ou envie atrasadas/da semana ao plano) e volte aqui.')
       + '</div><div class="bx-foot">'
@@ -3166,11 +3220,11 @@ function planDraw() {
   const foraN = tarefas.length - cut, over = soma > janela;
   const A = window._planAtr || { lista: [], sel: new Set() };
   const temPasso1 = !!(A.lista && A.lista.length);
-  box.innerHTML = '<div class="bx-h"><div class="h2"><i class="fa-solid fa-sun" aria-hidden="true"></i> '+(temPasso1?'2/2 · ':'')+'Planejar o dia</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
+  box.innerHTML = '<div class="bx-h"><div class="h2"><i class="fa-solid fa-sun" aria-hidden="true"></i> '+(temPasso1?'2/2 · ':'')+'Planejar o dia</div><button class="iconbtn" data-act="m-close" aria-label="Fechar"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + (temPasso1 ? '<div class="banner '+(A.sel.size?'acc':'warn')+'">'+(A.sel.size
-        ? '⏰ '+A.sel.size+' atrasada'+(A.sel.size===1?'':'s')+' entra'+(A.sel.size===1?'':'m')+' no dia — passam a valer como de hoje ao confirmar.'
-        : '⏰ Nenhuma atrasada escolhida — elas continuam atrasadas.')
-      + '<span class="sp"></span><button class="btn small ghost" data-act="plan-voltar-atr">rever</button></div>' : '')
+        ? '<i class="fa-solid fa-alarm-clock" aria-hidden="true"></i><span class="bn-t">'+A.sel.size+' atrasada'+(A.sel.size===1?'':'s')+' entra'+(A.sel.size===1?'':'m')+' no dia — passam a valer como de hoje ao confirmar.'
+        : '<i class="fa-solid fa-alarm-clock" aria-hidden="true"></i><span class="bn-t">Nenhuma atrasada escolhida — elas continuam atrasadas.')
+      + '</span><button class="btn small ghost" data-act="plan-voltar-atr">rever</button></div>' : '')
     + '<p class="muted small" style="margin-top:0">Escolha os projetos do dia (todos já vêm marcados). A lista é montada por <b>prioridade da tarefa</b> <i class="fa-solid fa-arrow-right" aria-hidden="true"></i> menor duração, até o limite de <b>'+fmtMin(janela)+'</b>. O que passar fica <b>fora do plano</b> (mas continua de hoje).</p>'
     + '<div class="row wrap" style="gap:6px;margin-bottom:10px">'+(chips || '<span class="tiny muted">Nenhum projeto com tarefa hoje.</span>')+'</div>'
     + '<div class="card pad0"><div class="list" style="padding:0 10px;max-height:44vh;overflow:auto">'
@@ -3188,9 +3242,9 @@ act('plan-concluir', () => {
   const ordem = tarefas.slice(0, cut).map(t => t.id);   // só o que coube no limite entra no plano
   // só agora as atrasadas escolhidas viram tarefas de hoje: cancelar no meio não mexe em nada
   let repro = 0;
-  for (const t of tarefas) if (A.sel.has(t.id) && t.vencimento !== hoje()) { dbPatch('tarefas', t.id, { vencimento: hoje() }); repro++; }
+  for (const t of tarefas) if (A.sel.has(t.id) && t.vencimento !== spHoje()) { dbPatch('tarefas', t.id, { vencimento: spHoje() }); repro++; }
   salvarPlanoDia([...P.sel], ordem);
-  dbUpsert('dias', { data: hoje(), ...(diaRow()||{}), planejado: true });
+  dbUpsert('dias', { data: spHoje(), ...(diaRow(spHoje())||{}), planejado: true });
   closeModal(true); render();
   const foraN = tarefas.length - cut;
   toast('Dia planejado — '+ordem.length+' no plano'+(foraN?' · '+foraN+' fora':'')+(repro?' · '+repro+' atrasada'+(repro===1?'':'s')+' para hoje':'')+'', {icone:'<i class="fa-solid fa-sun" aria-hidden="true"></i>', ms:4000});
@@ -3198,14 +3252,14 @@ act('plan-concluir', () => {
 /* enviar uma tarefa (de hoje-fora-do-plano, atrasada ou da semana) ao plano do dia — nunca bloqueia, só avisa se estourar 8h */
 act('plan-add', el => {
   const t = byId('tarefas', el.dataset.id); if (!t) return;
-  if (t.vencimento !== hoje()) dbPatch('tarefas', t.id, { vencimento: hoje() });
+  if (t.vencimento !== spHoje()) dbPatch('tarefas', t.id, { vencimento: spHoje() });
   const p = planoDia();
   const projs = p && Array.isArray(p.projetos) ? p.projetos.slice() : [];
   const pk = t.projeto_id || '__none__'; if (!projs.includes(pk)) projs.push(pk);
   const ordem = p ? p.ordem.slice() : [];
   if (!ordem.includes(t.id)) ordem.push(t.id);
   salvarPlanoDia(projs, ordem);
-  dbUpsert('dias', { data: hoje(), ...(diaRow()||{}), planejado: true });
+  dbUpsert('dias', { data: spHoje(), ...(diaRow(spHoje())||{}), planejado: true });
   const cap = capacidadeDia();
   if (cap.pct > 1) toast('“'+esc(t.titulo)+'” no plano — dia acima de '+fmtMin(cap.janela)+' ('+fmtMin(cap.min)+')', {icone:'<i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>', ms:3800});
   else toast('“'+esc(t.titulo)+'” no plano', {icone:'<i class="fa-solid fa-thumbtack" aria-hidden="true"></i>'});
@@ -5080,9 +5134,10 @@ act('meta-save', el => {
   closeModal(); render();
 });
 act('meta-del', el => { const m = {...byId('metas', el.dataset.id)};
-  T('meta_registros').filter(r => r.meta_id === m.id).forEach(r => dbDelete('meta_registros', r.id));
+  const regs = T('meta_registros').filter(r => r.meta_id === m.id).map(r => ({...r}));
+  regs.forEach(r => dbDelete('meta_registros', r.id));
   dbDelete('metas', el.dataset.id); closeModal(); render();
-  toast('Meta excluída.', {undo: () => { dbUpsert('metas', m); render(); }}); });
+  toast('Meta excluída.', {undo: () => { dbUpsert('metas', m); regs.forEach(r => dbUpsert('meta_registros', r)); render(); }}); });
 act('meta-reg', el => {
   const m = byId('metas', el.dataset.id);
   modal('<div class="bx-h"><div class="h2">'+esc(m.nome)+'</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
@@ -5202,8 +5257,13 @@ function gerarRecorrenciasDoMes() {
 }
 BootHooks.push(() => { if (FLAGS.onboarded) gerarRecorrenciasDoMes(); });
 
-/* alerta na Hoje: contas vencendo ≤ 3 dias */
-HojeExtras.alertas.push(() => {
+/* Aviso clicável da Principal: botão de verdade (teclado e toque de 44px); o texto fica num bloco só para quebrar linha */
+function avisoHTML(cls, acao, icone, texto) {
+  return '<button type="button" class="banner bn-b '+cls+'" '+acao+'><i class="fa-solid fa-'+icone+'" aria-hidden="true"></i><span class="bn-t">'+texto+'</span><i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button>';
+}
+/* contas vencendo ≤ 3 dias — FORA de HojeExtras.alertas de propósito: depende de lancamentos_financeiros,
+   que está vazia (os lançamentos reais vivem em movimentacoes). Mantida para religar quando houver fonte. */
+function alertaContasVencendo() {
   const limite = addDias(hoje(), 3);
   const venc = T('lancamentos_financeiros').filter(l => !l.pago && l.data <= limite);
   if (!venc.length) return '';
@@ -5211,7 +5271,7 @@ HojeExtras.alertas.push(() => {
   return '<div class="banner '+(atrasos ? 'err' : 'warn')+'" data-act="nav" data-r="financas" style="cursor:pointer"><i class="fa-solid fa-money-bill-transfer" aria-hidden="true"></i> '
     + venc.length + ' conta'+(venc.length>1?'s':'')+' vencendo em até 3 dias ('+fmtBRL(sum(venc.map(l=>l.valor)))+')'
     + (atrasos ? ' — '+atrasos+' já vencida'+(atrasos>1?'s':'') : '') + ' <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></div>';
-});
+}
 /* alerta na Hoje: categorias com limite estourado ou perto (≥80%) no mês corrente */
 HojeExtras.alertas.push(() => {
   const ym = mesDe(hoje());
@@ -5219,10 +5279,9 @@ HojeExtras.alertas.push(() => {
   const { estourou, perto } = finLimitesStatusMes(ym);
   if (!estourou.length && !perto.length) return '';
   const partes = [];
-  if (estourou.length) partes.push('🔴 ' + estourou.length + ' categoria'+(estourou.length>1?'s':'')+' estourou'+(estourou.length>1?'aram':'')+' o limite');
-  if (perto.length) partes.push('🟡 ' + perto.length + ' perto do limite');
-  return '<div class="banner '+(estourou.length ? 'err' : 'warn')+'" data-act="nav" data-r="financas" style="cursor:pointer"><i class="fa-solid fa-bullseye" aria-hidden="true"></i> '
-    + partes.join(' · ') + ' este mês <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></div>';
+  if (estourou.length) partes.push('<i class="fa-solid fa-circle" style="color:var(--err)" aria-hidden="true"></i> ' + estourou.length + ' categoria'+(estourou.length>1?'s':'')+(estourou.length>1?' estouraram':' estourou')+' o limite');
+  if (perto.length) partes.push('<i class="fa-solid fa-circle" style="color:var(--warn)" aria-hidden="true"></i> ' + perto.length + ' perto do limite');
+  return avisoHTML(estourou.length ? 'err' : 'warn', 'data-act="nav" data-r="financas"', 'bullseye', partes.join(' · ') + ' este mês');
 });
 /* pré-carrega o mês corrente para o alerta acima funcionar mesmo sem visitar Finanças */
 BootHooks.push(() => { if (FLAGS.onboarded) movCarregarMes(mesDe(hoje())).then(() => {
@@ -6191,17 +6250,19 @@ act('saldo-salvar', el => {
   render();
 });
 /* ════════════════ ETAPA 15 — REVISÃO SEMANAL GUIADA ════════════════ */
-function semanaEmRevisao() { // semana (seg–dom) cujo domingo já chegou
+function semanaEmRevisao() { // última semana (dom–sáb) cujo sábado já chegou
   const dom = fimSemana(hoje());
   const fim = dom <= hoje() ? dom : addDias(dom, -7);
   return { ini: addDias(fim, -6), fim };
 }
+/* dia das prioridades: a segunda-feira depois do sábado `fim`; se ela já passou, hoje (não nasce atrasada) */
+function diaDasPrioridades(fim) { const seg = addDias(fim, 2), h = spHoje(); return seg < h ? h : seg; }
 function revisaoPendente() {
   const { fim } = semanaEmRevisao();
   return !T('revisoes').some(r => r.tipo === 'semanal' && r.periodo_fim === fim);
 }
 HojeExtras.alertas.push(() => revisaoPendente()
-  ? '<div class="banner acc" data-act="nav" data-r="revisao" style="cursor:pointer"><i class="fa-solid fa-compass" aria-hidden="true"></i> Revisão semanal pendente — ~10 min para fechar a semana com clareza <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></div>' : '');
+  ? avisoHTML('acc', 'data-act="nav" data-r="revisao/semanal"', 'compass', 'Revisão semanal pendente — ~10 min para fechar a semana com clareza') : '');
 
 function metricasSemana(ini, fim) {
   const noPeriodo = d => d >= ini && d <= fim;
@@ -6275,7 +6336,7 @@ reg('revisao', {
         + '<button class="btn primary big" data-act="rev-prox">Continuar <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button>';
     } else {
       html += '<div class="card"><div class="h2">4/4 · Planejar a semana</div>'
-        + '<p class="muted small">Suas prioridades virarão tarefas P1 na segunda-feira.</p>'
+        + '<p class="muted small">Suas prioridades virarão tarefas P1 '+(diaDasPrioridades(fim) === addDias(fim, 2) ? 'na segunda-feira' : 'de hoje')+' ('+fmtDataCurta(diaDasPrioridades(fim))+').</p>'
         + '<button class="btn primary big" data-act="rev-concluir"><i class="fa-solid fa-check" aria-hidden="true"></i> Concluir revisão</button></div>';
     }
     return html;
@@ -6296,13 +6357,13 @@ act('rev-concluir', () => {
   const anterior = T('revisoes').find(r => r.tipo === 'semanal' && r.periodo_fim === fim);
   if (anterior) dbDelete('revisoes', anterior.id);
   dbUpsert('revisoes', { tipo:'semanal', periodo_inicio: ini, periodo_fim: fim, metricas: mx, respostas: resp });
-  const segunda = addDias(fim, 1);
-  (resp.prioridades || []).forEach((p, i) => dbUpsert('tarefas', { titulo: p, prioridade: 1, vencimento: segunda,
+  const dia = diaDasPrioridades(fim), nPri = (resp.prioridades || []).length;
+  (resp.prioridades || []).forEach((p, i) => dbUpsert('tarefas', { titulo: p, prioridade: 1, vencimento: dia,
     origem: 'revisao_semanal', ordem: i, subtarefas: [], etiquetas: [], comentarios: [], links: [],
     abandonada: false, concluida: false }));
   window._revPasso = 1; window._revResp = null;
   nav('hoje');
-  toast(' Semana fechada! ' + ((resp.prioridades||[]).length ? (resp.prioridades.length + ' prioridades viraram tarefas P1 de segunda.') : 'Boa semana!'), {ms:5500});
+  toast(' Semana fechada! ' + (nPri ? nPri + (nPri === 1 ? ' prioridade virou tarefa P1 de ' : ' prioridades viraram tarefas P1 de ') + (dia === addDias(fim, 2) ? 'segunda' : 'hoje') + ' (' + fmtDataCurta(dia) + ').' : 'Boa semana!'), {ms:5500});
   if (window.checkConquistas) checkConquistas('revisao');
 });
 function revisaoHistoricoHTML() {
@@ -6488,7 +6549,7 @@ HojeExtras.alertas.push(() => {
   if (!CFG.url || !CFG.key) return '';
   const auth = window.LifeOSAuth && window.LifeOSAuth.state;
   if (!auth || !auth.ready || auth.user) return '';
-  return '<div class="banner warn" data-act="auth-login" style="cursor:pointer"><i class="fa-solid fa-key" aria-hidden="true"></i> Sincronização pausada — toque para entrar com o Google e salvar tudo na nuvem <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></div>';
+  return avisoHTML('warn', 'data-act="auth-login"', 'key', 'Sincronização pausada — toque para entrar com o Google e salvar tudo na nuvem');
 });
 
 /* ============ ETAPA 17: Retrospectiva Anual ============ */

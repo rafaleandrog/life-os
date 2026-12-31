@@ -60,6 +60,8 @@ function naPasta(t, sel) {
   return k === 'a' ? p.a === id : k === 'f' ? p.f === id : p.p === id;
 }
 /* ---- árvore ---- */
+/* 1º nível dentro da área: frentes e, para não sumirem, projetos que ficaram sem frente */
+const noNivelFrente = p => p.tipo !== 'projeto' || !byId('projetos', p.pai_id);
 function arvorePastas(base, f) {
   const cont = { a: {}, f: {}, p: {} };
   for (const t of base) { const p = pastaDe(t); cont.a[p.a] = (cont.a[p.a] || 0) + 1; if (p.f) cont.f[p.f] = (cont.f[p.f] || 0) + 1; if (p.p) cont.p[p.p] = (cont.p[p.p] || 0) + 1; }
@@ -68,7 +70,7 @@ function arvorePastas(base, f) {
   let h = no('', 'Tudo', base.length, 0, null).replace('<span class="pt-ic">' + ICO.projetos + '</span>', '<span class="pt-ic">' + ICO.geral + '</span>');
   const areas = ordenar(T('areas'), a => (norm(a.nome) === 'trabalho' ? -1 : a.ordem || 0));
   for (const a of areas) {
-    const frs = ordenar(T('projetos').filter(p => p.tipo !== 'projeto' && p.area_id === a.id && p.status !== 'arquivado'), p => norm(p.nome));
+    const frs = ordenar(T('projetos').filter(p => noNivelFrente(p) && p.area_id === a.id && p.status !== 'arquivado'), p => norm(p.nome));
     if (!cont.a[a.id] && !frs.length) continue;
     h += no('a:' + a.id, a.nome, cont.a[a.id] || 0, 1, a.cor);
     for (const fr of frs) {
@@ -86,7 +88,7 @@ function seletorPastasMobile(f) {
   const ops = [['', 'Tudo']];
   for (const a of ordenar(T('areas'), a => (norm(a.nome) === 'trabalho' ? -1 : a.ordem || 0))) {
     ops.push(['a:' + a.id, a.nome]);
-    for (const fr of ordenar(T('projetos').filter(p => p.tipo !== 'projeto' && p.area_id === a.id), p => norm(p.nome))) {
+    for (const fr of ordenar(T('projetos').filter(p => noNivelFrente(p) && p.area_id === a.id), p => norm(p.nome))) {
       ops.push(['f:' + fr.id, '   ' + fr.nome]);
       for (const pj of T('projetos').filter(p => p.pai_id === fr.id && p.tipo === 'projeto')) ops.push(['p:' + pj.id, '      ' + pj.nome]);
     }
@@ -127,8 +129,18 @@ function listaPastas(lista, f, o) {
   }
   return html;
 }
+/* projeto/frente da pasta escolhida, e a frente em que um projeto novo nasceria */
+function projetoDaPasta(f) { const [k, id] = (f.sel || ':').split(':'); return (k === 'f' || k === 'p') && byId('projetos', id) || null; }
+function novoProjetoHTML(f) {
+  const p = projetoDaPasta(f), fr = p && (p.tipo === 'projeto' ? byId('projetos', p.pai_id) : p);
+  return '<button class="btn" data-act="proj-add"' + (fr ? ' data-pai="' + fr.id + '"' : '') + '><i class="fa-solid fa-folder-plus" aria-hidden="true"></i> Novo projeto</button>';
+}
 function cabecaPasta(f, lista) {
   if (!f.sel) return '';
+  const p = projetoDaPasta(f);
+  return cabecaPastaResumo(f, lista) + (p ? '<div class="pj-ac"><button class="btn" data-act="proj-edit" data-id="' + p.id + '"><i class="fa-solid fa-pen" aria-hidden="true"></i> Editar ' + (p.tipo === 'projeto' ? 'projeto' : 'frente') + '</button></div>' : '');
+}
+function cabecaPastaResumo(f, lista) {
   const [k, id] = f.sel.split(':');
   if (k === 'p') {
     const p = byId('projetos', id); if (!p) return '';
@@ -245,7 +257,7 @@ reg('geral', {
       + '<button class="chip" data-act="nav" data-r="geral/v/hoje"><i class="fa-solid fa-sun" aria-hidden="true"></i> Hoje</button>'
       + '<button class="chip" data-act="nav" data-r="geral/v/semana"><i class="fa-solid fa-calendar-week" aria-hidden="true"></i> Próximos 7 dias</button>'
       + '<button class="chip" data-act="tar-mais-sheet"><i class="fa-solid fa-filter" aria-hidden="true"></i> Filtros e etiquetas</button></div>';
-    return '<div class="pg g-pg">' + cabecalhoTela('Geral', lista.length + (lista.length === 1 ? ' tarefa' : ' tarefas')) + focoCardHTML() + vistas
+    return '<div class="pg g-pg">' + cabecalhoTela('Geral', lista.length + (lista.length === 1 ? ' tarefa' : ' tarefas'), novoProjetoHTML(f)) + focoCardHTML() + vistas
       + '<div class="filtros"><div class="seg" role="tablist" aria-label="Estado">' + ESTADOS.map(([v, l]) => '<button role="tab" aria-selected="' + (f.estado === v) + '" class="' + (f.estado === v ? 'on' : '') + '" data-act="g-estado" data-e="' + v + '">' + l + (v === 'backlog' ? ' <span class="c">' + nBack + '</span>' : '') + '</button>').join('') + '</div>'
       + seletorPastasMobile(f) + periodo
       + selectHTML('prio', 'Prioridade', [['', 'Todas'], ['1', 'P1'], ['2', 'P2'], ['3', 'P3'], ['4', 'P4']], f.prio, 'geral')
