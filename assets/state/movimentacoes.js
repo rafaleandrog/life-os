@@ -5,13 +5,15 @@
    v_movimentacoes_mensal / v_movimentacoes_cobertura e as tabelas movimentacoes /
    movimentacoes_detalhe, filtradas por ano_mes no servidor.
    Cache só em memória (nunca localStorage) — recarregado a cada sessão.
-   v_movimentacoes_categoria_mes não é mais lida: ela agrega e perde `descricao`, sem a
-   qual não dá para separar os pagadores do salário nem listar lançamentos no drill-down.
-   A agregação por categoria é feita no cliente, sobre as linhas de `movimentacoes`. */
+   v_movimentacoes_categoria_mes agrega e perde `descricao`, sem a qual não dá para separar
+   os pagadores do salário nem listar lançamentos no drill-down: nesses cards a agregação é
+   feita no cliente, sobre as linhas de `movimentacoes`. A view serve onde o total por
+   categoria basta: o gráfico custo × teto (fetchMovCategoriaSerie) e as metas financeiras
+   (movGarantirMetas). */
 
 const MOV = { mensal: {}, cobertura: {}, lancamentos: {}, detalhe: {}, salario: {}, status: {}, erro: {},
   parcelasAtivas: null, previsaoCustos: null, recorrentes: null, parcelasStatus: undefined, parcelasErro: null,
-  catSerie: {}, resumoStatus: undefined, resumoErro: null };
+  catSerie: {}, resumoStatus: undefined, resumoErro: null, metas: null };
 
 function movMensalZero(ym) {
   return { ano_mes: ym, entradas_operacionais: 0, saidas_operacionais: 0, saldo_operacional: 0,
@@ -137,6 +139,7 @@ function movInvalidarMes(ym) {
   delete MOV.cobertura[ym]; delete MOV.lancamentos[ym];
   MOV.salario = {};   // qualquer janela de 6 meses pode conter `ym`; o refetch é barato
   delete MOV.status[ym]; delete MOV.erro[ym];
+  MOV.metas = null;
 }
 
 /* Resumo geral (tela default de Finanças): histórico de 12 meses (v_movimentacoes_mensal)
@@ -178,6 +181,55 @@ function movInvalidarResumo(ym) {
   delete MOV.lancamentos[ym];
   MOV.catSerie = {};
   MOV.resumoStatus = undefined; MOV.resumoErro = null;
+  MOV.metas = null;
+}
+
+/* ── Metas financeiras (vínculos categoria_financeira e aportes) ───────────────────
+   MOV.metas = { uid, status, quando, porCat: {'despesa|Transporte': {'2026-10': 123}},
+   aportes: {'2026-10': 500}, ultimaData }. Total por mês de todo o histórico, buscado uma vez. */
+const MOV_METAS_VINCULOS = new Set(['categoria_financeira', 'aportes']);
+const MOV_METAS_ESPERA = 60000; // depois de um erro, só tenta sozinho passado esse tempo
+const movMetasUid = () => (CFG.url && CFG.key && (usuarioAtual() || {}).id) || null;
+/* 'ok' | 'carregando' | 'erro' | 'vazio' (sem login ou sem movimentações) */
+function movMetasEstado() {
+  const uid = movMetasUid(), c = MOV.metas;
+  if (!uid) return 'vazio';
+  if (!c || c.uid !== uid) return 'carregando';
+  return c.status === 'ok' && !c.ultimaData ? 'vazio' : c.status;
+}
+/* Todas as páginas: o PostgREST corta em 1000 linhas sem avisar. */
+async function movPaginado(caminho) {
+  const out = [];
+  for (;;) {
+    const linhas = await sb('GET', caminho + '&limit=1000&offset=' + out.length) || [];
+    out.push(...linhas);
+    if (linhas.length < 1000) return out;
+  }
+}
+/* Busca só se houver meta que precise e ninguém estiver buscando. Devolve a promessa da busca iniciada, ou null. */
+function movGarantirMetas(forcar) {
+  const uid = movMetasUid(), c = MOV.metas;
+  if (!uid || !T('metas').some(m => MOV_METAS_VINCULOS.has(m.vinculo_tipo))) return null;
+  if (c && c.uid === uid && (c.status !== 'erro' || (!forcar && Date.now() - c.quando < MOV_METAS_ESPERA))) return null;
+  return movCarregarMetas(MOV.metas = { uid, status: 'carregando', porCat: {}, aportes: {}, ultimaData: null });
+}
+async function movCarregarMetas(c) { // se `c` for trocado no meio (recarregar, outra conta), o resultado antigo se perde sozinho
+  try {
+    const [cats, meses, ultima] = await Promise.all([
+      movPaginado('v_movimentacoes_categoria_mes?select=ano_mes,tipo,grupo_fluxo,categoria_app,total&order=ano_mes,tipo,grupo_fluxo,categoria_app,categoria_geral,categoria_especifica'),
+      movPaginado('v_movimentacoes_mensal?select=ano_mes,aportes_investimento&order=ano_mes'),
+      sb('GET', 'movimentacoes?select=data&data=not.is.null&order=data.desc&limit=1')
+    ]);
+    for (const l of cats) {
+      if (l.tipo === 'despesa' && l.grupo_fluxo === 'investimento') continue; // aporte não é gasto (mesma regra de fetchMovCategoriaSerie)
+      const k = l.tipo + '|' + l.categoria_app, porMes = c.porCat[k] || (c.porCat[k] = {});
+      porMes[l.ano_mes] = (porMes[l.ano_mes] || 0) + Number(l.total); // com sinal: há estornos negativos
+    }
+    for (const l of meses) c.aportes[l.ano_mes] = Number(l.aportes_investimento) || 0;
+    c.ultimaData = ultima && ultima[0] ? String(ultima[0].data).slice(0, 10) : null;
+    c.status = 'ok';
+  } catch (_) { c.status = 'erro'; }
+  c.quando = Date.now();
 }
 
 /* Emissor/meio → selo exibido na lista de lançamentos */

@@ -6,7 +6,7 @@
 const TABLES = {
   areas:'id', projetos:'id', secoes:'id', etiquetas:'id', tarefas:'id', filtros:'id',
   habitos:'id', habito_registros:'id', blocos:'id', rotina_modelos:'id',
-  dias:'data', metas:'id', meta_registros:'id',
+  dias:'data', objetivos:'id', metas:'id', meta_registros:'id',
   categorias_financeiras:'id', contas_financeiras:'id', lancamentos_financeiros:'id',
   investimentos_ativos:'id', investimentos_movimentos:'id', investimentos_saldos:'id',
   treino_planilhas:'id', treino_exercicios:'id', treino_sessoes:'id', treino_registros:'id',
@@ -30,7 +30,8 @@ const TABLE_ORDER = [
   'investimentos_ativos','treino_planilhas','artigos','rotina_modelos',
   'corridas','corpo_registros','revisoes','conquistas','configuracoes','dias','feedback','nutricao_perfil','alimentos','nutricao_registros','nutricao_dia','nutricao_refeicoes','eventos','entrada',
   // dependem de uma raiz
-  'projetos','habitos','metas','livros','textos',
+  // metas antes de projetos/habitos: os dois apontam para meta_id
+  'objetivos','metas','projetos','habitos','livros','textos',
   // dependem de nível 2
   'secoes','habito_registros','meta_registros','lancamentos_financeiros',
   'investimentos_movimentos','investimentos_saldos','treino_exercicios','treino_sessoes',
@@ -46,13 +47,14 @@ const tableRank = t => { const i = TABLE_ORDER.indexOf(t); return i < 0 ? 500 : 
    obrigatorio=true  → linha não existe sem o pai; se o pai sumiu, a linha é descartada.
    obrigatorio=false → vínculo opcional; se o pai sumiu, o campo vira null (não quebra a FK). */
 const FK_REFS = {
-  projetos:[['area_id','areas',true],['pai_id','projetos',false]],
+  projetos:[['area_id','areas',true],['pai_id','projetos',false],['meta_id','metas',false]],
   secoes:[['projeto_id','projetos',true]],
-  tarefas:[['area_id','areas',false],['projeto_id','projetos',false],['secao_id','secoes',false]],
-  habitos:[['area_id','areas',false]],
+  tarefas:[['area_id','areas',false],['projeto_id','projetos',false],['secao_id','secoes',false],['meta_id','metas',false]],
+  habitos:[['area_id','areas',false],['meta_id','metas',false]],
   habito_registros:[['habito_id','habitos',true]],
   blocos:[['area_id','areas',false],['projeto_id','projetos',false],['tarefa_id','tarefas',false]],
-  metas:[['area_id','areas',false]],
+  objetivos:[['area_id','areas',false]],
+  metas:[['area_id','areas',false],['objetivo_id','objetivos',false]],
   meta_registros:[['meta_id','metas',true]],
   lancamentos_financeiros:[['categoria_id','categorias_financeiras',false],['conta_id','contas_financeiras',false]],
   investimentos_movimentos:[['ativo_id','investimentos_ativos',true]],
@@ -72,17 +74,18 @@ const FK_REFS = {
    (evita 400 "column ... does not exist"). user_id é acrescentado no flush. */
 const COLS = {
   areas:['id','nome','cor','icone','ordem','criado_em'],
-  projetos:['id','area_id','nome','icone','status','prazo','criado_em','tipo','pai_id'],
+  projetos:['id','area_id','nome','icone','status','prazo','criado_em','tipo','pai_id','meta_id'],
   secoes:['id','projeto_id','nome','ordem'],
   etiquetas:['id','nome','cor'],
-  tarefas:['id','titulo','descricao','area_id','projeto_id','secao_id','vencimento','hora','prioridade','estimativa_min','recorrencia','subtarefas','etiquetas','comentarios','links','ordem','origem','abandonada','concluida','concluida_em','criado_em','bloco_id','tipo_acao','urgencia','responder_a'],
+  tarefas:['id','titulo','descricao','area_id','projeto_id','secao_id','vencimento','hora','prioridade','estimativa_min','recorrencia','subtarefas','etiquetas','comentarios','links','ordem','origem','abandonada','concluida','concluida_em','criado_em','bloco_id','tipo_acao','urgencia','responder_a','meta_id','versao_minima'],
   filtros:['id','nome','criterios','ordem'],
-  habitos:['id','nome','icone','area_id','tipo','meta_quantidade','unidade','freq_semanal','dias_ativos','tolerancia_streak','fonte_auto','ativo','criado_em'],
+  habitos:['id','nome','icone','area_id','tipo','meta_quantidade','unidade','freq_semanal','dias_ativos','tolerancia_streak','fonte_auto','ativo','criado_em','meta_id','hora','duracao_min','versao_minima'],
   habito_registros:['id','habito_id','data','valor'],
   blocos:['id','titulo','area_id','projeto_id','tarefa_id','inicio','fim','tempo_real_min','foco','template','ordem','projetos_incluidos'],
   rotina_modelos:['id','nome','guiada','blocos'],
-  dias:['data','energia','humor','nota','planejado','encerrado'],
-  metas:['id','nome','area_id','valor_alvo','valor_atual','unidade','direcao','prazo','ano','vinculo_tipo','vinculo_id','fator_conversao','concluida','criado_em'],
+  dias:['data','energia','humor','nota','planejado','encerrado','missao_tipo','missao_id','missao_resultado','missao_motivo'],
+  objetivos:['id','area_id','nome','ano','status','ordem','criado_em'],
+  metas:['id','nome','area_id','valor_alvo','valor_atual','unidade','direcao','prazo','ano','vinculo_tipo','vinculo_id','fator_conversao','concluida','criado_em','objetivo_id','valor_inicial','tipo','status','trimestres_chave','mentor'],
   meta_registros:['id','meta_id','data','valor','nota'],
   categorias_financeiras:['id','nome','tipo','cor','orcamento_mensal'],
   contas_financeiras:['id','nome','tipo'],
@@ -161,7 +164,7 @@ const ordenar = (arr, fn, desc) => [...arr].sort((a, b) => { const x = fn(a), y 
 function dbUpsert(t, row) {
   const pk = TABLES[t];
   if (row[pk] === undefined || row[pk] === null) row[pk] = pk === 'id' ? uid() : row[pk];
-  if (!row.criado_em && ['areas','projetos','tarefas','habitos','lancamentos_financeiros','investimentos_ativos','investimentos_movimentos','treino_planilhas','treino_sessoes','corridas','livros','artigos','leitura_notas','textos','revisoes','metas','feedback','alimentos','nutricao_registros','nutricao_refeicoes'].includes(t)) row.criado_em = nowISO();
+  if (!row.criado_em && ['areas','projetos','tarefas','habitos','lancamentos_financeiros','investimentos_ativos','investimentos_movimentos','treino_planilhas','treino_sessoes','corridas','livros','artigos','leitura_notas','textos','revisoes','metas','objetivos','feedback','alimentos','nutricao_registros','nutricao_refeicoes'].includes(t)) row.criado_em = nowISO();
   const arr = T(t);
   const i = arr.findIndex(r => r[pk] === row[pk]);
   if (i < 0) arr.push(row); else arr[i] = row;

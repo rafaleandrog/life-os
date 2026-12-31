@@ -85,6 +85,89 @@ let falhas = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : 'FALHA ') + m)
   ok(await pg2.evaluate(() => T('tarefas').filter(t => aberta(t) && t.vencimento && t.vencimento <= spHoje()).length === 0), '#59 "Tudo para amanhã" zera as pendências de hoje e atrasadas');
   ok(erros2.length === 0, 'sem erros de JavaScript no fechamento' + (erros2.length ? ': ' + erros2[0] : ''));
 
+  // Metas: situação, edição sem perda e números vindos de Finanças
+  {
+    const ctxM = await b.newContext({ viewport: { width: 390, height: 844 }, timezoneId: 'America/Sao_Paulo', locale: 'pt-BR' });
+    const pm = await ctxM.newPage(); const errosM = [];
+    pm.on('pageerror', e => errosM.push(e.message));
+    let modo = 'erro', nReq = 0;
+    const L = (ano_mes, tipo, grupo_fluxo, categoria_app, total) => ({ ano_mes, tipo, grupo_fluxo, categoria_app, total });
+    const CATS = [L('2026-08', 'despesa', 'operacional', 'Transporte', 700), L('2026-09', 'despesa', 'operacional', 'Transporte', 520), L('2026-09', 'despesa', 'operacional', 'Transporte', -20),
+      L('2026-09', 'despesa', 'investimento', 'Transporte', 9999), L('2026-09', 'receita', 'operacional', 'Transporte', 8888), L('2026-10', 'despesa', 'operacional', 'Transporte', 90),
+      L('2026-08', 'receita', 'operacional', 'Salário', 5000), L('2026-09', 'receita', 'operacional', 'Salário', 5000), L('2026-09', 'receita', 'investimento', 'Salário', 100), L('2025-12', 'receita', 'operacional', 'Salário', 7777)];
+    await pm.route(/^https?:\/\/(?!localhost)/, async r => {
+      const u = new URL(r.request().url()), t = u.pathname.replace('/rest/v1/', '');
+      const js = x => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(x) });
+      if (!u.pathname.startsWith('/rest/v1/')) return r.abort();
+      if (t === 'v_movimentacoes_categoria_mes') { nReq++; if (modo === 'erro') return r.abort(); if (modo === 'lento') await new Promise(k => setTimeout(k, 1200)); return js(modo === 'vazio' ? [] : CATS); }
+      if (t === 'v_movimentacoes_mensal') return js([{ ano_mes: '2026-08', aportes_investimento: 1000 }, { ano_mes: '2026-09', aportes_investimento: 1500 }, { ano_mes: '2025-12', aportes_investimento: 4000 }]);
+      if (t === 'movimentacoes') return js(modo === 'vazio' ? [] : [{ data: '2026-10-24' }]);
+      return js([]);
+    });
+    await pm.clock.install({ time: new Date('2026-12-31T10:00:00-03:00') });
+    await pm.addInitScript(fs.readFileSync(path.join(__dirname, 'mock.js'), 'utf8') + `;{const d={...window.__MOCK};
+      const m=(id,o)=>({id,nome:'Meta '+id,valor_alvo:10,valor_atual:0,direcao:'aumentar',ano:2026,concluida:false,criado_em:'2026-01-05T00:00:00Z',...o});
+      d.categorias_financeiras=[{id:'cf-t',nome:'Transporte',tipo:'saida'},{id:'cf-s',nome:'Salário',tipo:'entrada'}];
+      d.metas=[m('livros',{vinculo_tipo:'livros',valor_alvo:12,unidade:'livros'}),
+        m('gasto',{vinculo_tipo:'categoria_financeira',vinculo_id:'cf-t',direcao:'reduzir',valor_alvo:400,valor_inicial:800,unidade:'R$'}),
+        m('salario',{vinculo_tipo:'categoria_financeira',vinculo_id:'cf-s',valor_alvo:20000,unidade:'R$'}),
+        m('aportes',{vinculo_tipo:'aportes',valor_alvo:2000,unidade:'R$'}),
+        m('manual',{objetivo_id:'o1',trimestres_chave:[1,4],valor_inicial:4,mentor:'Fulano',ano:2027,status:'ativa'}),
+        m('fila',{status:'fila'}),m('encerrada',{status:'encerrada'}),m('antiga',{concluida:true})];
+      d.objetivos=[{id:'o1',nome:'Objetivo',ano:2027,status:'ativo'}];d.meta_registros=[{id:'mr1',meta_id:'manual',data:'2026-12-30',valor:3}];
+      localStorage.setItem('lifeos.dados',JSON.stringify(d));localStorage.setItem('lifeos.flags',JSON.stringify({onboarded:true,seeded:true}));}`);
+    const logar = () => pm.evaluate(() => { LifeOSAuth.state.user = { id: 'u1', email: 'a@b.c' }; LifeOSAuth.state.session = { access_token: 'x' }; CFG.url = 'https://x.supabase.co'; CFG.key = 'k'; S.syncPausado = true; });
+    const cartao = id => pm.evaluate(i => { const e = document.querySelector('#main [data-act=meta-edit][data-id="' + i + '"]'); return e ? e.closest('.card').textContent : ''; }, id);
+    await pm.goto(BASE + '#/metas'); await pm.waitForTimeout(600);
+    ok(/sem dados de Finanças/.test(await cartao('salario')) && nReq === 0, 'Metas: sem login não busca Finanças nem mostra zero');
+
+    await logar(); await pm.evaluate(() => render()); await pm.waitForTimeout(500);
+    ok(/não consegui carregar/.test(await cartao('gasto')) && !/batida/.test(await cartao('gasto')), 'Metas: falha de rede aparece no cartão, sem "batida"');
+    for (let i = 0; i < 5; i++) await pm.evaluate(() => render());
+    await pm.waitForTimeout(500);
+    ok(nReq === 1, 'Metas: depois do erro não fica repetindo a consulta (' + nReq + ')');
+
+    modo = 'lento'; await pm.click('[data-act=meta-fin-recarregar]'); await pm.waitForTimeout(200);
+    ok(/carregando dados/.test(await cartao('gasto')) && nReq === 2, 'Metas: "Tentar de novo" busca de novo e mostra "carregando"');
+    await pm.click('[data-act=meta-edit][data-id=manual]'); await pm.waitForSelector('#mt-nome'); await pm.fill('#mt-nome', 'Meta editada');
+    await pm.clock.runFor(3000); await pm.waitForTimeout(1500);
+    ok(await pm.$eval('#mt-nome', e => e.value) === 'Meta editada' && /carregando dados/.test(await cartao('gasto')), 'Metas: com um formulário aberto a tela não é redesenhada');
+    await pm.click('[data-act=m-close]'); await pm.clock.runFor(2500); await pm.waitForTimeout(300);
+    const g = await cartao('gasto'), sl = await cartao('salario'), ap = await cartao('aportes');
+    ok(/500 \/ 400/.test(g) && /setembro 2026, último mês completo/.test(g), 'Metas: reduzir usa o último mês completo, com estorno e sem investimento');
+    ok(/75%/.test(g) && /precisa reduzir 100 R\$ por mês/.test(g), 'Metas: a barra parte do valor inicial e o ritmo de reduzir é claro');
+    ok(/10\.100 \/ 20\.000/.test(sl) && /dados até 24\/10\/2026/.test(sl), 'Metas: aumentar soma o ano e mostra até quando vão os dados');
+    ok(/2\.500 \/ 2\.000/.test(ap) && /batida/.test(ap), 'Metas: vínculo com aportes soma os aportes do ano');
+    ok(nReq === 2, 'Metas: consulta de Finanças feita uma vez só');
+
+    const at = await pm.evaluate(() => ({ soltas: [...document.querySelectorAll('#main [data-act=meta-edit]')].filter(e => !e.closest('details')).map(e => e.dataset.id), grupos: [...document.querySelectorAll('#main details summary')].map(e => e.textContent.trim()) }));
+    ok(at.soltas.join() === 'livros,gasto,salario,aportes,manual' && at.grupos.join() === 'Na fila (1),Concluídas (1),Encerradas (1)', 'Metas: fila e encerrada saem das ativas mas continuam na tela (' + at.grupos.join() + ')');
+
+    await pm.click('[data-act=meta-edit][data-id=manual]'); await pm.waitForSelector('#mt-nome');
+    ok(await pm.$$eval('#mt-vinc option', e => e.some(o => o.value === 'aportes') && e.every(o => !/[\u2190-\u2BFF\u{1F000}-\u{1FFFF}]/u.test(o.textContent))), 'Metas: opções de vínculo só com texto, incluindo aportes');
+    await pm.fill('#mt-alvo', '4'); await pm.click('[data-act=meta-save]'); await pm.waitForTimeout(100);
+    ok(await pm.$('#mt-nome') !== null && await pm.evaluate(() => byId('metas', 'manual').valor_alvo) === 10, 'Metas: alvo igual ao valor inicial é recusado');
+    await pm.fill('#mt-alvo', '20'); await pm.click('[data-act=meta-save]'); await pm.waitForTimeout(200);
+    const ed = await pm.evaluate(() => byId('metas', 'manual'));
+    ok(ed.valor_alvo === 20 && ed.objetivo_id === 'o1' && ed.trimestres_chave.join() === '1,4' && ed.valor_inicial === 4 && ed.mentor === 'Fulano' && ed.criado_em === '2026-01-05T00:00:00Z' && ed.status === 'ativa', 'Metas: editar preserva objetivo, trimestres, valor inicial, mentor e criação');
+    const marcar = async (id, v) => { await pm.evaluate(i => metaModal(byId('metas', i)), id); await pm.waitForSelector('#mt-conc'); await pm.setChecked('#mt-conc', v); await pm.click('[data-act=meta-save]'); await pm.waitForTimeout(150); return pm.evaluate(i => byId('metas', i).status + ' ' + byId('metas', i).concluida, id); };
+    ok(await marcar('manual', true) === 'batida true' && await marcar('manual', false) === 'ativa false' && await marcar('fila', false) === 'fila false' && await marcar('encerrada', false) === 'encerrada false', 'Metas: marcar e desmarcar concluída muda o status; fila e encerrada são mantidas');
+
+    await pm.evaluate(() => $$('#main details').forEach(d => d.open = true));
+    for (const w of [360, 390, 430]) for (const rota of ['metas', 'metas/ano/2026']) {
+      await pm.setViewportSize({ width: w, height: 844 }); await pm.evaluate(r => nav(r), rota); await pm.waitForTimeout(200);
+      await pm.evaluate(() => $$('#main details').forEach(d => d.open = true));
+      ok(await pm.evaluate(() => Math.max(document.documentElement.scrollWidth, document.querySelector('#main').scrollWidth) <= innerWidth), 'Metas: ' + rota + ' sem rolagem horizontal em ' + w + 'px');
+    }
+    ok(!(await pm.evaluate(() => /[\u2190-\u21FF\u2300-\u23FF\u25A0-\u27BF\u2B00-\u2BFF\u{1F000}-\u{1FFFF}]/u.test(document.querySelector('#main').innerText))), 'Metas: sem emoji nem glifo na tela');
+
+    modo = 'vazio'; await pm.evaluate(() => { movInvalidarResumo('2026-12'); render(); }); await pm.waitForTimeout(500);
+    ok(/sem dados de Finanças/.test(await cartao('gasto')) && !/batida/.test(await cartao('gasto')), 'Metas: Finanças vazia não vira zero nem batida; recarregar Finanças descarta o que estava guardado');
+    for (const r of ['dashboard', 'revisao/semanal', 'retro', 'financas/investimentos']) { await pm.evaluate(x => nav(x), r); await pm.waitForTimeout(200); }
+    ok(errosM.length === 0, 'Metas: sem erros de JavaScript' + (errosM.length ? ': ' + errosM[0] : ''));
+    await ctxM.close();
+  }
+
   // PR D — #60 Geral unificado + #61 Backlog
   await pg.goto(BASE + '#/tarefas/v/inbox'); await pg.reload(); await pg.waitForTimeout(700);
   ok(await pg.evaluate(() => location.hash) === '#/geral/v/inbox' && await pg.$('.tar-aside') !== null, '#60 #/tarefas/... redireciona para #/geral/... e mostra a vista antiga');

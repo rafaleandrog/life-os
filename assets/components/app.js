@@ -91,6 +91,13 @@ create table if not exists dias (
   encerrado boolean default false);
 
 -- ===== METAS =====
+create table if not exists objetivos (
+  id uuid primary key default gen_random_uuid(),
+  area_id uuid references areas(id) on delete set null,
+  nome text not null, ano int not null,
+  status text not null default 'ativo' check (status in ('ativo','concluido','encerrado')),
+  ordem int default 0, criado_em timestamptz default now());
+
 create table if not exists metas (
   id uuid primary key default gen_random_uuid(),
   nome text not null,
@@ -348,7 +355,7 @@ const scheduleFlush = debounce(() => flush(), 900);
 
 /* Rótulos amigáveis das tabelas (mensagens de erro em pt-BR) */
 const TABELA_ROTULO = { areas:'área', projetos:'projeto', secoes:'seção', tarefas:'tarefa',
-  habitos:'hábito', habito_registros:'registro de hábito', metas:'meta', meta_registros:'registro de meta',
+  objetivos:'objetivo', habitos:'hábito', habito_registros:'registro de hábito', metas:'meta', meta_registros:'registro de meta',
   lancamentos_financeiros:'lançamento', investimentos_ativos:'ativo', investimentos_movimentos:'movimento',
   investimentos_saldos:'saldo', treino_planilhas:'planilha de treino', treino_sessoes:'sessão de treino',
   treino_registros:'registro de treino', corridas:'corrida', corpo_registros:'medida corporal',
@@ -389,6 +396,13 @@ function normalizar(t, row, userId) {
   if (!cols) { Object.assign(out, row); }
   else for (const c of cols) { const v = row[c]; out[c] = (v === undefined ? null : v); }
   if (t === 'projetos' && !out.tipo) out.tipo = 'frente'; // coluna NOT NULL no banco
+  if (t === 'metas') { // idem: linha criada antes da migração não tem esses campos
+    if (!out.tipo) out.tipo = 'numero';
+    if (!out.status) out.status = out.concluida ? 'batida' : 'ativa';
+    if (out.valor_inicial == null) out.valor_inicial = 0;
+    if (!Array.isArray(out.trimestres_chave)) out.trimestres_chave = [];
+  }
+  if (t === 'objetivos' && !out.status) out.status = 'ativo';
   if (userId != null) out.user_id = userId;
   return out;
 }
@@ -612,7 +626,8 @@ async function pullAll(silencioso) {
 async function fullPush() { // conectar depois: envia tudo que existe localmente
   for (const t of Object.keys(TABLES)) {
     if (SOMENTE_LEITURA.has(t)) continue;
-    const rows = T(t);
+    // frente antes do projeto que aponta para ela (pai_id é chave para a própria tabela)
+    const rows = t === 'projetos' ? ordenar(T(t), p => p.pai_id ? 1 : 0) : T(t);
     for (let i = 0; i < rows.length; i += 200) enqueue('up', t, rows.slice(i, i + 200));
   }
   await flush();
@@ -622,11 +637,11 @@ async function fullPush() { // conectar depois: envia tudo que existe localmente
    para o registro canônico (o mais antigo) e apagando os excedentes no banco.
    Corrige bancos que já acumularam áreas/categorias/etc. repetidas. Retorna nº removido. */
 const DEDUP_PLANOS = [
-  { t:'areas', chave:r=>r.nome, filhos:[['projetos','area_id'],['tarefas','area_id'],['habitos','area_id'],['metas','area_id'],['livros','area_id'],['textos','area_id'],['blocos','area_id']] },
+  { t:'areas', chave:r=>r.nome, filhos:[['projetos','area_id'],['tarefas','area_id'],['habitos','area_id'],['objetivos','area_id'],['metas','area_id'],['livros','area_id'],['textos','area_id'],['blocos','area_id']] },
   { t:'categorias_financeiras', chave:r=>r.nome, filhos:[['lancamentos_financeiros','categoria_id']] },
   { t:'contas_financeiras', chave:r=>r.nome, filhos:[['lancamentos_financeiros','conta_id']] },
   { t:'etiquetas', chave:r=>r.nome, filhos:[] }, // referenciadas por nome (text[]), sem repontar
-  { t:'projetos', chave:r=>(r.area_id||'')+'|'+r.nome, filhos:[['secoes','projeto_id'],['tarefas','projeto_id'],['blocos','projeto_id']] },
+  { t:'projetos', chave:r=>(r.area_id||'')+'|'+(r.tipo||'frente')+'|'+(r.pai_id||'')+'|'+r.nome, filhos:[['projetos','pai_id'],['secoes','projeto_id'],['tarefas','projeto_id'],['blocos','projeto_id']] },
   { t:'secoes', chave:r=>(r.projeto_id||'')+'|'+r.nome, filhos:[['tarefas','secao_id']] },
   { t:'treino_planilhas', chave:r=>r.nome, filhos:[['treino_exercicios','planilha_id'],['treino_sessoes','planilha_id']] },
   { t:'investimentos_ativos', chave:r=>r.nome, filhos:[['investimentos_movimentos','ativo_id'],['investimentos_saldos','ativo_id']] }
@@ -753,7 +768,8 @@ async function sincronizarNuvemInicial(silencioso) {
   }
 }
 window.LifeOSAfterAuthChange = state => {
-  if (state && state.user) sincronizarNuvemInicial(true).catch(e => { S.syncErr = e.msg || String(e); atualizarSyncUI(); });
+  if (state && state.user) sincronizarNuvemInicial(true).catch(e => { S.syncErr = e.msg || String(e); atualizarSyncUI(); })
+    .then(() => { if (ROTAS_COM_METAS.has(rotaAtual().nome)) metasGarantirFinancas(); }); // a 1ª tela sai antes do login
 };
 window.addEventListener('online', () => {
   toast('Internet de volta — sincronizando…', {icone:'<i class="fa-solid fa-globe" aria-hidden="true"></i>'});
@@ -1054,6 +1070,27 @@ alter table nutricao_perfil add column if not exists peso numeric;
 alter table nutricao_perfil add column if not exists objetivo text;
 alter table nutricao_perfil add column if not exists meta_peso_semana numeric;
 alter table nutricao_perfil add column if not exists nivel_atividade text;
+
+-- metas e missão do dia (mesmo conteúdo de supabase/migrations/20261231_metas_missao.sql)
+grant select, insert, update, delete on objetivos to authenticated;
+alter table metas add column if not exists objetivo_id uuid references objetivos(id) on delete set null;
+alter table metas add column if not exists valor_inicial numeric not null default 0;
+alter table metas add column if not exists tipo text not null default 'numero' check (tipo in ('numero','sim_nao'));
+alter table metas add column if not exists status text not null default 'ativa' check (status in ('fila','ativa','batida','encerrada'));
+alter table metas add column if not exists trimestres_chave int[] not null default '{}' check (trimestres_chave <@ array[1,2,3,4]);
+alter table metas add column if not exists mentor text;
+alter table projetos add column if not exists meta_id uuid references metas(id) on delete set null;
+alter table habitos add column if not exists meta_id uuid references metas(id) on delete set null;
+alter table habitos add column if not exists hora time;
+alter table habitos add column if not exists duracao_min int check (duracao_min > 0);
+alter table habitos add column if not exists versao_minima text;
+alter table tarefas add column if not exists meta_id uuid references metas(id) on delete set null;
+alter table tarefas add column if not exists versao_minima text;
+alter table dias add column if not exists missao_tipo text check (missao_tipo in ('tarefa','rotina'));
+alter table dias add column if not exists missao_id uuid;
+alter table dias add column if not exists missao_resultado text check (missao_resultado in ('completa','minima','nao_feita'));
+alter table dias add column if not exists missao_motivo text check (missao_motivo in ('tempo','clareza','energia','sentido'));
+update metas set status = 'batida' where concluida and status = 'ativa';
 
 -- chaves únicas passam a valer por usuário
 alter table etiquetas drop constraint if exists etiquetas_nome_key;
@@ -4983,25 +5020,46 @@ function relatorioTabHTML(ini) {
     + svgPizza(linhas.map(l => ({ label: l.a.nome, valor: Math.round(l.plan), cor: l.a.cor })), { fmt: v => fmtMin(v) }) + '</div>';
 }
 /* ════════════════ ETAPA 12 — METAS (vínculos automáticos + visão anual) ════════════════ */
-const VINCULOS_META = [
-  ['', '✋ manual'], ['habito', '🔁 hábito'], ['categoria_financeira', '💰 categoria financeira'],
-  ['corrida_km', '🏃 km de corrida'], ['livros', '📚 livros concluídos'],
-  ['treino_sessoes', '🏋️ sessões de treino'], ['peso', '⚖️ peso corporal'], ['patrimonio', '📈 patrimônio']
+const VINCULOS_META = [ // só texto: os rótulos vão para <option>
+  ['', 'manual'], ['habito', 'hábito'], ['categoria_financeira', 'categoria financeira'], ['aportes', 'aportes em investimentos'],
+  ['corrida_km', 'km de corrida'], ['livros', 'livros concluídos'],
+  ['treino_sessoes', 'sessões de treino'], ['peso', 'peso corporal'], ['patrimonio', 'patrimônio']
 ];
 function janelaMeta(m) {
   if (m.ano) return [m.ano + '-01-01', m.ano + '-12-31'];
   const ini = (m.criado_em || nowISO()).slice(0, 10);
   return [ini, m.prazo || '9999-12-31'];
 }
+/* As regras ficam em assets/services/metas.js (MetasCalc); aqui só se juntam os dados. */
+const projetoPorId = id => byId('projetos', id);
+const metaAtiva = m => MetasCalc.metaAtiva(m);
+const metaDe = tarefa => byId('metas', MetasCalc.metaIdDe(tarefa, projetoPorId)) || null;
+function metaBatida(m) { const p = metaProgresso(m); return MetasCalc.batida(m, p.semDados ? null : p.atual); }
+
+/* Valor vindo de Finanças: { atual (null = não sei), estado, ate, mes (o mês usado nas metas de reduzir) } */
+function metaFinanceira(m, ini, fim) {
+  metasGarantirFinancas();
+  const estado = movMetasEstado(), r = { atual: null, estado, ate: null, mes: null };
+  if (estado !== 'ok') return r;
+  const c = MOV.metas, cat = m.vinculo_tipo === 'aportes' ? null : byId('categorias_financeiras', m.vinculo_id);
+  if (m.vinculo_tipo !== 'aportes' && !cat) return { ...r, estado: 'sem_categoria' };
+  const porMes = cat ? c.porCat[(cat.tipo === 'entrada' ? 'receita' : 'despesa') + '|' + cat.nome] : c.aportes;
+  r.ate = c.ultimaData;
+  if (m.direcao === 'reduzir') r.mes = MetasCalc.ultimoMesCompleto(c.ultimaData, spHoje());
+  r.atual = MetasCalc.atualFinanceiro({ porMes, ini, fim, direcao: m.direcao, ultimaData: c.ultimaData, hoje: spHoje() });
+  if (r.atual === null) r.estado = 'sem_mes';
+  return r;
+}
 function metaProgresso(m) { // regra 4: sempre recalculável do histórico
   const [ini, fim] = janelaMeta(m);
   const dentro = d => d >= ini && d <= fim;
-  let atual = 0;
-  switch (m.vinculo_tipo) {
+  let atual = null, fin = null, passos = null;
+  if (m.tipo === 'sim_nao') { passos = MetasCalc.atualSimNao(m, T('tarefas'), projetoPorId); atual = passos.atual; }
+  else switch (m.vinculo_tipo) {
     case 'habito':
       atual = sum(T('habito_registros').filter(r => r.habito_id === m.vinculo_id && dentro(r.data)).map(r => r.valor)) * (Number(m.fator_conversao) || 1); break;
-    case 'categoria_financeira':
-      atual = sum(T('lancamentos_financeiros').filter(l => l.categoria_id === m.vinculo_id && l.pago && dentro(l.data)).map(l => l.valor)); break;
+    case 'categoria_financeira': case 'aportes':
+      fin = metaFinanceira(m, ini, fim); atual = fin.atual; break;
     case 'corrida_km':
       atual = sum(T('corridas').filter(c => dentro(c.data)).map(c => c.distancia_km)); break;
     case 'livros':
@@ -5010,53 +5068,78 @@ function metaProgresso(m) { // regra 4: sempre recalculável do histórico
       atual = T('treino_sessoes').filter(s => dentro(s.data)).length; break;
     case 'peso': {
       const regs = ordenar(T('corpo_registros').filter(r => r.peso_kg != null), r => r.data);
-      atual = regs.length ? Number(regs[regs.length - 1].peso_kg) : 0; break;
+      atual = regs.length ? Number(regs[regs.length - 1].peso_kg) : null; break;
     }
     case 'patrimonio':
       atual = window.patrimonioTotal ? patrimonioTotal() : 0; break;
     default:
-      atual = (Number(m.valor_atual) || 0) + sum(T('meta_registros').filter(r => r.meta_id === m.id).map(r => r.valor));
+      atual = MetasCalc.atualManual(m, T('meta_registros'));
   }
-  const alvo = Number(m.valor_alvo) || 1;
-  const reduzir = m.direcao === 'reduzir';
-  const atingida = reduzir ? (atual > 0 && atual <= alvo) : atual >= alvo;
-  const pct = reduzir ? (atual > 0 ? clamp(alvo / atual, 0, 1) : 0) : clamp(atual / alvo, 0, 1);
-  // ritmo necessário
-  const fimReal = m.prazo || (m.ano ? m.ano + '-12-31' : null);
-  let ritmo = null, semanasRestantes = null;
-  if (fimReal && fimReal >= hoje() && !reduzir && !atingida) {
-    semanasRestantes = Math.max(1, Math.ceil(diffDias(hoje(), fimReal) / 7));
-    ritmo = (alvo - atual) / semanasRestantes;
-  }
-  // status (heurística linear)
-  let status = 'andamento';
-  if (m.concluida || atingida) status = 'batida';
-  else if (fimReal && fimReal < hoje()) status = 'vencida';
-  else if (fimReal && !reduzir) {
-    const [i2] = janelaMeta(m);
-    const total = Math.max(1, diffDias(i2, fimReal));
-    const decorrido = clamp(diffDias(i2, hoje()) / total, 0, 1);
-    if (pct < decorrido * 0.7) status = 'risco';
-  }
-  return { atual, alvo, pct, atingida, ritmo, semanasRestantes, status, reduzir };
+  const p = MetasCalc.progresso(m, atual, spHoje(), { ini });
+  // sem o valor em mãos não dá para dizer que o prazo venceu sem bater
+  if (fin && p.semDados && p.status === 'vencida') p.status = 'andamento';
+  return { ...p, fin, passos };
+}
+
+/* ---- metas que dependem de Finanças: busca uma vez e redesenha quando chega ---- */
+const ROTAS_COM_METAS = new Set(['metas', 'dashboard', 'revisao', 'retro']);
+function metasGarantirFinancas(forcar) {
+  const p = movGarantirMetas(forcar);
+  if (p) p.then(metasRedesenhar);
+}
+let _metasRedesenho = null;
+function metasRedesenhar() {
+  clearTimeout(_metasRedesenho); _metasRedesenho = null;
+  if (!ROTAS_COM_METAS.has(rotaAtual().nome)) return;
+  // redesenhar agora apagaria o que está sendo digitado: espera terminar
+  const f = document.activeElement;
+  const ocupado = _modals.length || (f && (f.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(f.tagName)))
+    || $$('#main input, #main textarea').some(e => e.value !== e.defaultValue);
+  if (ocupado) { _metasRedesenho = setTimeout(metasRedesenhar, 1000); return; }
+  render({manterScroll:true, semFade:true});
+}
+act('meta-fin-recarregar', () => { metasGarantirFinancas(true); render({manterScroll:true, semFade:true}); });
+
+const fmtDataBR = iso => String(iso).slice(0, 10).split('-').reverse().join('/');
+function metaSemDadosTxt(m, p) {
+  if (!p.fin) return m.vinculo_tipo === 'peso' ? 'sem registro de peso' : 'sem dados';
+  return { carregando: 'carregando dados…', erro: 'não consegui carregar', sem_categoria: 'escolha a categoria financeira',
+    sem_mes: 'nenhum mês completo no período' }[p.fin.estado] || 'sem dados de Finanças';
+}
+function metaRitmoTxt(m, p) {
+  if (p.ritmo == null || (p.reduzir ? p.ritmo >= 0 : p.ritmo <= 0)) return '';
+  const un = m.unidade ? ' ' + esc(m.unidade) : '', b = (v, por) => '<b style="color:var(--warn)">' + fmtNum(Math.abs(v), 1) + un + por + '</b>';
+  if (!p.reduzir) return 'precisa de ' + b(p.ritmo, '/sem');
+  return 'precisa reduzir ' + (p.fin ? b(p.atual - p.alvo, ' por mês') : b(p.ritmo, '/sem')); // gasto é total do mês, não acumula por semana
 }
 function metaCardHTML(m) {
   const p = metaProgresso(m);
   const cor = p.status === 'batida' ? 'var(--ok)' : p.status === 'risco' ? 'var(--warn)' : p.status === 'vencida' ? 'var(--err)' : 'var(--acc)';
-  const stBadge = { batida:'<span class="badge ok"><i class="fa-solid fa-champagne-glasses" aria-hidden="true"></i> batida</span>', risco:'<span class="badge warn">em risco</span>',
-    vencida:'<span class="badge err">prazo vencido</span>', andamento:'<span class="badge acc">no caminho</span>' }[p.status];
+  const stBadge = p.semDados && p.status === 'andamento' ? '<span class="badge">sem dados</span>'
+    : { batida:'<span class="badge ok"><i class="fa-solid fa-champagne-glasses" aria-hidden="true"></i> batida</span>', risco:'<span class="badge warn">em risco</span>',
+    vencida:'<span class="badge err">prazo vencido</span>', andamento:'<span class="badge acc">no caminho</span>',
+    fila:'<span class="badge"><i class="fa-solid fa-hourglass-start" aria-hidden="true"></i> na fila</span>',
+    encerrada:'<span class="badge"><i class="fa-solid fa-box-archive" aria-hidden="true"></i> encerrada</span>' }[p.status];
   const vinculo = VINCULOS_META.find(v => v[0] === (m.vinculo_tipo || ''));
+  const simNao = m.tipo === 'sim_nao', un = esc(m.unidade || ''), pct = p.semDados ? '—' : Math.round(p.pct*100)+'%';
+  const valor = simNao ? (p.passos.total ? '<b style="color:var(--txt)">'+p.passos.feitas+'</b> de '+p.passos.total+(p.passos.total === 1 ? ' tarefa' : ' tarefas') : 'nenhuma tarefa ligada')
+    : p.semDados ? metaSemDadosTxt(m, p)+' · alvo '+fmtNum(p.alvo, 1)+' '+un
+    : '<b style="color:var(--txt)">'+fmtNum(p.atual, 1)+'</b> / '+fmtNum(p.alvo, 1)+' '+un;
+  const ritmo = metaRitmoTxt(m, p);
   return '<div class="card"><div class="card-h"><div class="h2" style="font-size:15px">'+esc(m.nome)+'</div>'+stBadge
-    + '<button class="iconbtn" data-act="meta-edit" data-id="'+m.id+'"><i class="fa-solid fa-pen" aria-hidden="true"></i></button></div>'
-    + '<div class="row" style="margin-bottom:6px"><div class="bar thick" style="flex:1"><i style="width:'+Math.round(p.pct*100)+'%;background:'+cor+'"></i></div>'
-    + '<b class="small">'+Math.round(p.pct*100)+'%</b></div>'
+    + '<button class="iconbtn" data-act="meta-edit" data-id="'+m.id+'" aria-label="Editar meta"><i class="fa-solid fa-pen" aria-hidden="true"></i></button></div>'
+    + '<div class="row" style="margin-bottom:6px"><div class="bar thick" style="flex:1"><i style="width:'+(p.semDados ? 0 : Math.round(p.pct*100))+'%;background:'+cor+'"></i></div>'
+    + '<b class="small">'+pct+'</b></div>'
     + '<div class="row wrap tiny muted">'
-    + '<span><b style="color:var(--txt)">'+fmtNum(p.atual, 1)+'</b> / '+fmtNum(p.alvo, 1)+' '+esc(m.unidade||'')+(p.reduzir?' (reduzir)':'')+'</span>'
+    + '<span>'+valor+(p.reduzir?' (reduzir)':'')+'</span>'
+    + (p.fin && p.fin.mes && !p.semDados ? '<span>· total de '+fmtMes(p.fin.mes)+', último mês completo</span>' : '')
+    + (p.fin && p.fin.ate ? '<span>· dados até '+fmtDataBR(p.fin.ate)+'</span>' : '')
     + (vinculo && vinculo[0] ? '<span>· '+vinculo[1]+'</span>' : '')
     + (m.prazo ? '<span>· até '+fmtData(m.prazo)+'</span>' : m.ano ? '<span>· '+m.ano+'</span>' : '')
-    + (p.ritmo != null && p.ritmo > 0 ? '<span>· precisa de <b style="color:var(--warn)">'+fmtNum(p.ritmo, 1)+' '+esc(m.unidade||'')+'/sem</b></span>' : '')
+    + (ritmo ? '<span>· '+ritmo+'</span>' : '')
     + (areaDe(m.area_id) ? '<span>· '+areaChipHTML(m.area_id)+'</span>' : '') + '</div>'
-    + (!m.vinculo_tipo ? '<button class="btn small" data-act="meta-reg" data-id="'+m.id+'" style="margin-top:8px"><i class="fa-solid fa-plus" aria-hidden="true"></i> Registrar progresso</button>' : '')
+    + (p.fin && p.fin.estado === 'erro' ? '<button class="btn small" data-act="meta-fin-recarregar" style="margin-top:8px"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i> Tentar de novo</button>' : '')
+    + (!m.vinculo_tipo && !simNao && p.status !== 'encerrada' ? '<button class="btn small" data-act="meta-reg" data-id="'+m.id+'" style="margin-top:8px"><i class="fa-solid fa-plus" aria-hidden="true"></i> Registrar progresso</button>' : '')
     + '</div>';
 }
 reg('metas', {
@@ -5068,14 +5151,15 @@ reg('metas', {
       + '<button class="'+(aba==='ano'?'on':'')+'" data-act="nav" data-r="metas/ano">Visão anual</button></div>'
       + '<button class="btn primary small" data-act="meta-add"><i class="fa-solid fa-plus" aria-hidden="true"></i> Meta</button></div>';
     if (aba === 'ativas') {
-      const ativas = T('metas').filter(m => !m.concluida);
-      const concluidas = T('metas').filter(m => m.concluida);
+      const ativas = T('metas').filter(metaAtiva);
+      const com = st => T('metas').filter(m => MetasCalc.statusDe(m) === st);
+      const grupo = (ms, icone, rotulo) => ms.length ? '<details class="help"><summary><i class="fa-solid '+icone+'" aria-hidden="true"></i> '+rotulo+' ('+ms.length+')</summary>'+ms.map(metaCardHTML).join('')+'</details>' : '';
       html += ativas.map(metaCardHTML).join('') || '<div class="card"><div class="empty"><span class="em"><i class="fa-solid fa-bullseye" aria-hidden="true"></i></span>Metas viram progresso visível — crie a primeira.</div></div>';
-      if (concluidas.length) html += '<details class="help"><summary><i class="fa-solid fa-flag-checkered" aria-hidden="true"></i> Concluídas ('+concluidas.length+')</summary>'+concluidas.map(metaCardHTML).join('')+'</details>';
+      html += grupo(com('fila'), 'fa-hourglass-start', 'Na fila') + grupo(com('batida'), 'fa-flag-checkered', 'Concluídas') + grupo(com('encerrada'), 'fa-box-archive', 'Encerradas');
     } else {
       const ano = Number(params[1]) || new Date().getFullYear();
       const doAno = T('metas').filter(m => (m.ano || (m.prazo ? anoDe(m.prazo) : null)) === ano);
-      const batidas = doAno.filter(m => metaProgresso(m).atingida || m.concluida).length;
+      const batidas = doAno.filter(metaBatida).length;
       html += '<div class="row" style="margin-bottom:10px"><button class="btn small" data-act="nav" data-r="metas/ano/'+(ano-1)+'"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i></button>'
         + '<b style="flex:1;text-align:center">'+ano+'</b><button class="btn small" data-act="nav" data-r="metas/ano/'+(ano+1)+'"><i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button></div>'
         + '<div class="grid3"><div class="kpi"><div class="l">metas do ano</div><div class="v">'+doAno.length+'</div></div>'
@@ -5098,7 +5182,7 @@ function metaModal(m) {
     + '<div class="frow"><div class="field"><label>Vínculo automático</label><select class="select" id="mt-vinc" data-chg="mt-vinc-chg">'
     + VINCULOS_META.map(([v,l]) => '<option value="'+v+'"'+(v===(vals.vinculo_tipo||'')?' selected':'')+'>'+l+'</option>').join('')+'</select></div>'
     + '<div class="field"><label>Direção</label><select class="select" id="mt-dir">'
-    + [['aumentar','<i class="fa-solid fa-upload" aria-hidden="true"></i> aumentar'],['reduzir','<i class="fa-solid fa-download" aria-hidden="true"></i> reduzir']].map(([v,l]) => '<option value="'+v+'"'+(v===vals.direcao?' selected':'')+'>'+l+'</option>').join('')+'</select></div></div>'
+    + [['aumentar','aumentar'],['reduzir','reduzir']].map(([v,l]) => '<option value="'+v+'"'+(v===vals.direcao?' selected':'')+'>'+l+'</option>').join('')+'</select></div></div>'
     + '<div class="field" id="mt-vinc-id-box" style="'+(vincOpts(vals.vinculo_tipo).length?'':'display:none')+'"><label>Qual?</label><select class="select" id="mt-vinc-id">'
     + vincOpts(vals.vinculo_tipo).map(o => '<option value="'+o.v+'"'+(o.v===vals.vinculo_id?' selected':'')+'>'+esc(o.t)+'</option>').join('')+'</select></div>'
     + '<div class="frow"><div class="field"><label>Ano (opcional)</label><input class="input" type="number" id="mt-ano" value="'+(vals.ano||'')+'"></div>'
@@ -5106,7 +5190,7 @@ function metaModal(m) {
     + '<div class="frow"><div class="field"><label>Área</label><select class="select" id="mt-area">'
     + optsAreas().map(o => '<option value="'+o.v+'"'+(o.v===(vals.area_id||'')?' selected':'')+'>'+esc(o.t)+'</option>').join('')+'</select></div>'
     + '<div class="field"><label>Fator de conversão</label><input class="input" type="number" step="any" id="mt-fator" value="'+(vals.fator_conversao??1)+'"></div></div>'
-    + (m ? '<label class="checkline"><input type="checkbox" id="mt-conc"'+(m.concluida?' checked':'')+'> marcar como concluída</label>' : '')
+    + (m ? '<label class="checkline"><input type="checkbox" id="mt-conc"'+(MetasCalc.statusDe(m) === 'batida'?' checked':'')+'> marcar como concluída</label>' : '')
     + '<div class="bx-foot">'+(m?'<button class="btn danger" data-act="meta-del" data-id="'+m.id+'">Excluir</button><span class="sp"></span>':'')
     + '<button class="btn ghost" data-act="m-close">Cancelar</button><button class="btn primary" data-act="meta-save" data-id="'+(m?m.id:'')+'">Salvar</button></div>');
 }
@@ -5125,12 +5209,15 @@ act('meta-save', el => {
   const nome = $('#mt-nome').value.trim(), alvo = Number($('#mt-alvo').value);
   if (!nome || !(alvo > 0)) { toast('Preencha nome e alvo.'); return; }
   const tipo = $('#mt-vinc').value || null;
-  dbUpsert('metas', { id: el.dataset.id || undefined, nome, valor_alvo: alvo, unidade: $('#mt-uni').value.trim() || null,
+  const ant = el.dataset.id ? byId('metas', el.dataset.id) : null, stAnt = ant ? MetasCalc.statusDe(ant) : 'ativa';
+  if (!(ant && ant.tipo === 'sim_nao') && alvo === (Number(ant && ant.valor_inicial) || 0)) { toast('O alvo precisa ser diferente do valor inicial.'); return; }
+  const status = $('#mt-conc') && $('#mt-conc').checked ? 'batida' : stAnt === 'batida' ? 'ativa' : stAnt;
+  // parte da linha que já existe: o formulário não mostra todos os campos
+  dbUpsert('metas', { tipo: 'numero', valor_inicial: 0, trimestres_chave: [], valor_atual: 0, ...ant, id: el.dataset.id || undefined, nome, valor_alvo: alvo, unidade: $('#mt-uni').value.trim() || null,
     vinculo_tipo: tipo, vinculo_id: ($('#mt-vinc-id-box').style.display === 'none' ? null : $('#mt-vinc-id').value || null),
     direcao: $('#mt-dir').value, ano: Number($('#mt-ano').value) || null, prazo: $('#mt-prazo').value || null,
     area_id: $('#mt-area').value || null, fator_conversao: Number($('#mt-fator').value) || 1,
-    valor_atual: el.dataset.id ? byId('metas', el.dataset.id).valor_atual : 0,
-    concluida: $('#mt-conc') ? $('#mt-conc').checked : false });
+    status, concluida: status === 'batida' });
   closeModal(); render();
 });
 act('meta-del', el => { const m = {...byId('metas', el.dataset.id)};
@@ -6158,7 +6245,7 @@ function investTabHTML() {
     + '<div class="row wrap" style="margin:2px 0 14px"><button class="btn primary" data-act="qa-aporte"><i class="fa-solid fa-plus" aria-hidden="true"></i> Aporte / resgate</button>'
     + '<button class="btn" data-act="ativo-add"><i class="fa-solid fa-plus" aria-hidden="true"></i> Ativo</button></div>';
   // meta de patrimônio
-  const metaPatr = T('metas').find(m => m.vinculo_tipo === 'patrimonio' && !m.concluida);
+  const metaPatr = T('metas').find(m => m.vinculo_tipo === 'patrimonio' && metaAtiva(m));
   if (metaPatr) {
     const p = metaProgresso(metaPatr);
     const fimMeta = metaPatr.prazo || (metaPatr.ano ? metaPatr.ano + '-12-31' : null);
@@ -6318,7 +6405,7 @@ reg('revisao', {
         + '<button class="btn primary big" data-act="rev-prox">Continuar <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button>';
     } else if (passo === 2) {
       const streaks = habitosAtivos().map(h => ({ h, s: habitoStreak(h) })).filter(x => x.s.atual > 0).sort((a, b) => b.s.atual - a.s.atual).slice(0, 5);
-      const emRisco = T('metas').filter(m => !m.concluida).map(m => ({ m, p: metaProgresso(m) })).filter(x => x.p.status === 'risco' || x.p.status === 'vencida');
+      const emRisco = T('metas').filter(metaAtiva).map(m => ({ m, p: metaProgresso(m) })).filter(x => x.p.status === 'risco' || x.p.status === 'vencida');
       html += '<div class="card"><div class="h2">2/4 · Streaks vivos <i class="fa-solid fa-fire" aria-hidden="true"></i></div>'
         + (streaks.length ? '<div class="row wrap">'+streaks.map(x => '<span class="chip">'+x.h.icone+' '+esc(x.h.nome)+' <b>'+x.s.atual+(x.h.tipo==='semanal'?'sem':'d')+'</b></span>').join('')+'</div>'
           : '<span class="muted small">Nenhum streak ativo — recomeçar também é constância.</span>') + '</div>'
@@ -6405,8 +6492,8 @@ reg('dashboard', {
     let melhor = null;
     for (const h of habitosAtivos()) { const s = habitoStreak(h); if (s.atual > 0 && (!melhor || s.atual > melhor.atual)) melhor = { atual: s.atual, h }; }
     // metas
-    const metasAtivas = T('metas').filter(m => !m.concluida);
-    const metasBatidas = T('metas').filter(m => m.concluida || metaProgresso(m).atingida).length;
+    const metasAtivas = T('metas').filter(metaAtiva);
+    const metasBatidas = T('metas').filter(metaBatida).length;
     const metasRisco = metasAtivas.filter(m => { const st = metaProgresso(m).status; return st === 'risco' || st === 'vencida'; });
     // tarefas concluídas por dia — 14 dias
     const barras = [];
@@ -6448,8 +6535,8 @@ reg('dashboard', {
       + (topMetas.length ? '<div class="card"><div class="card-h"><div class="h2"><i class="fa-solid fa-bullseye" aria-hidden="true"></i> Metas em destaque</div>'
         + '<button class="btn small" data-act="nav" data-r="metas">ver todas <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button></div>'
         + topMetas.map(x => '<div class="row" style="margin-bottom:8px"><span class="small grow" style="font-weight:600">' + esc(x.m.nome) + '</span>'
-          + '<div class="bar" style="width:130px"><i style="width:' + Math.round(x.p.pct * 100) + '%"></i></div>'
-          + '<b class="small" style="width:42px;text-align:right">' + Math.round(x.p.pct * 100) + '%</b></div>').join('')
+          + '<div class="bar" style="width:130px"><i style="width:' + (x.p.semDados ? 0 : Math.round(x.p.pct * 100)) + '%"></i></div>'
+          + '<b class="small" style="width:42px;text-align:right">' + (x.p.semDados ? '—' : Math.round(x.p.pct * 100) + '%') + '</b></div>').join('')
         + (metasRisco.length ? '<div class="banner warn tiny" style="margin-top:6px"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> ' + metasRisco.length + ' meta' + (metasRisco.length > 1 ? 's' : '') + ' em risco ou vencida' + (metasRisco.length > 1 ? 's' : '') + '</div>' : '')
         + '</div>' : '')
       + '<div class="card"><div class="card-h"><div class="h2"><i class="fa-solid fa-trophy" aria-hidden="true"></i> Conquistas</div>'
@@ -6495,7 +6582,7 @@ const CONQUISTAS_DEF = [
   { id:'patrimonio_100k', icon:'💰', nome:'Seis dígitos', desc:'Patrimônio acima de R$ 100 mil.',
     check: () => patrimonioTotal() >= 100000 },
   { id:'meta_batida', icon:'🏆', nome:'Alvo no centro', desc:'Bata uma meta.',
-    check: () => T('metas').some(m => m.concluida || metaProgresso(m).atingida) }
+    check: () => T('metas').some(metaBatida) }
 ];
 function conquistasMapa() { const m = {}; for (const c of T('conquistas')) m[c.codigo] = c.desbloqueada_em || true; return m; }
 function checkConquistas(origem) {
@@ -6572,7 +6659,7 @@ reg('retro', {
     const palavras = sum(Object.keys(log).filter(noAno).map(d => log[d]));
     const focoMin = sum(T('blocos').filter(b => b.foco && b.inicio && noAno(dISO(new Date(b.inicio)))).map(b => b.tempo_real_min || 0));
     const revisoes = T('revisoes').filter(r => r.tipo === 'semanal' && noAno(r.periodo_fim)).length;
-    const metasBatidas = T('metas').filter(m => (m.ano === ano || (m.prazo && anoDe(m.prazo) === ano)) && (m.concluida || metaProgresso(m).atingida)).length;
+    const metasBatidas = T('metas').filter(m => (m.ano === ano || (m.prazo && anoDe(m.prazo) === ano)) && metaBatida(m)).length;
     const lancsAno = T('lancamentos_financeiros').filter(l => l.pago && noAno(l.data));
     const entradas = sum(lancsAno.filter(l => l.tipo === 'entrada').map(l => l.valor));
     const saidas = sum(lancsAno.filter(l => l.tipo === 'saida').map(l => l.valor));

@@ -145,6 +145,71 @@ const T = (id, extra) => Object.assign({ id, titulo: 'tarefa ' + id, prioridade:
     ok(ordem.indexOf('fr') >= 0 && ordem.indexOf('fr') < ordem.indexOf('pj'), 'J: a frente é enviada antes do projeto que está dentro dela (' + ordem.join(',') + ')');
     ok(c.nuvem.projetos.find(p => p.id === 'pj').nome === 'Projeto novo', 'J: edição feita durante o envio também chega à nuvem');
   });
+
+  /* ---- metas, objetivos e missão do dia (M) ---- */
+  const U = n => '00000000-0000-4000-8000-00000000000' + n;
+  const M = { area: U(1), obj: U(2), meta: U(3), frente: U(4), proj: U(5), hab: U(6), tar: U(7) };
+  // grava sem internet, confirma que nada chegou, volta a internet e espera a fila esvaziar
+  async function gravarOffline(pg, c, linhas) {
+    c.rede(true);
+    await pg.evaluate(async ls => { S.queue = []; S.deadQueue = []; S.vistos = { uid: 'u1', t: {} }; for (const [t, r] of ls) dbUpsert(t, r); await flush(true); }, linhas);
+    const antes = c.posts.length;
+    c.rede(false);
+    await pg.evaluate(() => { S.syncPausado = false; return pullAll(true); });
+    await pg.waitForFunction(() => !S.queue.length && !S.flushing, null, { timeout: 8000 }).catch(() => {});
+    return antes;
+  }
+  const quarentena = pg => pg.evaluate(() => S.deadQueue.map(i => i.t + ': ' + i.motivo));
+
+  await cenario('Ma', async () => {}, async (pg, c) => {
+    // criados na ordem inversa de propósito: quem ordena é a sincronização
+    const antes = await gravarOffline(pg, c, [
+      ['tarefas', T(M.tar, { projeto_id: M.proj, meta_id: M.meta })],
+      ['projetos', { id: M.frente, area_id: M.area, nome: 'Frente', tipo: 'frente' }],
+      ['projetos', { id: M.proj, area_id: M.area, nome: 'Projeto', tipo: 'projeto', pai_id: M.frente, meta_id: M.meta }],
+      ['metas', { id: M.meta, nome: 'Meta', valor_alvo: 10, objetivo_id: M.obj }],
+      ['objetivos', { id: M.obj, area_id: M.area, nome: 'Objetivo', ano: 2027 }],
+      ['areas', { id: M.area, nome: 'Área M' }]]);
+    ok(antes === 0, 'Ma: sem internet nada é enviado');
+    const ordem = c.posts.map(p => p[0]).filter(t => ['objetivos', 'metas', 'projetos', 'tarefas'].includes(t)).filter((t, i, a) => t !== a[i - 1]);
+    ok(ordem.join() === 'objetivos,metas,projetos,tarefas', 'Ma: chegam na ordem objetivo, meta, projeto, tarefa (' + ordem.join() + ')');
+    ok(c.nuvem.metas[0].objetivo_id === M.obj && c.nuvem.projetos.find(p => p.id === M.proj).meta_id === M.meta && c.nuvem.tarefas.find(t => t.id === M.tar).meta_id === M.meta, 'Ma: os vínculos chegam preenchidos');
+    ok((await quarentena(pg)).length === 0, 'Ma: nada vai para a quarentena');
+  });
+
+  await cenario('Mb', async () => {}, async (pg, c) => {
+    await gravarOffline(pg, c, [
+      ['metas', { id: 'antiga', nome: 'Livros', valor_alvo: 12, valor_atual: 0, direcao: 'aumentar', ano: 2026, concluida: false }],
+      ['metas', { id: 'feita', nome: 'Km', valor_alvo: 300, concluida: true }]]);
+    const m = c.nuvem.metas.find(x => x.id === 'antiga'), f = c.nuvem.metas.find(x => x.id === 'feita');
+    ok(m && m.tipo === 'numero' && m.status === 'ativa' && m.valor_inicial === 0 && JSON.stringify(m.trimestres_chave) === '[]', 'Mb: meta sem os campos novos é enviada com os valores padrão');
+    ok(f && f.status === 'batida' && f.concluida === true, 'Mb: meta concluída sem status é enviada como batida');
+    ok((await quarentena(pg)).length === 0, 'Mb: nenhuma das duas vai para a quarentena');
+  });
+
+  await cenario('Mc', async () => {}, async (pg, c) => {
+    const antes = await gravarOffline(pg, c, [['dias', { data: '2026-12-30', energia: 4, missao_tipo: 'tarefa', missao_id: M.tar, missao_resultado: 'nao_feita', missao_motivo: 'clareza' }]]);
+    const d = (c.nuvem.dias || [])[0] || {};
+    ok(antes === 0 && d.data === '2026-12-30' && d.missao_tipo === 'tarefa' && d.missao_id === M.tar && d.missao_resultado === 'nao_feita' && d.missao_motivo === 'clareza', 'Mc: missão fechada sem internet chega depois com os 4 campos');
+    ok((await quarentena(pg)).length === 0, 'Mc: missão que aponta para item inexistente não vai para a quarentena');
+  });
+
+  await cenario('Md', async () => {}, async (pg, c) => {
+    const linhas = [
+      ['areas', { id: M.area, nome: 'Área M' }],
+      ['objetivos', { id: M.obj, area_id: M.area, nome: 'Objetivo', ano: 2027, status: 'concluido', ordem: 3, criado_em: '2026-12-30T10:00:00Z' }],
+      ['metas', { id: M.meta, nome: 'Peso', valor_alvo: 80, objetivo_id: M.obj, valor_inicial: 92.5, tipo: 'numero', status: 'fila', trimestres_chave: [1, 3], mentor: 'Fulano' }],
+      ['projetos', { id: M.proj, area_id: M.area, nome: 'Projeto', tipo: 'projeto', meta_id: M.meta }],
+      ['habitos', { id: M.hab, nome: 'Correr', meta_id: M.meta, hora: '07:30:00', duracao_min: 40, versao_minima: '10 minutos' }],
+      ['tarefas', T(M.tar, { meta_id: M.meta, versao_minima: 'só abrir o arquivo' })],
+      ['dias', { data: '2026-12-31', missao_tipo: 'rotina', missao_id: M.hab, missao_resultado: 'minima', missao_motivo: 'tempo' }]];
+    await gravarOffline(pg, c, linhas);
+    // como se fosse outro aparelho: começa vazio e baixa tudo
+    const r = await pg.evaluate(async ls => { S.data = tabelasVazias(); S.vistos = { uid: 'u1', t: {} }; await pullAll(true);
+      const dif = []; for (const [t, l] of ls) { const v = byId(t, l[TABLES[t]]) || {}; for (const k of Object.keys(l)) if (JSON.stringify(v[k]) !== JSON.stringify(l[k])) dif.push(t + '.' + k); } return dif; }, linhas);
+    ok(r.length === 0, 'Md: todos os campos novos vão e voltam sem perda' + (r.length ? ' (' + r.join() + ')' : ''));
+    ok((await quarentena(pg)).length === 0, 'Md: nada vai para a quarentena');
+  });
   await b.close();
   console.log(falhas ? '\n' + falhas + ' falha(s)' : '\nTodos os testes passaram');
   process.exit(falhas ? 1 : 0);
