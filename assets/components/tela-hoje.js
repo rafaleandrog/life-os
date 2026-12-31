@@ -87,9 +87,11 @@ const fechamentoAtivo = () => spAgoraMin() >= fechamentoHora() * 60;
 const pendentesFechamento = (atras, doDia) => atras.concat(doDia.filter(t => aberta(t)));
 function fechamentoHTML(atras, doDia) {
   if (!fechamentoAtivo()) return '';
-  const pend = pendentesFechamento(atras, doDia); if (!pend.length) return '';
-  return '<div class="fc-faixa" role="status"><div class="fc-t"><i class="fa-solid fa-moon" aria-hidden="true"></i><span>Fechar o dia: <b>' + pend.length + '</b> ' + (pend.length === 1 ? 'tarefa pendente' : 'tarefas pendentes') + '</span></div>'
-    + '<div class="fc-b"><button class="btn" data-act="fc-todas-amanha">Tudo para amanhã</button><button class="btn ghost" data-act="fc-todas">Escolher data…</button></div></div>';
+  const pend = pendentesFechamento(atras, doDia), missao = MissaoUI.pendente(); if (!pend.length && !missao) return '';
+  const n = pend.length;
+  return '<div class="fc-faixa" role="status"><div class="fc-t"><i class="fa-solid fa-moon" aria-hidden="true"></i><span>Fechar o dia: ' + (n ? '<b>' + n + '</b> ' + (n === 1 ? 'tarefa pendente' : 'tarefas pendentes') : '') + (missao ? (n ? ' · ' : '') + 'missão sem resposta' : '') + '</span></div>'
+    + '<div class="fc-b">' + (missao ? '<button class="btn" data-act="ms-fechar"><i class="fa-solid fa-crosshairs" aria-hidden="true"></i> Fechar a missão</button>' : '')
+    + (n ? '<button class="btn" data-act="fc-todas-amanha">Tudo para amanhã</button><button class="btn ghost" data-act="fc-todas">Escolher data…</button>' : '') + '</div></div>';
 }
 function reagendar(ids, data) {
   const ant = ids.map(id => { const t = byId('tarefas', id); return t ? { id, v: t.vencimento } : null; }).filter(Boolean);
@@ -137,7 +139,7 @@ function diaHTML() {
   const doDia = ordenar(todas.filter(t => t.vencimento === hoje0 || feitaEm(t, hoje0)), t => (t.hora ? '0' + t.hora : '1') + prioDe(t));
   const { dia, itens } = itensDoDia(hoje0);
   const vazio = !dia.length && !itens.length && !doDia.length && !atras.length;
-  return avisosHTML() + planejarBotaoHTML() + cargaBarraHTML(c) + indicadoresDia(hoje0, c)
+  return avisosHTML() + planejarBotaoHTML() + MissaoUI.topoHTML() + cargaBarraHTML(c) + indicadoresDia(hoje0, c)
     + (vazio && !respondeHTML() ? '<div class="vazio"><div class="vazio-t">Nada marcado para hoje.</div></div>' : '')
     + fechamentoHTML(atras, doDia)
     + '<div class="hj-un">'
@@ -162,6 +164,7 @@ function semanaHTML(ref) {
 }
 reg('hoje', {
   titulo: 'Principal',
+  mount: () => MissaoUI.perguntarOntem(),
   render: (params) => {
     garantirCarga();
     const modo = params[0] === 'semana' ? 'semana' : 'dia';

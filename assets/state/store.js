@@ -77,7 +77,7 @@ const COLS = {
   projetos:['id','area_id','nome','icone','status','prazo','criado_em','tipo','pai_id','meta_id'],
   secoes:['id','projeto_id','nome','ordem'],
   etiquetas:['id','nome','cor'],
-  tarefas:['id','titulo','descricao','area_id','projeto_id','secao_id','vencimento','hora','prioridade','estimativa_min','recorrencia','subtarefas','etiquetas','comentarios','links','ordem','origem','abandonada','concluida','concluida_em','criado_em','bloco_id','tipo_acao','urgencia','responder_a','meta_id','versao_minima'],
+  tarefas:['id','titulo','descricao','area_id','projeto_id','secao_id','vencimento','hora','prioridade','estimativa_min','recorrencia','subtarefas','etiquetas','comentarios','links','ordem','origem','abandonada','concluida','concluida_em','criado_em','bloco_id','tipo_acao','urgencia','responder_a','meta_id','versao_minima','formato'],
   filtros:['id','nome','criterios','ordem'],
   habitos:['id','nome','icone','area_id','tipo','meta_quantidade','unidade','freq_semanal','dias_ativos','tolerancia_streak','fonte_auto','ativo','criado_em','meta_id','hora','duracao_min','versao_minima'],
   habito_registros:['id','habito_id','data','valor'],
@@ -166,18 +166,21 @@ function dbUpsert(t, row) {
   if (row[pk] === undefined || row[pk] === null) row[pk] = pk === 'id' ? uid() : row[pk];
   if (!row.criado_em && ['areas','projetos','tarefas','habitos','lancamentos_financeiros','investimentos_ativos','investimentos_movimentos','treino_planilhas','treino_sessoes','corridas','livros','artigos','leitura_notas','textos','revisoes','metas','objetivos','feedback','alimentos','nutricao_registros','nutricao_refeicoes'].includes(t)) row.criado_em = nowISO();
   const arr = T(t);
-  const i = arr.findIndex(r => r[pk] === row[pk]);
+  const i = arr.findIndex(r => r[pk] === row[pk]), antes = i < 0 ? null : arr[i];
   if (i < 0) arr.push(row); else arr[i] = row;
   enqueue('up', t, [row]);
   saveLocal();
+  if (window.aoMudarDado) aoMudarDado(t, antes, row); // missão do dia (missao.js)
   return row;
 }
 function dbPatch(t, id, patch) {
   const row = byId(t, id);
   if (!row) return null;
+  const antes = { ...row };
   Object.assign(row, patch);
   enqueue('up', t, [row]);
   saveLocal();
+  if (window.aoMudarDado) aoMudarDado(t, antes, row);
   return row;
 }
 function dbDelete(t, id) {
@@ -188,6 +191,7 @@ function dbDelete(t, id) {
   const [row] = arr.splice(i, 1);
   enqueue('del', t, id);
   saveLocal();
+  if (window.aoMudarDado) aoMudarDado(t, row, null);
   return row;
 }
 /* configurações sincronizadas (tabela configuracoes) */

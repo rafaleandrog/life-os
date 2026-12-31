@@ -2,8 +2,7 @@
 /* ============ TELA: REVISÃO ============
    Última revisão das 22h (revisoes.tipo = 'noturna') + histórico. As colunas jsonb
    (metricas, respostas) são lidas pelas chaves que existirem; chave ausente nunca
-   quebra a tela. A revisão semanal antiga continua em #/revisao/semanal. */
-const RevisaoSemanalLegada = Views.revisao;
+   quebra a tela. #/revisao/semanal e #/revisao/trimestre são desenhadas por fechamento-semana.js. */
 const revData = r => r.periodo_fim || r.periodo_inicio || (r.criado_em || '').slice(0, 10);
 const objOu = v => (v && typeof v === 'object' && !Array.isArray(v)) ? v : {};
 function primeiro(o, chaves) { for (const k of chaves) if (o[k] !== undefined && o[k] !== null && o[k] !== '') return o[k]; return undefined; }
@@ -74,26 +73,40 @@ function revisaoCorpoHTML(r) {
     + ((extrasM.length || outrosTxt.length) ? '<details class="rv-x"><summary>Outros dados da revisão</summary><dl class="props">'
       + extrasM.map(([k, v]) => propHTML(esc(k), esc(String(v)))).join('') + outrosTxt.map(([k, v]) => propHTML(esc(k), linkify(texto2(v)))).join('') + '</dl></details>' : '');
 }
-function tituloRev(r) { const d = revData(r); return (r.tipo === 'noturna' ? 'Revisão das 22h' : 'Revisão ' + (r.tipo || '')) + ' · ' + fmtDM(d) + '/' + d.slice(0, 4); }
+function nomeRev(r) {
+  const d = revData(r);
+  if (r.tipo === 'noturna') return 'Revisão das 22h';
+  if (r.tipo === 'semanal') return r.periodo_inicio && r.periodo_fim ? 'Semana de ' + fmtDM(r.periodo_inicio) + ' a ' + fmtDM(r.periodo_fim) : 'Revisão semanal';
+  if (r.tipo === 'trimestral' && d) return MetasCalc.trimestreDe(d) + 'º trimestre de ' + d.slice(0, 4);
+  if (r.tipo === 'anual' && d) return 'Ano de ' + d.slice(0, 4);
+  return 'Revisão ' + (r.tipo || '');
+}
+function resumoRev(r) { // o que aparece à direita na lista do histórico
+  const m = objOu(r.metricas);
+  if (r.tipo === 'semanal') return typeof m.tarefas === 'number' ? m.tarefas + (m.tarefas === 1 ? ' feita' : ' feitas') : '';
+  const f = itensDe(primeiro(m, ['feitas', 'concluidas', 'tarefas_feitas']));
+  return r.tipo === 'noturna' && f ? (f.n ?? f.itens.length) + ' feitas' : '';
+}
+function tituloRev(r) { const d = revData(r); return nomeRev(r) + (['trimestral', 'anual'].includes(r.tipo) || !d ? '' : r.tipo === 'semanal' && r.periodo_inicio ? '/' + d.slice(0, 4) : ' · ' + fmtDM(d) + '/' + d.slice(0, 4)); }
 function abasRev(atual) {
-  return '<div class="seg" role="tablist"><button class="' + (atual === 'ultima' ? 'on' : '') + '" data-act="nav" data-r="revisao">Última</button>'
-    + '<button class="' + (atual === 'historico' ? 'on' : '') + '" data-act="nav" data-r="revisao/historico">Histórico</button>'
-    + '<button data-act="nav" data-r="revisao/semanal">Semanal</button></div>';
+  const aba = (k, l) => '<button class="' + (atual === k ? 'on' : '') + '" data-act="nav" data-r="revisao/' + k + '">' + l + '</button>';
+  return '<div class="seg rv-ab" role="tablist"><button class="' + (atual === 'ultima' ? 'on' : '') + '" data-act="nav" data-r="revisao">Última</button>'
+    + aba('historico', 'Histórico') + aba('semanal', 'Semana') + aba('trimestre', 'Trimestre') + '</div>';
 }
 function listaRevisoes(tipo) { return ordenar(T('revisoes').filter(r => !tipo || r.tipo === tipo), r => revData(r) + (r.criado_em || ''), true); }
 reg('revisao', {
   titulo: 'Revisão',
   render: (params) => {
-    if (params[0] === 'semanal' && RevisaoSemanalLegada) return '<div class="pg"><nav class="mig"><button class="btn ghost small" data-act="nav" data-r="revisao">' + ICO.chevL + 'Revisão das 22h</button></nav></div>' + RevisaoSemanalLegada.render([]);
+    if (params[0] === 'semanal') return fechamentoSemanaHTML(params[1]);
+    if (params[0] === 'trimestre') return revisaoTrimestreHTML(params[1]);
     garantirCarga();
     if (params[0] === 'historico') {
       const rs = listaRevisoes(null);
       return '<div class="pg">' + cabecalhoTela('Histórico', rs.length + (rs.length === 1 ? ' revisão' : ' revisões'), abasRev('historico')) + '<div class="lst">'
-        + (rs.length ? rs.map(r => { const m = objOu(r.metricas), f = itensDe(primeiro(m, ['feitas', 'concluidas', 'tarefas_feitas']));
-          return '<button class="rv-h" data-act="nav" data-r="revisao/ver/' + r.id + '"><span class="rv-hd">' + fmtDM(revData(r)) + '/' + revData(r).slice(2, 4) + '</span><span class="rv-ht">' + esc(r.tipo === 'noturna' ? 'Revisão das 22h' : 'Revisão ' + (r.tipo || '')) + '</span><span class="rv-hs">' + (f ? (f.n ?? f.itens.length) + ' feitas' : '') + '</span>' + ICO.chevR + '</button>'; }).join('') : vazioHTML('Nenhuma revisão ainda.', 'A primeira aparece depois da revisão das 22h.')) + '</div></div>';
+        + (rs.length ? rs.map(r => '<button class="rv-h" data-act="nav" data-r="revisao/ver/' + r.id + '"><span class="rv-hd">' + fmtDM(revData(r)) + '/' + revData(r).slice(2, 4) + '</span><span class="rv-ht">' + esc(nomeRev(r)) + '</span><span class="rv-hs">' + resumoRev(r) + '</span>' + ICO.chevR + '</button>').join('') : vazioHTML('Nenhuma revisão ainda.', 'A primeira aparece depois da revisão das 22h.')) + '</div></div>';
     }
     if (params[0] === 'ver') { const r = byId('revisoes', params[1]);
-      return '<div class="pg"><nav class="mig"><button class="btn ghost small" data-act="nav" data-r="revisao/historico">' + ICO.chevL + 'Histórico</button></nav>' + cabecalhoTela(r ? tituloRev(r) : 'Revisão não encontrada') + (r ? revisaoCorpoHTML(r) : vazioHTML('Essa revisão não existe mais.')) + '</div>'; }
+      return '<div class="pg"><nav class="mig"><button class="btn ghost small" data-act="nav" data-r="revisao/historico">' + ICO.chevL + 'Histórico</button></nav>' + cabecalhoTela(r ? tituloRev(r) : 'Revisão não encontrada') + (r ? (r.tipo && r.tipo !== 'noturna' ? fsRevisaoGravadaHTML(r) : revisaoCorpoHTML(r)) : vazioHTML('Essa revisão não existe mais.')) + '</div>'; }
     if (TelaEstado.carregando && !T('revisoes').length) return '<div class="pg">' + cabecalhoTela('Revisão') + esqueletoHTML(5) + '</div>';
     const r = listaRevisoes('noturna')[0];
     return '<div class="pg">' + cabecalhoTela(r ? tituloRev(r) : 'Revisão das 22h', r ? 'gerada ' + relData(spPartes(r.criado_em || r.periodo_fim).data) : '', abasRev('ultima'))
