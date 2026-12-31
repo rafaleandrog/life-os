@@ -162,6 +162,24 @@ const DADOS = `
     ok(await dia(p) === 'rotina hR completa -' && /não está mais na lista/.test(await texto(p, '.ms-c')), 'rotina excluída com o histórico: o resultado do dia continua');
     await p.context().close();
   },
+  async function minimaQuantidade() {
+    const p = await abrir({ dados: "d.metas.push(meta('mAgua', 'Copos no ano', { vinculo_tipo: 'habito', vinculo_id: 'hQ', valor_alvo: 1000, trimestres_chave: [] }));" });
+    const v = () => p.evaluate(() => { const r = regDoDia(byId('habitos', 'hQ'), spHoje()); return [r ? r.valor : null, metaProgresso(byId('metas', 'mAgua')).atual].join(); });
+    const minima = async q => { await toca(p, '.ms-c [data-act=ms-minima]'); if (q) await p.fill('#ms-qtd', q); await toca(p, CAIXA + ' button[type=submit]'); };
+    await def(p, 'rotina', 'hQ'); await toca(p, '.ms-c [data-act=ms-minima]'); ok(await dia(p) === 'rotina hQ - -' && await p.$('#ms-qtd') !== null, 'mínima de quantidade: pergunta quanto antes de gravar'); await confere(p, CAIXA, 'quantidade da mínima'); await foto(p, '19-quantidade');
+    await toca(p, CAIXA + ' .bx-foot [data-act=m-close]'); ok(await dia(p) === 'rotina hQ - -' && await v() === ',0', 'mínima de quantidade: cancelar não grava');
+    await minima('-1'); ok(await dia(p) === 'rotina hQ - -' && await p.$eval('.ms-err', e => !e.hidden), 'mínima de quantidade: número negativo avisa'); await p.evaluate(() => closeModal());
+    await minima('1.5'); ok(await dia(p) === 'rotina hQ minima -' && await v() === '1.5,1.5', 'mínima de quantidade: grava só o real, e a meta vinculada soma só o real');
+    await desfaz(p); ok(await dia(p) === 'rotina hQ - -' && await v() === ',0' && await p.evaluate(() => !T('habito_registros').length), 'mínima de quantidade: desfazer remove o registro criado');
+    await minima(''); ok(await dia(p) === 'rotina hQ minima -' && await p.evaluate(() => !T('habito_registros').length) && await v() === ',0', 'mínima de quantidade em branco: cumprido, sem registro e sem somar na meta');
+    await desfaz(p); await p.evaluate(() => marcarHabito(byId('habitos', 'hQ'), 3, spHoje()));
+    await minima('2'); ok(await dia(p) === 'rotina hQ minima -' && await v() === '5,5', 'mínima de quantidade: soma ao que já havia no dia');
+    await p.evaluate(() => marcarHabito(byId('habitos', 'hQ'), 1, spHoje())); await desfaz(p); ok(await dia(p) === 'rotina hQ - -' && await v() === '4,4', 'desfazer tira só o que o fechamento somou; o de antes e o de depois ficam');
+    await minima(''); await toca(p, '[data-act=ms-mudar]'); ok(await dia(p) === 'rotina hQ - -' && await v() === '4,4', 'mudar resposta de mínima em branco não mexe na quantidade');
+    await minima('4'); ok(await dia(p) === 'rotina hQ minima -' && await v() === '8,8', 'atingir a meta do dia pela mínima continua mínima');
+    await toca(p, '[data-act=ms-mudar]'); ok(await dia(p) === 'rotina hQ - -' && await v() === '4,4', 'mudar resposta tira só o somado pela mínima');
+    await p.context().close();
+  },
   async function motivos() {
     let p = await abrir(); await def(p, 'tarefa', 'tA');
     await toca(p, '[data-act=ms-nao]'); ok(await p.$$eval('[data-act=ms-motivo]', e => e.length) === 4 && await dia(p) === 'tarefa tA - -', 'Não deu pede o motivo antes de gravar'); await confere(p, CAIXA, 'motivos'); await foto(p, '12-motivos');
