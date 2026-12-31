@@ -76,20 +76,26 @@
     } else if (t === 'habitos' && !depois && _apagando && _apagando.id === antes.id) marcarCompleta(_apagando.data); // rotina excluída junto com os registros: o resultado do dia continua
   } catch (e) { console.error(e); } };
 
-  /* marca a rotina no dia (se ainda não estiver) e devolve o desfazer; a automática só o módulo dela marca */
-  function marcarRotina(h, data) {
-    if (h.fonte_auto || diaFeito(h, data)) return () => {};
+  /* marca a rotina no dia e devolve o desfazer; a automática só o módulo dela marca.
+     Sem `qtd`, completa o que falta no dia; com `qtd` (mínima da rotina de quantidade), soma só o que foi feito. */
+  function marcarRotina(h, data, qtd) {
     const reg = regDoDia(h, data), falta = Number(h.meta_quantidade || 1) - (reg ? Number(reg.valor) || 0 : 0);
+    delete FLAGS.missaoMarcou; saveFlags();
+    if (h.fonte_auto || (qtd === undefined ? diaFeito(h, data) : !qtd)) return () => {};
     if (h.tipo !== 'quantidade' && reg) dbDelete('habito_registros', reg.id); // registro zerado: marcarHabito o apagaria em vez de marcar
-    marcarHabito(h, falta, data);
-    FLAGS.missaoMarcou = { data, id: h.id, falta }; saveFlags();
+    const soma = qtd === undefined ? falta : qtd; marcarHabito(h, soma, data);
+    FLAGS.missaoMarcou = { data, id: h.id, soma, criou: !reg }; saveFlags();
     return () => desmarcarRotina(h, data);
   }
+  /* tira só o que o fechamento acrescentou: o que veio antes ou depois dele fica */
   function desmarcarRotina(h, data) {
-    const m = FLAGS.missaoMarcou, meu = m && m.data === data && m.id === h.id;
-    if (h.fonte_auto || !diaFeito(h, data) || (h.tipo === 'quantidade' && !meu)) return;
-    marcarHabito(h, meu ? -m.falta : undefined, data);
+    const m = FLAGS.missaoMarcou, meu = m && m.data === data && m.id === h.id, reg = regDoDia(h, data);
     if (meu) { delete FLAGS.missaoMarcou; saveFlags(); }
+    if (h.fonte_auto || !reg) return;
+    if (h.tipo !== 'quantidade') { if (diaFeito(h, data)) marcarHabito(h, undefined, data); return; }
+    if (!meu) return;
+    const resto = Math.max(0, Math.round((Number(reg.valor) - m.soma) * 1e6) / 1e6);
+    if (!resto && m.criou) dbDelete('habito_registros', reg.id); else dbPatch('habito_registros', reg.id, { valor: resto });
   }
   const semAviso = f => { _mudo = true; try { return f(); } finally { _mudo = false; } };
 
@@ -105,11 +111,11 @@
     marcarCompleta(data); redesenhar();
     toast('Missão cumprida.' + (m.tipo === 'rotina' && m.item.fonte_auto && !diaFeito(m.item, data) ? ' A rotina é automática: ela se marca quando você registrar a atividade.' : ''), { icone: ic('circle-check'), undo: desfazer(volta) });
   }
-  function fecharMinima(data) {
+  function fecharMinima(data, qtd) {
     const m = ler(data); if (!m || !m.item) return;
     const volta = [guardar('dias', data, CAMPOS)]; let txt = 'Versão mínima registrada. O dia conta como cumprido.';
     gravarDia(data, { missao_resultado: 'minima', missao_motivo: null });
-    if (m.tipo === 'rotina') { const f = semAviso(() => marcarRotina(m.item, data)); volta.push(() => semAviso(f)); }
+    if (m.tipo === 'rotina') { const f = semAviso(() => marcarRotina(m.item, data, m.item.tipo === 'quantidade' ? qtd || 0 : undefined)); volta.push(() => semAviso(f)); }
     else if (aberta(m.item)) {
       const d = addDias(data, 1); volta.push(guardar('tarefas', m.id, ['vencimento'])); dbPatch('tarefas', m.id, { vencimento: d });
       txt += ' A tarefa continua aberta, para ' + relData(d) + '.';
@@ -286,7 +292,21 @@
   const botoesHTML = data => '<div class="ms-bt"><button class="btn primary" data-act="ms-feita" data-d="' + data + '">' + ic('check') + ' Feita</button><button class="btn" data-act="ms-minima" data-d="' + data + '">' + ic('circle-half-stroke') + ' Fiz a mínima</button><button class="btn" data-act="ms-nao" data-d="' + data + '">' + ic('xmark') + ' Não deu</button></div>';
   const doModal = el => { if (el.closest('.overlay')) closeModal(); };
   act('ms-feita', el => { doModal(el); fecharFeita(el.dataset.d); });
-  act('ms-minima', el => { doModal(el); fecharMinima(el.dataset.d); });
+  act('ms-minima', el => {
+    const data = el.dataset.d, m = ler(data); doModal(el); if (!m || !m.item) return;
+    if (m.tipo !== 'rotina' || m.item.tipo !== 'quantidade' || m.item.fonte_auto) return fecharMinima(data);
+    const h = m.item, reg = regDoDia(h, data), un = h.unidade ? ' ' + esc(h.unidade) : '';
+    modal('<div class="ms-m">' + cab(ic('circle-half-stroke') + ' Fiz a mínima') + '<p class="ms-nome">' + esc(h.nome) + '</p>'
+      + (reg && Number(reg.valor) ? '<p class="ms-p">Já registrado no dia: ' + fmtNum(reg.valor, 2) + un + '. O que você escrever soma a isso.</p>' : '')
+      + '<form data-sub="ms-minima-ok" data-d="' + data + '" novalidate><div class="field"><label for="ms-qtd">Quanto foi feito' + (h.unidade ? ', em ' + esc(h.unidade) : '') + '? (opcional)</label><input type="number" class="input" id="ms-qtd" inputmode="decimal" min="0" step="any" autocomplete="off">'
+      + '<span class="ms-dica">Em branco, o dia conta como cumprido na versão mínima e nenhuma quantidade é registrada.</span></div>' + erroMs
+      + '<div class="bx-foot"><button type="button" class="btn ghost" data-act="m-close">Cancelar</button><button class="btn primary" type="submit">Registrar mínima</button></div></form></div>');
+  });
+  act('ms-minima-ok', f => {
+    const c = f.querySelector('#ms-qtd'), q = Number(c.value);
+    if (c.validity.badInput || !(q >= 0)) return falhar(f, 'Escreva um número a partir de zero ou deixe em branco.', '#ms-qtd');
+    closeModal(); fecharMinima(f.dataset.d, q);
+  });
   act('ms-mudar', () => mudarResposta(spHoje()));
   act('ms-fechar', () => perguntar(spHoje()));
 
