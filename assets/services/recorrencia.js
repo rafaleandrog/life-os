@@ -9,7 +9,9 @@
        dia: 1..31 | 'ultimo' | 'ultimo_util'   (mensal)
        semana: { n: 1..4 | -1, dow: 0..6 }     (mensal: "primeira segunda", "última sexta")
        ate: 'YYYY-MM-DD'       (última data permitida da série)
-       apos_conclusao: true    (próxima a partir de quando concluiu, não da data programada) }
+       apos_conclusao: true    (próxima a partir de quando concluiu, não da data programada)
+       data_original: 'YYYY-MM-DD'  (esta ocorrência foi trazida para outro dia; a série continua contando desta data)
+       proxima_id, proxima_data     (na concluída: a ocorrência que a conclusão criou) }
    Funciona no navegador (globais rec*) e no Node (module.exports) para os testes. */
 (function (raiz) {
   const P = s => { const [y, m, d] = String(s).split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)); };
@@ -68,7 +70,15 @@
   /* de onde contar a próxima: da conclusão (apos_conclusao) ou da data programada, nunca do passado */
   function recBase(rec, vencimento, hoje) {
     if (rec && rec.apos_conclusao) return hoje;
-    return vencimento && vencimento > hoje ? vencimento : hoje;
+    return [vencimento, rec && rec.data_original].reduce((a, d) => d && d > a ? d : a, hoje);
+  }
+  /* só a regra, sem o que é desta ocorrência: é o que a próxima recebe */
+  function recRegra(rec) { if (!rec) return rec || null; const { data_original, proxima_id, proxima_data, ...r } = rec; return r; }
+  /* campos para pôr a tarefa em outro dia sem perder a data da ocorrência (missão, foco, mínima, planejar o dia) */
+  function recMover(t, data) {
+    if (!t.recorrencia) return { vencimento: data };
+    const { data_original, ...r } = t.recorrencia, orig = data_original || t.vencimento;
+    return { vencimento: data, recorrencia: orig && orig !== data ? { ...r, data_original: orig } : r };
   }
   /* primeira ocorrência de uma série nova: hoje, se hoje já bate com a regra */
   const recPrimeira = (rec, hoje) => recProxima(rec, soma(hoje, -1));
@@ -138,6 +148,6 @@
     if ((a = acha(/\b(?:todo ano|anualmente)\b/))) return fim({ tipo: 'anual' }, a);
     return null;
   }
-  const api = { recProxima, recBase, recPrimeira, recPrevia, recLabel, recParseTexto };
+  const api = { recProxima, recBase, recRegra, recMover, recPrimeira, recPrevia, recLabel, recParseTexto };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else Object.assign(raiz, api);
 })(typeof window !== 'undefined' ? window : globalThis);
