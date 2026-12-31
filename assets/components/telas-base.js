@@ -104,6 +104,7 @@ const aberta = t => !t.concluida && !t.abandonada;
 const prioDe = t => Math.min(4, Math.max(1, Number(t.prioridade) || 4));
 const ehBacklog = t => aberta(t) && prioDe(t) === 4 && !t.vencimento;
 const ehIdeia = t => (t.etiquetas || []).some(e => norm(e) === 'ideia');
+const ETQ_MANUTENCAO = 'manutencao'; // tarefa sem meta por escolha: nunca aparece como chip
 const ehDuet = t => (t.etiquetas || []).includes('triagem');
 function frenteDe(t) { // frente = projeto tipo 'frente', ou o pai de um projeto com fim
   const p = byId('projetos', t.projeto_id); if (!p) return null;
@@ -118,7 +119,7 @@ function silenciadoAte(t) { // etiqueta reavaliar:AAAA-MM-DD = não incomodar at
   }
   return null;
 }
-const etiquetasVisiveis = t => (t.etiquetas || []).filter(e => e !== 'triagem' && !/^reavaliar:/i.test(e));
+const etiquetasVisiveis = t => (t.etiquetas || []).filter(e => e !== 'triagem' && e !== ETQ_MANUTENCAO && !/^reavaliar:/i.test(e));
 const linksDe = t => (Array.isArray(t.links) ? t.links : []).filter(l => l && l.url);
 const temLink = t => linksDe(t).length > 0;
 const hostDe = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (_) { return u; } };
@@ -202,7 +203,7 @@ function anelBtn(t) {
 }
 act('tt-concluir', el => {
   const t = byId('tarefas', el.dataset.id); if (!t) return;
-  if (t.concluida) { dbPatch('tarefas', t.id, { concluida: false, concluida_em: null }); render({ manterScroll: true, semFade: true }); if ($('#gaveta')) fechaGaveta(); }
+  if (t.concluida) { reabrirTarefa(t.id, true); render({ manterScroll: true, semFade: true }); if ($('#gaveta')) fechaGaveta(); }
   else { el.classList.add('ok'); setTimeout(() => { concluirTarefa(t.id); if ($('#gaveta')) fechaGaveta(); }, 160); }
 });
 function seloDuet() { return chipMeta('robot', 'Duet', 'var(--txt3)', 'Criada pelo Duet na triagem'); }
@@ -218,12 +219,14 @@ function linhaTarefa(t, o) {
   const subs = (t.subtarefas || []);
   const etqs = etiquetasVisiveis(t).slice(0, 3).map(e => chipMeta('tag', esc(e), etiquetaCor(e), 'Etiqueta')).join('');
   const direita = [
+    window.MissaoUI ? MissaoUI.marca(t) : '',
     chipTipo(t), chipUrg(t), chipPessoa(t), etqs,
     t.abandonada ? chipMeta('ban', 'abandonada', 'var(--txt3)') : (t.concluida && t.concluida_em ? chipMeta('check', 'feita ' + relData(spPartes(t.concluida_em).data), 'var(--ok)') : vencChip(t)),
     duracaoMin(t) ? chipMeta('clock', fmtHoras(duracaoMin(t)), 'var(--txt2)', 'Duração estimada') : '',
     t.recorrencia ? chipMeta('repeat', esc(recLabel(t.recorrencia)), 'var(--txt2)', 'Repete') : '',
     temLink(t) ? chipMeta('link', 'link', 'var(--acc-txt)', 'Tem link') : '',
-    ehDuet(t) ? seloDuet() : ''
+    ehDuet(t) ? seloDuet() : '',
+    o.semMeta ? '' : mtChipTarefa(t)
   ].join('');
   return '<div class="tr p' + prioDe(t) + (t.concluida || t.abandonada ? ' feita' : '') + (sil ? ' silenciada' : '') + '" role="button" tabindex="0" data-act="tt-abrir" data-id="' + t.id + '">'
     + anelBtn(t)
@@ -298,7 +301,8 @@ function abrirGaveta(id) {
     + '<h2 class="g-t" id="g-tit">' + esc(t.titulo) + '</h2>'
     + '<div class="g-meta">'
     + (prazo ? chipMeta('calendar', prazo + '', atras ? 'var(--err)' : t.vencimento === spHoje() ? 'var(--ok)' : 'var(--txt2)', 'Prazo de entrega') : '')
-    + chipTipo(t) + '</div>'
+    + chipTipo(t) + mtChipTarefa(t, true) + '</div>'
+    + (t.versao_minima ? '<p class="g-min"><b>Versão mínima:</b> ' + esc(t.versao_minima) + '</p>' : '')
     + (coms.length || t.descricao ? '<div class="g-sec"><h3>Comentário</h3>'
       + (t.descricao ? '<div class="g-desc">' + linkify(t.descricao) + '</div>' : '')
       + coms.map(c => '<div class="g-com"><small>' + (c.criado_em ? fmtDM(spPartes(c.criado_em).data) + ' ' + spPartes(c.criado_em).hm : '') + '</small>' + linkify(c.texto || '') + '</div>').join('') + '</div>' : '')
@@ -360,16 +364,26 @@ function blocoDeTarefa(t) { // só tarefa com vencimento + hora + estimativa vir
   if (!t.vencimento || !t.hora || !duracaoMin(t)) return null;
   const ini = hmParaMin(t.hora); return { t, ini, fim: Math.min(1440, ini + duracaoMin(t)) };
 }
+/* Rotinas com hora: entram na agenda nos dias ativos. A semanal sai quando a cota da semana já foi cumprida. */
+const ROTINAS_AG = 'Rotinas', COR_ROTINA = '#4CC9B4', nomeRotina = h => esc(h.nome);
+function rotinasDoDia(data) {
+  return habitosAtivos().filter(h => h.hora && diaAtivo(h, data) && (!h.criado_em || spPartes(h.criado_em).data <= data || diaFeito(h, data))
+    && (h.tipo !== 'semanal' || diaFeito(h, data)
+      || T('habito_registros').filter(r => r.habito_id === h.id && Number(r.valor) > 0 && r.data >= inicioSemana(data) && r.data <= fimSemana(data)).length < (Number(h.freq_semanal) || 1)))
+    .map(h => { const ini = hmParaMin(h.hora); return { h, ini, fim: Math.min(1440, ini + (Number(h.duracao_min) || 30)), feita: diaFeito(h, data) }; });
+}
 function unirMin(intervalos) { // minutos cobertos pela união de intervalos
   const o = intervalos.slice().sort((a, b) => a[0] - b[0]); let tot = 0, fim = -1, ini = 0;
   for (const [a, b] of o) { if (a > fim) { if (fim > ini) tot += fim - ini; ini = a; fim = b; } else if (b > fim) fim = b; }
   return tot + (fim > ini ? fim - ini : 0);
 }
-/* Horas ocupadas do dia = eventos (união, sem dobrar sobreposição) + estimativas das tarefas com vencimento no dia */
+/* Horas ocupadas do dia = eventos (união, sem dobrar sobreposição) + estimativas das tarefas com vencimento no dia
+   + rotinas com hora ainda por fazer. tarMin já inclui rotMin; a rotina feita sai, como a tarefa concluída. */
 function cargaDia(data) {
   const ev = eventosDoDia(data).timed, ts = tarefasAbertasDoDia(data);
-  const evMin = unirMin(ev.map(x => [x.ini, x.fim])), tarMin = ts.reduce((s, t) => s + duracaoMin(t), 0);
-  return { evMin, tarMin, total: evMin + tarMin, janela: cfgJanelaUtilMin(), sobrecarga: evMin + tarMin > cfgJanelaUtilMin() };
+  const evMin = unirMin(ev.map(x => [x.ini, x.fim])), rotMin = rotinasDoDia(data).reduce((s, r) => s + (r.feita ? 0 : Number(r.h.duracao_min) || 0), 0);
+  const tarMin = ts.reduce((s, t) => s + duracaoMin(t), 0) + rotMin;
+  return { evMin, tarMin, rotMin, total: evMin + tarMin, janela: cfgJanelaUtilMin(), sobrecarga: evMin + tarMin > cfgJanelaUtilMin() };
 }
 const textoCarga = c => (c.sobrecarga ? 'Dia carregado: ' : '') + fmtHoras(c.total) + ' de ' + fmtHoras(c.janela);
 

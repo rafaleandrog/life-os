@@ -328,7 +328,7 @@ async function sb(metodo, caminho, corpo, headersExtra) {
 }
 
 /* ---- Fila offline (zero perda de registros) ---- */
-function enqueue(op, t, payload) {
+function enqueue(op, t, payload, se) {
   if (!CFG.url || !CFG.key) return; // sem Supabase configurado: nada a sincronizar
   if (op === 'up') {
     const pk = TABLES[t];
@@ -337,15 +337,17 @@ function enqueue(op, t, payload) {
     if (!S.flushing && last && last.op === 'up' && last.t === t) {
       for (const r of payload) {
         const i = last.rows.findIndex(x => x[pk] === r[pk]);
-        if (i < 0) last.rows.push({...r}); else last.rows[i] = {...r};
+        if (i < 0) last.rows.push({...r}); else last.rows[i] = POR_COLUNA.has(t) ? {...last.rows[i], ...r} : {...r}; // por coluna: vale a união
       }
     } else S.queue.push({ op:'up', t, rows: payload.map(r => ({...r})) });
     // "Desfazer" antes do envio: o flush manda os 'del' por último e apagaria na nuvem o que acabou de voltar
     const desfeito = it => it.op === 'del' && it.t === t && payload.some(r => r[pk] === it.id);
+    // o DELETE pode ter chegado sem a resposta voltar: não conta mais como vista, para ir por upsert e ser recriada
+    if (S.vistos.t[t] && [...S.queue, ...S.deadQueue].some(desfeito)) { S.vistos.t[t] = S.vistos.t[t].filter(id => ![...S.queue, ...S.deadQueue].some(it => desfeito(it) && it.id === id)); saveVistos(); }
     S.queue = S.queue.filter(it => !desfeito(it));
     if (S.deadQueue.some(desfeito)) { S.deadQueue = S.deadQueue.filter(it => !desfeito(it)); saveDead(); } // "reenviar" apagaria o item recriado
   } else {
-    S.queue.push({ op:'del', t, id: payload });
+    S.queue.push({ op:'del', t, id: payload, ...(se ? { se } : {}) });
   }
   saveQueue();
   // Uma ação nova do usuário merece tentativa limpa: sai da pausa e zera o backoff.
@@ -357,7 +359,7 @@ const scheduleFlush = debounce(() => flush(), 900);
 
 /* Rótulos amigáveis das tabelas (mensagens de erro em pt-BR) */
 const TABELA_ROTULO = { areas:'área', projetos:'projeto', secoes:'seção', tarefas:'tarefa',
-  objetivos:'objetivo', habitos:'hábito', habito_registros:'registro de hábito', metas:'meta', meta_registros:'registro de meta',
+  objetivos:'objetivo', habitos:'rotina', habito_registros:'registro de rotina', metas:'meta', meta_registros:'registro de meta',
   lancamentos_financeiros:'lançamento', investimentos_ativos:'ativo', investimentos_movimentos:'movimento',
   investimentos_saldos:'saldo', treino_planilhas:'planilha de treino', treino_sessoes:'sessão de treino',
   treino_registros:'registro de treino', corridas:'corrida', corpo_registros:'medida corporal',
@@ -392,19 +394,23 @@ function sanearLinha(t, row) {
 /* Mapeia o objeto local para o formato EXATO da tabela: só as colunas existentes,
    sempre o mesmo conjunto (ausentes → null), sem campos extras. Acrescenta user_id.
    Resolve o 400 "All object keys must match" e o 400 "column does not exist". */
-function normalizar(t, row, userId) {
+function normalizar(t, row, userId, parcial) { // parcial: só as colunas presentes, sem completar
   const cols = COLS[t];
   const out = {};
   if (!cols) { Object.assign(out, row); }
-  else for (const c of cols) { const v = row[c]; out[c] = (v === undefined ? null : v); }
+  else for (const c of cols) { const v = row[c]; if (v === undefined && (parcial || t === 'dias')) continue; out[c] = (v === undefined ? null : v); }
   if (t === 'projetos' && !out.tipo) out.tipo = 'frente'; // coluna NOT NULL no banco
-  if (t === 'metas') { // idem: linha criada antes da migração não tem esses campos
+  if (t === 'metas' && !parcial) { // idem: linha criada antes da migração não tem esses campos
     if (!out.tipo) out.tipo = 'numero';
     if (!out.status) out.status = out.concluida ? 'batida' : 'ativa';
     if (out.valor_inicial == null) out.valor_inicial = 0;
     if (!Array.isArray(out.trimestres_chave)) out.trimestres_chave = [];
   }
   if (t === 'objetivos' && !out.status) out.status = 'ativo';
+  if (t === 'tarefas' && !out.formato) {
+    // linha guardada antes de a coluna existir: não vai no envio, senão 'bloco' cobriria um 'rapida' que já está no banco (na criação, o padrão do banco é 'bloco')
+    if (row.formato === undefined) delete out.formato; else out.formato = 'bloco';
+  }
   if (userId != null) out.user_id = userId;
   return out;
 }
@@ -413,7 +419,7 @@ function logFalha(t, op, payload, e) {
 }
 function removerDaFila(it) { const j = S.queue.indexOf(it); if (j >= 0) S.queue.splice(j, 1); saveQueue(); }
 function paraQuarentena(it, motivo, payload) {
-  S.deadQueue.push({ op: it.op, t: it.t, rows: it.rows, id: it.id, motivo, payload: payload || null, quando: nowISO() });
+  S.deadQueue.push({ op: it.op, t: it.t, rows: it.rows, id: it.id, ...(it.se ? { se: it.se } : {}), motivo, payload: payload || null, quando: nowISO() });
   if (S.deadQueue.length > 200) S.deadQueue = S.deadQueue.slice(-200);
   saveDead();
 }
@@ -429,15 +435,64 @@ function notificarFalhaSync(e, it) {
   toast(msg + dica, { icone:'<i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>', ms:7000 });
 }
 
+/* Envio de uma linha. A que já existiu na nuvem vai por PATCH: o upsert criaria de novo o que foi apagado em outro
+   aparelho. PATCH sem nenhuma linha atingida só é exclusão se a tabela ainda responde com outras linhas; resposta vazia
+   pode ser sessão expirada (RLS), e aí vale o upsert, que o banco recusa sem perda. Tabelas de chave natural (dias,
+   configuracoes…) seguem no upsert: ali a linha é o dia ou o ajuste, não um item. Devolve false se foi apagada lá. */
+const jaVista = (t, id, uid) => S.vistos.uid === uid && (S.vistos.t[t] || []).includes(id);
+const metaParcial = (t, r) => t === 'metas' && COLS.metas.some(c => !(c in r)); // só as colunas mudadas; completa, recebe os valores padrão
+async function enviarLinha(t, id, payload, uid) {
+  const pk = TABLES[t], oc = ON_CONFLICT[t] || pk, soMudou = metaParcial(t, payload);
+  // meta com parte das colunas vai por PATCH mesmo sem ter sido vista: se ela existir lá, o resto não pode ser coberto
+  if (oc === pk && (soMudou || jaVista(t, id, uid))) {
+    const r = await sb('PATCH', t + '?' + pk + '=eq.' + encodeURIComponent(id) + '&select=' + pk, payload, { Prefer: 'return=representation' });
+    if (r && r.length) return true;
+    const outras = jaVista(t, id, uid) && await sb('GET', t + '?select=' + pk + '&limit=1');
+    if (jaVista(t, id, uid) && outras && outras.length) return false; // deixou de ser vista: excluída e refeita aqui nesse instante
+    if (soMudou) payload = normalizar(t, sanearLinha(t, { ...byId(t, id), ...payload }).row, uid); // vai criar: linha completa
+  }
+  await sb('POST', t + '?on_conflict=' + oc, [payload], { Prefer: 'resolution=merge-duplicates,return=minimal' });
+  if (S.vistos.uid === uid && !jaVista(t, id, uid)) { (S.vistos.t[t] = S.vistos.t[t] || []).push(id); saveVistos(); }
+  return true;
+}
+/* coluna que acabou de ser gravada sai do que estava recusado: o valor velho não pode voltar a aparecer nem ser reenviado */
+function limparRecusadas(t, id, colunas) {
+  const pk = TABLES[t], tira = o => Object.fromEntries(Object.entries(o).filter(([c]) => c === pk || c === 'user_id' || !colunas.includes(c)));
+  let mexeu = false;
+  for (const it of S.deadQueue) if (it.op === 'up' && it.t === t && it.rows && it.rows.some(r => r[pk] === id)) { mexeu = true;
+    it.rows = it.rows.map(r => r[pk] === id ? tira(r) : r).filter(r => Object.keys(r).length > 1); if (it.payload) it.payload = tira(it.payload); }
+  if (mexeu) { S.deadQueue = S.deadQueue.filter(it => it.op !== 'up' || !it.rows || it.rows.length); saveDead(); }
+}
+/* Exclusão com condição (a próxima ocorrência, ao reabrir): só vale se a nuvem ainda tiver a linha como estava aqui e ninguém
+   a tiver posto no plano, na missão ou num bloco. Mexida em outro aparelho, ela volta para a lista. Sem rede não se
+   confere, e o pedido espera na fila sem apagar nada. Devolve true se pode apagar. */
+async function podeApagar(it) {
+  const q = encodeURIComponent(it.id), la = ((await sb('GET', it.t + '?id=eq.' + q)) || []).find(r => r.id === it.id);
+  if (!la) return true; // já não existe lá
+  const usa = async (cam, f) => ((await sb('GET', cam)) || []).some(f);
+  const mexida = !mesmaTarefa(la, it.se.linha)
+    || await usa('configuracoes?chave=eq.plano_dia', r => r.chave === 'plano_dia' && JSON.stringify(r.valor || '').includes(it.id))
+    || await usa('dias?missao_id=eq.' + q, r => r.missao_id === it.id) || await usa('blocos?tarefa_id=eq.' + q, r => r.tarefa_id === it.id);
+  if (!mexida) return true;
+  if (S.queue.indexOf(it) < 0) return false; // desfeito enquanto conferia
+  removerDaFila(it); _enviados++;
+  if (!byId(it.t, it.id)) T(it.t).push(la);
+  const de = byId('tarefas', it.se.de); // religa: concluir de novo não cria outra
+  if (de && de.recorrencia && !de.recorrencia.proxima_id) dbPatch('tarefas', de.id, { recorrencia: { ...de.recorrencia, proxima_id: it.id, proxima_data: it.se.data } });
+  saveLocal();
+  toast('A próxima "' + esc(la.titulo) + '" foi mexida em outro aparelho e continua na lista.', { icone:'<i class="fa-solid fa-rotate-left" aria-hidden="true"></i>', ms: 8000 });
+  return false;
+}
+let _baixando = 0; // o envio automático espera o download: o próprio pullAll envia a fila depois de limpar as exclusões
 let _enviados = 0; // linhas que a nuvem já confirmou (gravadas ou apagadas): diz ao pullAll se a foto baixada envelheceu
 async function flush(forcar) {
-  if (S.flushing) return;
+  if (S.flushing || (_baixando && !forcar)) return;
   if (S.syncPausado && !forcar) { atualizarSyncUI(); return; }   // não retenta em loop: espera o usuário
   if (!CFG.url || !CFG.key || !usuarioAutenticado() || !S.queue.length) { atualizarSyncUI(); return; }
   if (S.retryTimer) { clearTimeout(S.retryTimer); S.retryTimer = null; }
   S.flushing = true; atualizarSyncUI();
   const me = usuarioAtual();
-  let transitorio = false;
+  let transitorio = false, sumiu = false;
   if (me && me.id) {
     // Ordem: todos os UPSERTS primeiro (pai→filho), depois os DELETES (filho→pai).
     // Assim a repontagem de filhos é gravada antes de apagar pais duplicados (sem FK/cascade indevido).
@@ -453,7 +508,9 @@ async function flush(forcar) {
     for (const it of ordenada) {
       if (S.queue.indexOf(it) < 0) continue;
       if (it.op === 'del') {
-        try { await sb('DELETE', it.t + '?' + TABLES[it.t] + '=eq.' + encodeURIComponent(it.id)); _enviados++; removerDaFila(it);
+        try { if (it.se && !(await podeApagar(it))) { sumiu = true; continue; }
+          if (S.queue.indexOf(it) < 0) continue; // desfeito enquanto conferia
+          await sb('DELETE', it.t + '?' + TABLES[it.t] + '=eq.' + encodeURIComponent(it.id)); _enviados++; removerDaFila(it);
           // apagado por nós: se voltar por "Desfazer", o próximo pull não pode tomá-lo por exclusão remota
           if (S.vistos.t[it.t]) { S.vistos.t[it.t] = S.vistos.t[it.t].filter(id => id !== it.id); saveVistos(); } }
         catch (e) {
@@ -462,23 +519,24 @@ async function flush(forcar) {
           if (e.tipo === 'rede' || e.tipo === 'servidor') { transitorio = true; notificarFalhaSync(e); break laco; }
           if (e.tipo === 'auth' || e.tipo === 'tabela') { S.syncPausado = true; notificarFalhaSync(e); break laco; }
           logFalha(it.t, 'del', { id: it.id }, e);
-          paraQuarentena({ op:'del', t:it.t, id:it.id }, e.msg || ('erro ' + (e.status || '')), { id: it.id });
+          paraQuarentena({ op:'del', t:it.t, id:it.id, se:it.se }, e.msg || ('erro ' + (e.status || '')), { id: it.id });
           removerDaFila(it); notificarFalhaSync(e, it);
         }
         continue;
       }
       // 'up' — UM registro por requisição, normalizado (à prova de "All object keys must match")
-      const oc = ON_CONFLICT[it.t] || TABLES[it.t];
       const restantes = it.rows.slice();
       if (it.t === 'projetos') restantes.sort((a, b) => (a.pai_id ? 1 : 0) - (b.pai_id ? 1 : 0)); // frente antes do projeto dentro dela
       while (restantes.length) {
         const r = restantes[0];
         const s = sanearLinha(it.t, r);
         if (s.descartar) { paraQuarentena({ op:'up', t:it.t, rows:[r] }, s.motivo, normalizar(it.t, r, me.id)); restantes.shift(); continue; }
-        const payload = normalizar(it.t, s.row, me.id);   // cada linha pertence à conta logada (RLS)
+        const payload = normalizar(it.t, s.row, me.id, metaParcial(it.t, s.row));   // cada linha pertence à conta logada (RLS)
         try {
-          await sb('POST', it.t + '?on_conflict=' + oc, [payload], { Prefer: 'resolution=merge-duplicates,return=minimal' });
+          const id = r[TABLES[it.t]], existe = await enviarLinha(it.t, id, payload, me.id);
           _enviados++; restantes.shift();
+          if (existe && POR_COLUNA.has(it.t)) limparRecusadas(it.t, id, Object.keys(r));
+          if (!existe) { S.vistos.t[it.t] = (S.vistos.t[it.t] || []).filter(x => x !== id); saveVistos(); aplicarExclusoesRemotas({ [it.t]: new Set([id]) }); sumiu = true; }
         } catch (e) {
           S.syncErr = e.msg || String(e);
           if (e.tipo === 'rede' || e.tipo === 'servidor') { transitorio = true; it.rows = restantes; saveQueue(); notificarFalhaSync(e); break laco; }
@@ -503,17 +561,22 @@ async function flush(forcar) {
   } else if (!S.syncPausado && S.queue.length && me && me.id) {
     scheduleFlush();   // mudanças feitas durante o envio
   }
+  const digitando = document.activeElement && document.activeElement.matches('#main input,#main textarea,#main [contenteditable]');
+  if (sumiu && !_modals.length && !digitando) render({ manterScroll:true, semFade:true });
   atualizarSyncUI();
 }
+/* Sem ordem, o banco pode repetir uma linha e pular outra entre duas páginas, e a pulada pareceria apagada. Quem cabe em uma
+   página vem como sempre (há listas que mostram nessa ordem); se a primeira encher, recomeça pela chave. */
 async function pullTable(t) {
-  let out = [], from = 0; const page = 1000;
+  let out = [], from = 0, ordem = ''; const page = 1000;
   for (;;) {
-    const r = await sb('GET', t + '?select=*', null, { Range: from + '-' + (from + page - 1) });
+    const r = await sb('GET', t + '?select=*' + ordem, null, { Range: from + '-' + (from + page - 1) });
+    if (!ordem && r && r.length >= page) { ordem = '&order=' + TABLES[t] + '.asc'; continue; }
     out = out.concat(r || []);
     if (!r || r.length < page) break;
     from += page;
   }
-  return out;
+  return ordem && COLS[t].includes('criado_em') ? ordenar(out, r => r.criado_em || '') : out;
 }
 /* Conjunto de ids com escrita PENDENTE (na fila ou em quarentena) por tabela.
    Usado para (a) não deixar o servidor remover otimistas da UI e (b) marcar "salvando". */
@@ -532,14 +595,16 @@ const estaPendente = (t, id) => {
 function mesclarPendentes(novo) {
   const sobre = (t, rows) => {
     const pk = TABLES[t]; const arr = novo[t] || (novo[t] = []);
-    for (const r of rows) { const i = arr.findIndex(x => x[pk] === r[pk]); if (i >= 0) arr[i] = r; else arr.push(r); }
+    for (const r of rows) { const i = arr.findIndex(x => x[pk] === r[pk]); if (i < 0) arr.push(POR_COLUNA.has(t) ? {...(t === 'metas' ? byId(t, r[pk]) : null), ...r} : r); else arr[i] = POR_COLUNA.has(t) ? {...arr[i], ...r} : r; } // por coluna: o resto continua como está na nuvem
   };
+  const recusados = porColuna => { for (const it of S.deadQueue) if (it.op === 'up' && it.rows && !quarentenaVelha(it) && POR_COLUNA.has(it.t) === porColuna) sobre(it.t, it.rows); };
+  recusados(true); // antes da fila: o que ficou para trás não cobre a mesma coluna lançada depois
   for (const it of S.queue) {
     if (it.op === 'up' && it.rows) sobre(it.t, it.rows);
     else if (it.op === 'del' && novo[it.t]) novo[it.t] = novo[it.t].filter(x => x[TABLES[it.t]] !== it.id);
   }
   // recusados (não salvos) continuam visíveis localmente para o usuário resolver
-  for (const it of S.deadQueue) if (it.op === 'up' && it.rows && !quarentenaVelha(it)) sobre(it.t, it.rows);
+  recusados(false);
 }
 /* ---- Exclusão remota: a nuvem manda nos dados já sincronizados ----
    Guardamos os ids vistos na nuvem no último pull. Se um id some do próximo snapshot, foi
@@ -574,10 +639,18 @@ function detectarExcluidosNaNuvem(novo) {
   }
   return out;
 }
+/* a exclusão feita em outro aparelho vale, mas a edição daqui não some calada: dá para recriar o item com ela */
+function avisarApagadas(linhas) {
+  const n = linhas.length, r = linhas[0][1], nome = r.titulo || r.nome;
+  toast((n > 1 ? n + ' itens editados aqui foram apagados em outro aparelho.' : (nome ? '"' + esc(nome) + '"' : 'Um registro de ' + rotuloTabela(linhas[0][0])) + ' foi apagado em outro aparelho.') + ' A edição daqui não foi enviada.',
+    { icone:'<i class="fa-solid fa-trash" aria-hidden="true"></i>', ms: 15000, desfaz: 'Desfazer recria ' + (n > 1 ? 'os itens' : 'o item') + ' com a sua edição.',
+      undo: () => { for (const [t, l] of ordenar(linhas, x => tableRank(x[0]))) if (!byId(t, l[TABLES[t]])) dbUpsert(t, l); render({ manterScroll:true, semFade:true }); } });
+}
 function aplicarExclusoesRemotas(excl) {
-  let n = 0;
+  let n = 0; const perdidas = []; // edições daqui que não chegaram a sair
   for (const t of Object.keys(excl)) {
-    const pk = TABLES[t], ids = excl[t];
+    const pk = TABLES[t], ids = excl[t], editadas = new Set([...S.queue, ...S.deadQueue].filter(it => it.op === 'up' && it.t === t && it.rows).flatMap(it => it.rows.map(r => r[pk])));
+    for (const r of S.data[t] || []) if (ids.has(r[pk]) && editadas.has(r[pk])) perdidas.push([t, r]);
     const antes = (S.data[t] || []).length;
     S.data[t] = (S.data[t] || []).filter(r => !ids.has(r[pk]));
     n += antes - S.data[t].length;
@@ -589,6 +662,7 @@ function aplicarExclusoesRemotas(excl) {
     S.deadQueue = S.deadQueue.filter(it => !(it.t === t && it.op === 'up' && it.rows && it.rows.every(r => ids.has(r[pk]))));
   }
   saveQueue(); saveDead();
+  if (perdidas.length) avisarApagadas(perdidas);
   if (n) { FLAGS.removidosNuvem = { quando: nowISO(), n: (FLAGS.removidosNuvem && FLAGS.removidosNuvem.n || 0) + n }; saveFlags(); }
   return n;
 }
@@ -609,7 +683,7 @@ async function pullAll(silencioso) {
     for (let i = 0; i < PULL_TENTATIVAS && !valida; i++) {
       await esperarEnvio();
       const antes = _enviados, envelheceu = () => S.flushing || _enviados !== antes;
-      novo = await baixarTudo();
+      _baixando++; try { novo = await baixarTudo(); } finally { _baixando--; if (S.queue.length && !S.syncPausado) scheduleFlush(); }
       if (envelheceu()) continue;
       // 1) exclusões feitas fora do app: limpa cache e fila ANTES de enviar qualquer coisa
       const excl = detectarExcluidosNaNuvem(novo);
@@ -632,13 +706,16 @@ async function pullAll(silencioso) {
   mesclarPendentes(novo);
   S.lastPull = nowISO(); S.syncErr = null;
   const mudou = JSON.stringify(novo) !== JSON.stringify(S.data);
-  if (!mudou) { atualizarSyncUI(); return 'igual'; } // nuvem == local → não re-renderiza (sem piscar)
-  S.data = novo; saveLocal();
+  if (mudou) { S.data = novo; saveLocal(); }
+  // os dados acabaram de chegar: hora de aplicar o que estava agendado para o trimestre novo (fechamento-semana.js)
+  const agiu = window.aoBaixarDados ? aoBaixarDados() : false;
+  if (!mudou && !agiu) { atualizarSyncUI(); return 'igual'; } // nuvem == local → não re-renderiza (sem piscar)
   if (!silencioso) toast('Sincronizado', { icone:'<i class="fa-solid fa-rotate" aria-hidden="true"></i>' });
   atualizarSyncUI();
   return true;
 }
 async function fullPush() { // conectar depois: envia tudo que existe localmente
+  S.vistos.t = {}; saveVistos(); // recriar é a intenção (nuvem vazia ou backup): não conferir se cada linha ainda existe
   for (const t of Object.keys(TABLES)) {
     if (SOMENTE_LEITURA.has(t)) continue;
     // frente antes do projeto que aponta para ela (pai_id é chave para a própria tabela)
@@ -678,7 +755,7 @@ function dedupRemoto() {
     if (!dups.length) continue;
     // 1) reponta filhos para o id canônico (enfileira update)
     for (const [ct, campo] of p.filhos) {
-      for (const c of T(ct)) if (remap[c[campo]] !== undefined) { c[campo] = remap[c[campo]]; enqueue('up', ct, [c]); }
+      for (const c of T(ct)) if (remap[c[campo]] !== undefined) { c[campo] = remap[c[campo]]; enqueue('up', ct, [POR_COLUNA.has(ct) ? { [TABLES[ct]]: c[TABLES[ct]], [campo]: c[campo] } : c]); }
     }
     // 2) remove duplicatas do cache local
     S.data[p.t] = arr.filter(r => remap[r[pk]] === undefined);
@@ -792,34 +869,36 @@ window.addEventListener('online', () => {
 });
 
 /* ---- Helpers de formulário genérico (usados por todos os módulos) ---- */
+let _fldN = 0; // o mesmo campo pode estar em dois formulários abertos: o id não pode repetir
 function fldHTML(f, v) {
   const val = v === undefined || v === null ? (f.def !== undefined ? f.def : '') : v;
   const req = f.req ? ' data-req="1"' : '';
+  const id = 'fld' + (++_fldN) + '-' + f.k, ida = ' id="'+id+'"'+(f.dica && f.t !== 'chk' ? ' aria-describedby="'+id+'-d"' : '');
   let inp = '';
   switch (f.t || 'text') {
-    case 'text': inp = '<input class="input" name="'+f.k+'" value="'+esc(val)+'" placeholder="'+esc(f.ph||'')+'"'+req+(f.foco?' autofocus':'')+'>'; break;
-    case 'num': inp = '<input class="input" name="'+f.k+'" type="number" inputmode="decimal" step="'+(f.step||'any')+'" value="'+esc(val)+'" placeholder="'+esc(f.ph||'')+'"'+req+'>'; break;
-    case 'money': inp = '<input class="input" name="'+f.k+'" inputmode="decimal" value="'+(val!==''?String(val).replace('.',','):'')+'" placeholder="'+esc(f.ph||'0,00')+'"'+req+'>'; break;
-    case 'date': inp = '<input class="input" name="'+f.k+'" type="date" value="'+esc(val)+'"'+req+'>'; break;
-    case 'time': inp = '<input class="input" name="'+f.k+'" type="time" value="'+esc(fmtHora(val))+'">'; break;
-    case 'ta': inp = '<textarea class="textarea" name="'+f.k+'" rows="'+(f.rows||3)+'" placeholder="'+esc(f.ph||'')+'">'+esc(val)+'</textarea>'; break;
-    case 'sel': inp = '<select class="select" name="'+f.k+'">'+(f.opts||[]).map(o => {
+    case 'text': inp = '<input class="input"'+ida+' name="'+f.k+'" value="'+esc(val)+'" placeholder="'+esc(f.ph||'')+'"'+req+(f.foco?' autofocus':'')+'>'; break;
+    case 'num': inp = '<input class="input"'+ida+' name="'+f.k+'" type="number" inputmode="decimal" step="'+(f.step||'any')+'" value="'+esc(val)+'" placeholder="'+esc(f.ph||'')+'"'+req+'>'; break;
+    case 'money': inp = '<input class="input"'+ida+' name="'+f.k+'" inputmode="decimal" value="'+(val!==''?String(val).replace('.',','):'')+'" placeholder="'+esc(f.ph||'0,00')+'"'+req+'>'; break;
+    case 'date': inp = '<input class="input"'+ida+' name="'+f.k+'" type="date" value="'+esc(val)+'"'+req+'>'; break;
+    case 'time': inp = '<input class="input"'+ida+' name="'+f.k+'" type="time" value="'+esc(fmtHora(val))+'">'; break;
+    case 'ta': inp = '<textarea class="textarea"'+ida+' name="'+f.k+'" rows="'+(f.rows||3)+'" placeholder="'+esc(f.ph||'')+'">'+esc(val)+'</textarea>'; break;
+    case 'sel': inp = '<select class="select"'+ida+' name="'+f.k+'">'+(f.opts||[]).map(o => {
         const ov = o.v !== undefined ? o.v : o, ot = o.t !== undefined ? o.t : o;
         return '<option value="'+esc(ov)+'"'+(String(ov)===String(val)?' selected':'')+'>'+esc(ot)+'</option>';
       }).join('')+'</select>'; break;
     case 'chk': return '<label class="checkline"><input type="checkbox" name="'+f.k+'"'+(val?' checked':'')+'> '+esc(f.l)+(f.dica?' <span class="muted small">— '+esc(f.dica)+'</span>':'')+'</label>';
-    case 'cor': return '<div class="field"><label>'+esc(f.l)+'</label><div class="row wrap" data-cor="'+f.k+'" data-val="'+esc(val||PALETA[0])+'">'
+    case 'cor': return '<div class="field"><span class="lb" id="'+id+'-l">'+esc(f.l)+'</span><div role="group" aria-labelledby="'+id+'-l" class="row wrap" data-cor="'+f.k+'" data-val="'+esc(val||PALETA[0])+'">'
       + PALETA.map(c => '<span class="dot" data-act="fld-cor" data-c="'+c+'" style="width:26px;height:26px;cursor:pointer;background:'+c+';outline:'+(c===(val||PALETA[0])?'2px solid #fff':'none')+';outline-offset:2px"></span>').join('')+'</div></div>';
-    case 'stars': return '<div class="field"><label>'+esc(f.l)+'</label><div class="stars" data-stars="'+f.k+'" data-val="'+(val||0)+'">'
+    case 'stars': return '<div class="field"><span class="lb" id="'+id+'-l">'+esc(f.l)+'</span><div role="group" aria-labelledby="'+id+'-l" class="stars" data-stars="'+f.k+'" data-val="'+(val||0)+'">'
       + [1,2,3,4,5].map(n => '<span data-act="fld-star" data-v="'+n+'" class="'+(n<=(val||0)?'on':'')+'"><i class="fa-solid fa-star" aria-hidden="true"></i></span>').join('')+'</div></div>';
-    case 'range': inp = '<div class="row"><input type="range" name="'+f.k+'" min="'+(f.min||1)+'" max="'+(f.max||5)+'" value="'+(val||f.min||1)+'" style="flex:1;accent-color:var(--acc)" data-inp="fld-range"><b data-rangeval>'+(val||f.min||1)+'</b></div>'; break;
+    case 'range': inp = '<div class="row"><input type="range"'+ida+' name="'+f.k+'" min="'+(f.min||1)+'" max="'+(f.max||5)+'" value="'+(val||f.min||1)+'" style="flex:1;accent-color:var(--acc)" data-inp="fld-range"><b data-rangeval>'+(val||f.min||1)+'</b></div>'; break;
     case 'seg': { const def0 = f.opts && f.opts[0] && (f.opts[0].v !== undefined ? f.opts[0].v : f.opts[0]); const cur = val !== '' ? val : def0;
-      return '<div class="field'+(f.meia?' meia':'')+'"><label>'+esc(f.l)+(f.req?' *':'')+'</label><div class="seg" data-seg="'+f.k+'" data-val="'+esc(cur)+'">'
+      return '<div class="field'+(f.meia?' meia':'')+'"><span class="lb" id="'+id+'-l">'+esc(f.l)+(f.req?' *':'')+'</span><div role="group" aria-labelledby="'+id+'-l" class="seg" data-seg="'+f.k+'" data-val="'+esc(cur)+'">'
         + (f.opts||[]).map(o => { const ov = o.v !== undefined ? o.v : o, ot = o.t !== undefined ? o.t : o;
             return '<button type="button" class="seg-b'+(String(ov)===String(cur)?' on':'')+'" data-act="fld-seg" data-v="'+esc(ov)+'">'+esc(ot)+'</button>'; }).join('')
         + '</div></div>'; }
   }
-  return '<div class="field'+(f.meia?' meia':'')+'"><label>'+esc(f.l)+(f.req?' *':'')+'</label>'+inp+(f.dica?'<span class="tiny muted">'+esc(f.dica)+'</span>':'')+'</div>';
+  return '<div class="field'+(f.meia?' meia':'')+'"><label for="'+id+'">'+esc(f.l)+(f.req?' *':'')+'</label>'+inp+(f.dica?'<span class="tiny muted" id="'+id+'-d">'+esc(f.dica)+'</span>':'')+'</div>';
 }
 // menu lateral recolhível (desktop) — estado persistido por dispositivo
 function aplicarSidebar() { document.body.classList.toggle('sb-collapsed', !!FLAGS.sidebarColapsada); }
@@ -997,7 +1076,7 @@ function showOnboarding() {
     if (passo === 0) {
       pg.innerHTML = '<div class="inner center">'
         + '<div style="font-size:54px"><i class="fa-solid fa-bolt" aria-hidden="true"></i></div><div class="h1" style="font-size:28px">Life OS</div>'
-        + '<p class="muted">Tarefas, hábitos, tempo, metas, treino, corrida, leitura, escrita e finanças — tudo em um lugar, com Supabase já configurado.</p>'
+        + '<p class="muted">Tarefas, rotinas, tempo, metas, treino, corrida, leitura, escrita e finanças — tudo em um lugar, com Supabase já configurado.</p>'
         + '<div class="col" style="margin-top:22px">'
         + '<button class="btn primary big" data-ob="start">Começar agora</button>'
         + '<span class="tiny muted">Entre com Google quando quiser sincronizar seus dados entre dispositivos.</span></div>'+dots+'</div>';
@@ -1190,7 +1269,7 @@ async function rodarSaude() {
   let html = '';
   if (!CFG.url || !CFG.key) {
     html += linha('err', 'Supabase não inicializado', 'A configuração embutida do app não foi carregada. Recarregue a página limpando o cache do navegador.');
-    html += linha('ok', 'Dados locais', T('tarefas').length + ' tarefas, ' + T('habito_registros').length + ' registros de hábito salvos neste dispositivo.');
+    html += linha('ok', 'Dados locais', T('tarefas').length + ' tarefas, ' + T('habito_registros').length + ' registros de rotina salvos neste dispositivo.');
     out.innerHTML = '<div class="card pad0"><div class="list">'+html+'</div></div>';
     return;
   }
@@ -1274,7 +1353,7 @@ act('sync-tentar', async () => {       // retomar após pausa do backoff
 });
 function reenfileirarMorto(d) {        // devolve um item da quarentena para a fila
   if (d.op === 'up' && d.rows) enqueue('up', d.t, d.rows);
-  else if (d.op === 'del') enqueue('del', d.t, d.id);
+  else if (d.op === 'del') enqueue('del', d.t, d.id, d.se);
 }
 act('dead-descartar', el => { const i = +el.dataset.i; S.deadQueue.splice(i, 1); saveDead(); atualizarSyncUI(); rodarSaude(); toast('Item descartado.', {icone:'<i class="fa-solid fa-trash" aria-hidden="true"></i>'}); });
 act('dead-descartar-todos', () => confirmBox('Descartar todos os ' + S.deadQueue.length + ' registros recusados? Eles serão removidos da fila e não voltarão.', () => {
@@ -1346,6 +1425,9 @@ function prefsFields() {
     {k:'nome', l:'Seu nome (para a saudação)', ph:'ex.: Rafael'},
     {k:'janela_util', t:'num', l:'Janela útil do dia (horas) — barra de capacidade', meia:1, def:8},
     {k:'fechamento_hora', t:'num', l:'Fechamento do dia: a partir de que hora (0–23)', def:19},
+    {k:'fs_dia', t:'sel', l:'Fechamento da semana: dia', meia:1, def:0, opts:DIAS_SEM_FULL.map((t, v) => ({v, t})), dica:'fecha sempre a última semana de domingo a sábado'},
+    {k:'fs_hora', t:'time', l:'Fechamento da semana: a partir das', meia:1},
+    {k:'fs_min', t:'num', l:'Fechamento da semana: duração (min)', def:20},
     {k:'reps_padrao', t:'num', l:'Repetições por série (estimar 1RM)', meia:1, def:10},
     {k:'pomo_foco', t:'num', l:'Pomodoro: foco (min)', meia:1, def:15},
     {k:'pomo_pausa', t:'num', l:'Pomodoro: pausa (min)', meia:1, def:5},
@@ -1354,12 +1436,14 @@ function prefsFields() {
   ];
 }
 function prefsVals() {
-  return { fechamento_hora:getCfg('fechamento_hora',19), nome:getCfg('nome',''), janela_util:getCfg('janela_util',8), reps_padrao:getCfg('reps_padrao',10),
+  const fs = fechamentoSemanaCfg();
+  return { fs_dia:fs.dia, fs_hora:fs.hora, fs_min:fs.min, fechamento_hora:getCfg('fechamento_hora',19), nome:getCfg('nome',''), janela_util:getCfg('janela_util',8), reps_padrao:getCfg('reps_padrao',10),
     pomo_foco:getCfg('pomo_foco',15), pomo_pausa:getCfg('pomo_pausa',5), foco_playlist_url:getCfg('foco_playlist_url',''), editor_serif:getCfg('editor_serif',false) };
 }
 act('cfg-prefs-save', () => {
   const v = lerForm($('#cfg-prefs'), prefsFields()); if (!v) return;
   setCfg('fechamento_hora', Math.min(23, Math.max(0, Math.round(Number(v.fechamento_hora)) || 19))); setCfg('nome', v.nome||''); setCfg('janela_util', v.janela_util||8); setCfg('reps_padrao', v.reps_padrao||10);
+  setCfg('fechamento_semana', { ...fechamentoSemanaCfg(), dia: Number(v.fs_dia) || 0, hora: v.fs_hora || '18:00', min: Math.max(1, Math.round(Number(v.fs_min)) || 20) });
   setCfg('pomo_foco', v.pomo_foco||15); setCfg('pomo_pausa', v.pomo_pausa||5); setCfg('foco_playlist_url', (v.foco_playlist_url||'').trim()); setCfg('editor_serif', !!v.editor_serif);
   toast('Preferências salvas', {icone:'<i class="fa-solid fa-circle-check" aria-hidden="true"></i>'});
 });
@@ -1605,65 +1689,118 @@ function proxDow(dow, aPartir) { // inclui o próprio dia
   for (let i = 0; i < 8; i++) { if (pDate(d).getDay() === dow) return d; d = addDias(d, 1); }
   return d;
 }
-function parseNL(txt) {
+/* ---- >meta ----
+   É comando só quando o ">" abre uma palavra (começo do texto ou depois de espaço) e vem colado a ela:
+   "a > b", "->" e "5>3" continuam sendo texto. Vale o nome inteiro (é o que a sugestão escreve) ou um pedaço
+   sem espaço; pedaço de uma letra ou que começa com número ("TV >50") não é adivinhado. */
+const nlChave = t => norm(t).replace(/\s+/g, ' ').trim();
+const nlPalavras = t => norm(t).split(/[^\p{L}\d]+/u).filter(Boolean);
+function nlAcharMeta(s, escolhas) { // {ini, fim, raw, frag, metas}: 1 meta = achou, várias = ambíguo, nenhuma = não achou
+  const ms = T('metas').filter(metaAtiva); let ambiguo = null, nada = null;
+  for (const m of s.matchAll(/(^|\s)>(?=\S)/g)) {
+    const ini = m.index + m[1].length, resto = s.slice(ini + 1);
+    let r = null;
+    for (const f of [...resto.matchAll(/\S(?=\s|$)/g)].map(x => x.index + 1).slice(0, 40).reverse()) { // nome inteiro, do maior para o menor
+      const txt = resto.slice(0, f), chaves = [nlChave(txt), nlChave(txt.replace(/[.,;:!?]+$/, ''))];
+      const metas = ms.filter(x => chaves.includes(nlChave(x.nome)));
+      if (metas.length) { r = { fim: ini + 1 + f, frag: txt, metas }; break; }
+    }
+    if (!r) {
+      const w = resto.match(/^\p{L}[\p{L}\p{M}\d_-]+/u); if (!w) continue;
+      const ps = nlPalavras(w[0]);
+      r = { fim: ini + 1 + w[0].length, frag: w[0], metas: ms.filter(x => { const ns = nlPalavras(x.nome); return ps.every(a => ns.some(b => b.startsWith(a))); }) };
+    }
+    if (r.metas.length > 1 && escolhas) { const e = r.metas.find(x => x.id === escolhas[nlChave(x.nome)] && nlChave(x.nome) === nlChave(r.frag)); if (e) r.metas = [e]; }
+    r.ini = ini; r.raw = s.slice(ini, r.fim);
+    if (r.metas.length === 1) return r;
+    if (r.metas.length) ambiguo = ambiguo || r; else nada = nada || r;
+  }
+  return ambiguo || nada;
+}
+const dataExiste = iso => { const [a, m, d] = iso.split('-').map(Number); return m >= 1 && m <= 12 && d >= 1 && d <= new Date(a, m, 0).getDate(); };
+/* fração antes de medida ("1/2 kg", "3/4 de xícara") não é data */
+const NL_MEDIDA = /^\s+(?:de\s+)?(?:kg|quilos?|mg|g|gramas?|ml|l|litros?|cm|km|metros?|x[íi]caras?|colher(?:es)?|copos?|d[úu]zias?|horas?)(?![\p{L}\d])/iu;
+/* escolhas: { nome da meta: id } já escolhidos na lista de sugestões (duas metas podem ter o mesmo nome) */
+function parseNL(txt, escolhas) {
   let s = ' ' + String(txt || '') + ' ';
   const toks = [];
-  const eat = (re, fn) => { const m = s.match(re); if (m) { s = s.replace(re, ' '); fn(m); } return !!m; };
-  const out = { titulo:'', vencimento:null, hora:null, recorrencia:null, prioridade:4, projeto_id:null, projetoDesconhecido:null, estimativa_min:null, etiquetas:[], etiquetasNovas:[], links:[], tokens:toks };
+  // fn devolve false quando o trecho não vale (hora 25:00, dia 31/02): ele fica no título e a busca segue
+  const eat = (re, fn) => {
+    for (const m of s.matchAll(new RegExp(re.source, re.flags + 'g'))) if (fn(m) !== false) { s = s.slice(0, m.index) + ' ' + s.slice(m.index + m[0].length); return true; }
+    return false;
+  };
+  const out = { titulo:'', vencimento:null, hora:null, recorrencia:null, prioridade:4, projeto_id:null, projetoDesconhecido:null, estimativa_min:null, etiquetas:[], etiquetasNovas:[], links:[], tokens:toks,
+    meta_id:null, metasPossiveis:null, metaDesconhecida:null, missao:false };
+  const h0 = spHoje();
   // URL → vai para o campo de link da tarefa e some do título (antes de #/@ p/ não comer partes da url)
-  eat(/\bhttps?:\/\/[^\s]+/i, m => { const u = m[0]; out.links.push({ titulo: u, url: u }); toks.push({tipo:'link', label:'🔗 link', raw:u}); });
+  eat(/\bhttps?:\/\/[^\s]+/i, m => { const u = m[0]; out.links.push({ titulo: u, url: u }); toks.push({tipo:'link', label:'link', raw:u}); });
+  // >meta antes do resto: o nome da meta pode ter "amanhã", "p1" ou "#" dentro
+  const mt = nlAcharMeta(s, escolhas);
+  if (mt && mt.metas.length) {
+    s = s.slice(0, mt.ini) + ' ' + s.slice(mt.fim);
+    if (mt.metas.length === 1) { out.meta_id = mt.metas[0].id; toks.push({tipo:'meta', label:mt.metas[0].nome, raw:mt.raw}); }
+    else { out.metasPossiveis = { frag: mt.frag, ids: mt.metas.map(x => x.id) }; toks.push({tipo:'meta', label:mt.frag+': qual das '+mt.metas.length+' metas?', raw:mt.raw}); }
+  }
+  // !missao — a tarefa vira a missão de hoje
+  eat(/\s!miss(?:ã|a\u0303?)o(?![\p{L}\d_])/iu, m => { out.missao = true; toks.push({tipo:'missao', label:'Missão de hoje', raw:m[0].trim()}); });
   // #projeto — só VINCULA a projeto existente (criar projeto é só pelo formulário, com área obrigatória)
-  eat(/#([\p{L}\d_-]+)/u, m => {
+  // # e @ só no início ou depois de espaço: "joao@contas.com" é texto
+  eat(/\s#([\p{L}\d_-]+)/u, m => {
     const nome = m[1];
     const p = T('projetos').find(x => norm(x.nome).startsWith(norm(nome)));
-    if (p) { out.projeto_id = p.id; toks.push({tipo:'proj', label:'# '+(p.icone||'📁')+' '+p.nome, raw:m[0]}); }
-    else { out.projetoDesconhecido = nome; toks.push({tipo:'proj', label:'# '+nome+' — criar?', raw:m[0]}); }
+    if (p) { out.projeto_id = p.id; toks.push({tipo:'proj', label:p.nome, raw:m[0].trim()}); }
+    else { out.projetoDesconhecido = nome; toks.push({tipo:'proj', label:nome+': projeto novo, criar?', raw:m[0].trim()}); }
   });
   // @etiquetas (várias)
   for (let g = 0; g < 5; g++) {
-    if (!eat(/@([\p{L}\d_-]+)/u, m => {
+    if (!eat(/\s@([\p{L}\d_-]+)/u, m => {
       const nome = m[1].toLowerCase();
       const e = T('etiquetas').find(x => norm(x.nome) === norm(nome));
-      if (e) { out.etiquetas.push(e.nome); toks.push({tipo:'tag', label:'@ '+e.nome, raw:m[0]}); }
-      else { out.etiquetasNovas.push(nome); out.etiquetas.push(nome); toks.push({tipo:'tag', label:'@ '+nome+' (nova)', raw:m[0]}); }
+      if (e) { out.etiquetas.push(e.nome); toks.push({tipo:'tag', label:'@ '+e.nome, raw:m[0].trim()}); }
+      else { out.etiquetasNovas.push(nome); out.etiquetas.push(nome); toks.push({tipo:'tag', label:'@ '+nome+' (nova)', raw:m[0].trim()}); }
     })) break;
   }
   // prioridade
   eat(/\bp([1-4])\b/i, m => { out.prioridade = Number(m[1]); toks.push({tipo:'pri', label:'P'+m[1], raw:m[0]}); });
   // duração estimada (QUANTO TEMPO leva): d5, d15, d30, d60, d90… (minutos) — distinto de 9h/14h (QUANDO ocorre)
-  eat(/\bd(\d{1,3})\b/i, m => { out.estimativa_min = Number(m[1]); toks.push({tipo:'dur', label:'⏳ '+fmtMin(Number(m[1])), raw:m[0]}); });
+  eat(/\bd(\d{1,3})\b/i, m => { out.estimativa_min = Number(m[1]); toks.push({tipo:'dur', label:fmtMin(Number(m[1])), raw:m[0]}); });
   // recorrências (antes das datas)
   const dowAlt = '(?:segunda|ter[cç]a|quarta|quinta|sexta|s[áa]bado|domingo)(?:-feira)?';
-  { const r = recParseTexto(s); if (r) { // "toda terça", "dia sim dia não", "último dia útil", "a cada 2 semanas"…
+  { const r = recParseTexto(s); if (r && !(r.rec.dia < 1 || r.rec.dia > 31)) { // "toda terça", "dia sim dia não", "último dia útil", "a cada 2 semanas"…
       const i = s.indexOf(r.raw); if (i >= 0) s = s.slice(0, i) + ' ' + s.slice(i + r.raw.length);
       out.recorrencia = r.rec; toks.push({tipo:'rec', label:'Repete: ' + recLabel(r.rec), raw:r.raw}); } }
-  eat(/\btodo dia (\d{1,2})\b/i, m => { out.recorrencia = {tipo:'mensal', dia:Number(m[1])}; toks.push({tipo:'rec', label:'🔁 todo dia '+m[1], raw:m[0]}); });
-  if (!out.recorrencia) eat(/\ba cada (\d{1,3}) dias?\b/i, m => { out.recorrencia = {tipo:'intervalo', intervalo:Number(m[1])}; toks.push({tipo:'rec', label:'🔁 a cada '+m[1]+' dias', raw:m[0]}); });
-  if (!out.recorrencia) eat(/\b(todo dia|todos os dias|diariamente)\b/i, () => { out.recorrencia = {tipo:'diaria'}; toks.push({tipo:'rec', label:'🔁 todo dia', raw:''}); });
+  eat(/\btodo dia (\d{1,2})\b/i, m => { if (m[1] < 1 || m[1] > 31) return false; out.recorrencia = {tipo:'mensal', dia:Number(m[1])}; toks.push({tipo:'rec', label:'todo dia '+m[1], raw:m[0]}); });
+  if (!out.recorrencia) eat(/\ba cada (\d{1,3}) dias?\b/i, m => { out.recorrencia = {tipo:'intervalo', intervalo:Number(m[1])}; toks.push({tipo:'rec', label:'a cada '+m[1]+' dias', raw:m[0]}); });
+  if (!out.recorrencia) eat(/\b(todo dia|todos os dias|diariamente)\b/i, () => { out.recorrencia = {tipo:'diaria'}; toks.push({tipo:'rec', label:'todo dia', raw:''}); });
   if (!out.recorrencia) eat(new RegExp('\\btodas?\\s+(?:as\\s+)?((?:'+dowAlt+'(?:\\s*(?:,|e)\\s*)?)+)','iu'), m => recSemanal(m));
   if (!out.recorrencia) eat(new RegExp('\\btodos?\\s+(?:os\\s+)?((?:'+dowAlt+'(?:\\s*(?:,|e)\\s*)?)+)','iu'), m => recSemanal(m));
   function recSemanal(m) {
     const dias = [...m[1].matchAll(new RegExp(dowAlt,'giu'))].map(x => DOW_NOMES[norm(x[0]).replace('-feira','')]).filter(d => d !== undefined);
-    if (dias.length) { out.recorrencia = {tipo:'semanal', dias:[...new Set(dias)].sort()}; toks.push({tipo:'rec', label:'🔁 '+dias.map(d => DIAS_SEM[d]).join(', '), raw:m[0]}); }
+    if (dias.length) { out.recorrencia = {tipo:'semanal', dias:[...new Set(dias)].sort()}; toks.push({tipo:'rec', label:dias.map(d => DIAS_SEM[d]).join(', '), raw:m[0]}); }
   }
-  if (!out.recorrencia) eat(/\b(todo m[eê]s|mensalmente)\b/i, () => { out.recorrencia = {tipo:'mensal'}; toks.push({tipo:'rec', label:'🔁 todo mês', raw:''}); });
-  if (!out.recorrencia) eat(/\b(toda semana|semanalmente)\b/i, () => { out.recorrencia = {tipo:'semanal'}; toks.push({tipo:'rec', label:'🔁 toda semana', raw:''}); });
+  if (!out.recorrencia) eat(/\b(todo m[eê]s|mensalmente)\b/i, () => { out.recorrencia = {tipo:'mensal'}; toks.push({tipo:'rec', label:'todo mês', raw:''}); });
+  if (!out.recorrencia) eat(/\b(toda semana|semanalmente)\b/i, () => { out.recorrencia = {tipo:'semanal'}; toks.push({tipo:'rec', label:'toda semana', raw:''}); });
   // datas
-  const setData = (iso, label, raw) => { out.vencimento = iso; toks.push({tipo:'data', label:'📅 '+label, raw}); };
-  eat(/\bdepois de amanh[ãa]\b/i, m => setData(addDias(hoje(),2), 'depois de amanhã', m[0])) ||
-  eat(/\bamanh[ãa]\b/i, m => setData(addDias(hoje(),1), 'amanhã', m[0])) ||
-  eat(/\bhoje\b/i, m => setData(hoje(), 'hoje', m[0])) ||
-  eat(/\bpr[óo]xima semana\b/i, m => setData(addDias(inicioSemana(hoje()),8), 'próx. semana', m[0])) ||
-  eat(/\bem (\d{1,3}) dias?\b/i, m => setData(addDias(hoje(), Number(m[1])), 'em '+m[1]+' dias', m[0])) ||
-  eat(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/, m => {
-    let y = m[3] ? (m[3].length === 2 ? 2000+Number(m[3]) : Number(m[3])) : new Date().getFullYear();
-    let iso = y + '-' + pad2(m[2]) + '-' + pad2(m[1]);
-    if (!m[3] && iso < hoje()) iso = (y+1) + iso.slice(4);
-    setData(iso, fmtDataCurta(iso) + (m[3]?'/'+y:''), m[0]);
+  const setData = (iso, label, raw) => { out.vencimento = iso; toks.push({tipo:'data', label, raw}); };
+  // (?![\p{L}\d]) e não \b: para o JS o "ã" não é letra, e "amanhã" com til nunca era reconhecido
+  eat(/\bdepois de amanh[ãa](?![\p{L}\d])/iu, m => setData(addDias(h0,2), 'depois de amanhã', m[0])) ||
+  eat(/\bamanh[ãa](?![\p{L}\d])/iu, m => setData(addDias(h0,1), 'amanhã', m[0])) ||
+  eat(/\bhoje\b/i, m => setData(h0, 'hoje', m[0])) ||
+  eat(/\bpr[óo]xima semana\b/i, m => setData(addDias(inicioSemana(h0),8), 'próx. semana', m[0])) ||
+  eat(/\bem (\d{1,3}) dias?\b/i, m => setData(addDias(h0, Number(m[1])), 'em '+m[1]+' dias', m[0])) ||
+  eat(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{4}|\d{2}))?\b(?!\/\d)/, m => {
+    if (s[m.index - 1] === '/') return false; // pedaço de algo maior, como 2026/12/10
+    if (!m[3] && /^[123]\/[234]$/.test(m[0]) && Number(m[1]) < Number(m[2]) && NL_MEDIDA.test(s.slice(m.index + m[0].length))) return false; // "1/2 kg"
+    let y = m[3] ? (m[3].length === 2 ? 2000+Number(m[3]) : Number(m[3])) : anoDe(h0);
+    const iso = a => a + '-' + pad2(m[2]) + '-' + pad2(m[1]);
+    if (!m[3] && iso(y) < h0) y++;
+    if (!dataExiste(iso(y))) return false;
+    setData(iso(y), fmtDataCurta(iso(y)) + (m[3]?'/'+y:''), m[0]);
   }) ||
-  eat(/\bdia (\d{1,2})\b/i, m => {
-    const dia = Number(m[1]); const d = new Date(); let iso = d.getFullYear()+'-'+pad2(d.getMonth()+1)+'-'+pad2(dia);
-    if (iso < hoje()) { const d2 = new Date(d.getFullYear(), d.getMonth()+1, dia); iso = dISO(d2); }
+  eat(/\bdia (\d{1,2})\b(?![\/:]\d)/i, m => {
+    const dia = Number(m[1]), d = pDate(h0); if (dia < 1 || dia > 31) return false;
+    let iso, i = 0; // o próximo mês que tem esse dia: "dia 31" em fevereiro é 31 de março
+    do { const p = new Date(d.getFullYear(), d.getMonth() + i++, 1); iso = p.getFullYear()+'-'+pad2(p.getMonth()+1)+'-'+pad2(dia); } while (iso < h0 || !dataExiste(iso));
     setData(iso, 'dia '+dia, m[0]);
   }) ||
   eat(new RegExp('\\b(?:pr[óo]xima\\s+)?('+dowAlt+')\\b','iu'), m => {
@@ -1671,18 +1808,22 @@ function parseNL(txt) {
     if (dow !== undefined) setData(proxDow(dow), DIAS_SEM_FULL[dow], m[0]);
   });
   // hora
-  const setHora = (h, mi, raw) => { h = Number(h); mi = Number(mi||0);
-    if (h >= 0 && h <= 23 && mi <= 59) { out.hora = pad2(h)+':'+pad2(mi); toks.push({tipo:'hora', label:' '+pad2(h)+':'+pad2(mi), raw}); } };
-  eat(/\b(\d{1,2}):(\d{2})\b/, m => setHora(m[1], m[2], m[0])) ||
-  eat(/\b(\d{1,2})h(\d{2})?\b/i, m => setHora(m[1], m[2], m[0])) ||
-  eat(/\b[àa]s (\d{1,2})\b/i, m => setHora(m[1], 0, m[0]));
+  const setHora = m => { const h = Number(m[2]), mi = Number(m[3] || m[4] || 0); if (h > 23 || mi > 59 || s[m.index - 1] === ':') return false;
+    const inteiro = m[0].trim(), raw = String(txt).includes(inteiro) ? inteiro : inteiro.replace(/^[àa]s\s+/i, '');
+    out.hora = pad2(h)+':'+pad2(mi); toks.push({tipo:'hora', label:out.hora, raw}); };
+  // o "às" sai só quando é o da hora lida; sem "h" nem ":", a hora só vale com "às" acentuado ("Levar as 3 caixas" é texto)
+  eat(/(\s[àa]s\s+|\b)(\d{1,2})(?::(\d{2})|h(\d{2})?)\b(?!:\d)/i, setHora) ||
+  eat(/(\sàs\s+)(\d{1,2})\b(?![:\/.,]\d)/i, setHora);
   // completa recorrência sem data explícita: primeira ocorrência = hoje, se hoje já bate com a regra
   if (out.recorrencia) {
     const r = out.recorrencia;
-    if (r.tipo === 'semanal' && !(r.dias && r.dias.length)) r.dias = [pDate(out.vencimento || hoje()).getDay()];
-    if (r.tipo === 'mensal' && !r.dia && !r.semana) r.dia = pDate(out.vencimento || hoje()).getDate();
-    if (!out.vencimento) out.vencimento = recPrimeira(r, hoje());
+    if (r.tipo === 'semanal' && !(r.dias && r.dias.length)) r.dias = [pDate(out.vencimento || h0).getDay()];
+    if (r.tipo === 'mensal' && !r.dia && !r.semana) r.dia = pDate(out.vencimento || h0).getDate();
+    if (!out.vencimento) out.vencimento = recPrimeira(r, h0);
   }
+  if (out.missao && out.vencimento && out.vencimento !== h0) toks.find(t => t.tipo === 'missao').label = 'Missão: vale só para hoje';
+  // meta não encontrada: o texto fica no título (se outra regra não o leu, como em ">hoje")
+  if (mt && !mt.metas.length && s.includes(mt.raw)) { out.metaDesconhecida = mt.frag; toks.push({tipo:'meta', label:mt.frag+': meta não encontrada', raw:mt.raw}); }
   out.titulo = s.replace(/\s+/g,' ').trim();
   return out;
 }
@@ -1698,7 +1839,7 @@ const proximaData = (rec, apos) => recProxima(rec, apos || hoje());
 function quickAddHTML(ctx) {
   const c = ctx || {};
   return '<div class="qa-box" data-ctx="'+esc(JSON.stringify(c))+'"><form data-sub="qa-sub"><div class="qa-inwrap">'
-    + '<input class="input qa-inp" data-inp="qa-parse" autocomplete="off" placeholder="'+esc(c.ph || '+ ex.: Pagar internet amanhã 9h d30 #casa @contas p2')+'">'
+    + '<input class="input qa-inp" data-inp="qa-parse" autocomplete="off" placeholder="'+esc(c.ph || '+ ex.: Pagar internet hoje 9h d30 #casa @contas >meta !missao')+'">'
     + '<div class="qa-ac" hidden></div></div>'
     + '</form><div class="qa-tokens"></div></div>';
 }
@@ -1709,10 +1850,11 @@ const qaCtx = box => { try { return JSON.parse((box && box.dataset.ctx) || '{}')
 function qaAtiva() { const m = $$('#overlays .qa-box'); return m.length ? m[m.length-1] : $('.qa-box'); }
 act('qa-parse', el => {
   const box = qaBox(el); if (!box) return;
-  const p = parseNL(el.value);
-  const cls = {data:'dt', hora:'hr', dur:'dur', rec:'rec', proj:'proj', tag:'tag', pri:'pri', link:'tag'};
+  const p = parseNL(el.value, box._metasEsc);
+  const cls = {data:'dt', hora:'hr', dur:'dur', rec:'rec', proj:'proj', tag:'tag', pri:'pri', link:'tag', meta:'meta', missao:'meta'};
+  const ico = {data:'calendar', hora:'clock', dur:'hourglass-half', rec:'repeat', proj:'folder', tag:'tag', pri:'flag', link:'link', meta:'bullseye', missao:'crosshairs'};
   box.querySelector('.qa-tokens').innerHTML = p.tokens.map(t =>
-    '<span class="tok '+(cls[t.tipo]||'')+'">'+esc(t.label)+(t.raw?'<button type="button" data-act="qa-tok-rm" data-raw="'+esc(t.raw)+'"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>':'')+'</span>').join('');
+    '<span class="tok '+(cls[t.tipo]||'')+'"><i class="fa-solid fa-'+(ico[t.tipo]||'circle')+'" aria-hidden="true"></i> <span>'+esc(t.label)+'</span>'+(t.raw?'<button type="button" data-act="qa-tok-rm" data-raw="'+esc(t.raw)+'" aria-label="Remover '+esc(t.label)+'"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>':'')+'</span>').join('');
   acAtualizar(el);
 });
 act('qa-tok-rm', el => { const inp = qaInp(qaBox(el)); if (!inp) return;
@@ -1720,22 +1862,72 @@ act('qa-tok-rm', el => { const inp = qaInp(qaBox(el)); if (!inp) return;
 act('qa-sub', el => {
   const box = qaBox(el) || qaAtiva(); const inp = qaInp(box);
   if (!inp) return;
-  const p = parseNL(inp.value);
-  if (!p.titulo) { toast('Escreva o título da tarefa.', {icone:'<i class="fa-solid fa-pen-nib" aria-hidden="true"></i>'}); return; }
-  acFechar();
-  const ctx = qaCtx(box);
-  const concluir = () => { criarTarefaParseada(p, ctx); window._qaRefoco = true; render(); };
-  if (p.projetoDesconhecido) ofereceCriarProjeto(p, concluir); else concluir();
+  qaEnviar(box, inp, () => { window._qaRefoco = true; render();
+    if (inp.isConnected && inp.closest('#overlays')) { inp.value = ''; Actions['qa-parse'](inp); inp.focus(); } }); // no modal o texto ficava, e um segundo Enter duplicava
 });
 
-/* ---- Autocomplete de # (projetos) e @ (etiquetas) — Tab/Enter completa, ↑/↓ navega ---- */
+/* Do texto à tarefa: resolve o que falta (projeto novo, meta ambígua, missão), cria e chama `depois`.
+   Só desistir da meta ambígua ou do projeto novo volta ao campo; as perguntas da missão nunca impedem a criação. */
+function qaEnviar(box, inp, depois) {
+  const p = parseNL(inp.value, box._metasEsc), ctx = qaCtx(box);
+  if (!p.titulo) { toast('Escreva o título da tarefa.', {icone:'<i class="fa-solid fa-pen-nib" aria-hidden="true"></i>'}); return; }
+  acFechar();
+  const criar = () => { criarTarefaParseada(p, ctx); depois(); if (p.irParaMetas) { closeModal(true); nav('metas'); } };
+  const missao = () => qaResolverMissao(p, ctx, criar);
+  const projeto = () => { if (p.projetoDesconhecido) ofereceCriarProjeto(p, missao); else missao(); };
+  if (p.projetoDesconhecido || p.metasPossiveis || p.missao) inp.blur(); // um segundo Enter com a pergunta aberta enviaria de novo
+  if (!p.metasPossiveis) { projeto(); return; }
+  qaPergunta('Qual meta?', '<p class="muted">“' + esc(p.metasPossiveis.frag) + '” serve para mais de uma meta ativa.</p>' + qaMetasHTML(p.metasPossiveis.ids.map(id => byId('metas', id))),
+    [['', 'Voltar'], ['sem', 'Criar sem meta']], v => {
+      if (!v) { if (inp.isConnected) inp.focus(); return; }
+      if (v !== 'sem') p.meta_id = v;
+      projeto();
+    });
+}
+/* modal com botões [valor, texto]; responde uma vez só, e fechar de qualquer jeito vale '' */
+function qaPergunta(titulo, corpo, botoes, responder) {
+  let feito = false; const fim = v => { if (!feito) { feito = true; responder(v); } };
+  modal('<div class="bx-h"><div class="h2">' + titulo + '</div></div><div class="qa-perg">' + corpo + '</div><div class="bx-foot qa-perg-pe">'
+    + botoes.map(([v, l], i) => '<button type="button" class="btn' + (i ? (i === botoes.length - 1 && v !== 'sem' ? ' primary' : '') : ' ghost') + '" data-qa="' + v + '">' + l + '</button>').join('') + '</div>',
+    { onClose: () => fim(''), onMount: ov => ov.addEventListener('click', e => { const b = e.target.closest('[data-qa]'); if (!b || feito) return;
+      feito = true; closeModal(); responder(b.dataset.qa); }) });
+}
+/* a área e o ano separam metas de mesmo nome */
+const metaDetalhe = m => [(areaDe(m.area_id) || {}).nome, MetasCalc.anoDaMeta(m)].filter(Boolean).join(' · ');
+const qaMetasHTML = ms => '<div class="qa-metas">' + ms.map(m => '<button type="button" class="btn" data-qa="' + esc(m.id) + '"><i class="fa-solid fa-bullseye" aria-hidden="true"></i><span>' + esc(m.nome) + '<small>' + esc(metaDetalhe(m)) + '</small></span></button>').join('') + '</div>';
+const qaMetaDe = (p, ctx) => byId('metas', MetasCalc.metaIdDe({ meta_id: p.meta_id || ctx.meta_id || null, projeto_id: p.projeto_id || ctx.projeto_id || null }, projetoPorId)) || null;
+/* !missao: confere data, meta-chave e missão que já existe. Fecha com p.missao = true só se puder virar missão. */
+function qaResolverMissao(p, ctx, criar) {
+  if (!p.missao) { criar(); return; }
+  const h = spHoje(), chave = metasChaveAgora(), sem = aviso => { p.missao = false; p.avisoMissao = aviso; criar(); };
+  if (!p.vencimento) p.vencimento = ctx.def_venc || h; // missão sem data é para hoje
+  if (p.vencimento !== h) { sem('A missão vale só para hoje: esta tarefa é para ' + relData(p.vencimento) + ' e não virou missão.'); return; }
+  if (!chave.length) {
+    qaPergunta('Sem meta-chave', '<p class="muted">A missão vem de uma meta-chave, e este trimestre ainda não tem nenhuma. A tarefa será criada sem virar missão.</p>',
+      [['', 'Criar e ficar aqui'], ['metas', 'Criar e ir para Metas']], v => { p.irParaMetas = v === 'metas'; sem('Sem meta-chave no trimestre, ela não virou missão.'); });
+    return;
+  }
+  const meta = () => {
+    const m = qaMetaDe(p, ctx); if (m && chave.some(x => x.id === m.id)) { criar(); return; }
+    qaPergunta('Qual meta-chave?', '<p class="muted">A missão precisa de uma meta-chave. ' + (m ? 'Esta tarefa está na meta <b>' + esc(m.nome) + '</b>, que não é meta-chave; escolher outra troca a meta da tarefa.' : 'Escolha a desta tarefa.') + '</p>' + qaMetasHTML(chave),
+      [['', 'Criar sem missão']], v => { if (v) { p.meta_id = v; criar(); } else sem('Ela não virou missão.'); });
+  };
+  const at = Missao.hoje();
+  if (!at || (!at.item && !at.resultado)) { meta(); return; }
+  const nome = at.item ? (at.tipo === 'tarefa' ? at.item.titulo : at.item.nome) : 'um item que não está mais na lista';
+  qaPergunta('Trocar a missão de hoje?', '<p class="muted">A missão de hoje já é <b>' + esc(nome) + '</b>. A nova seria <b>' + esc(p.titulo) + '</b>.' + (at.resultado ? ' A atual já tem resposta, e trocar apaga esse registro.' : '') + (Missao.voltaAoTrocar() ? ' Trocando, a atual ' + Missao.voltaAoTrocar() + ', como era antes de virar missão.' : '') + '</p>',
+    [['', 'Manter a atual'], ...(Missao.voltaAoTrocar() ? [['fica', 'Trocar e deixar as duas para hoje']] : []), ['trocar', 'Trocar a missão']], v => { p.missaoFica = v === 'fica'; if (v) meta(); else sem('A missão de hoje continua a mesma.'); });
+}
+
+/* ---- Autocomplete de # (projetos), @ (etiquetas) e > (metas ativas) — Tab/Enter completa, ↑/↓ navega ---- */
 function acAtualizar(inp) {
   const box = qaBox(inp); const ac = box && box.querySelector('.qa-ac'); if (!ac) return;
   const pos = inp.selectionStart != null ? inp.selectionStart : inp.value.length;
-  const m = inp.value.slice(0, pos).match(/([#@])([\p{L}\d_-]*)$/u);
+  const antes = inp.value.slice(0, pos), t = antes.match(/(?:^|\s)([#@][\p{L}\d_-]*)$/u), m = t ? [t[1], t[1][0], t[1].slice(1)] : acFragMeta(antes);
   if (!m) { acFechar(); return; }
   const tipo = m[1], frag = m[2];
   let itens;
+  if (tipo === '>') itens = m.itens; else
   if (tipo === '#') itens = ordenar(T('projetos').filter(p => p.status !== 'arquivado' && norm(p.nome).includes(norm(frag))), p => p.nome)
     .slice(0, 6).map(p => ({ valor: p.nome, html: projIconeHTML(p) + ' ' + esc(p.nome) + ' <span class="muted tiny">' + esc((areaDe(p.area_id) || {}).nome || '') + '</span>' }));
   else itens = ordenar(T('etiquetas').filter(e => norm(e.nome).includes(norm(frag))), e => e.nome)
@@ -1743,6 +1935,16 @@ function acAtualizar(inp) {
   if (!itens.length) { acFechar(); return; }
   window._ac = { aberto: true, box, tipo, start: pos - m[0].length, len: m[0].length, itens, idx: 0 };
   acRender();
+}
+/* ">" e o que veio depois até o cursor. Aceita espaço enquanto o texto ainda couber no nome de alguma meta. */
+function acFragMeta(antes) {
+  const m = antes.match(/(?:^|\s)(>(?!\s)([^>]*))$/); if (!m) return null;
+  const f = norm(m[2]).replace(/\s+/g, ' '), num = /^\d/.test(f);
+  const ms = T('metas').filter(metaAtiva);
+  if (/\s$/.test(f) && ms.some(x => nlChave(x.nome) === f.trim())) return null; // nome já completo
+  const itens = ordenar(ms.filter(x => { const n = nlChave(x.nome); return num ? n.startsWith(f) : n.includes(f); }), x => nlChave(x.nome))
+    .slice(0, 6).map(x => ({ valor: x.nome.replace(/\s+/g, ' ').trim(), id: x.id, html: '<i class="fa-solid fa-bullseye" aria-hidden="true"></i> <span class="qa-ac-n">' + esc(x.nome) + '</span> <span class="muted tiny">' + esc(metaDetalhe(x)) + '</span>' }));
+  return Object.assign([m[1], '>', m[2]], { itens });
 }
 function acRender() {
   const st = window._ac; if (!st || !st.aberto) return;
@@ -1760,6 +1962,7 @@ function acFechar() {
 function acCompletar(inp, i) {
   const st = window._ac; if (!st || !st.aberto) return false;
   const it = st.itens[i == null ? st.idx : i]; if (!it) return false;
+  if (it.id) st.box._metasEsc = { ...st.box._metasEsc, [nlChave(it.valor)]: it.id };
   const v = inp.value;
   inp.value = v.slice(0, st.start) + st.tipo + it.valor + ' ' + v.slice(st.start + st.len);
   const caret = st.start + st.tipo.length + it.valor.length + 1;
@@ -1800,18 +2003,26 @@ function criarTarefaParseada(p, ctx) {
   // Etapa E: com o dia já planejado, a tarefa entra no bloco ATIVO agora (que inclua o projeto),
   // senão no PRÓXIMO bloco a começar. ctx.bloco_id força (ex.: criada dentro de um bloco).
   const bloco_id = ctx.bloco_id !== undefined ? ctx.bloco_id : blocoParaTarefaNova({ projeto_id });
+  const meta_id = p.meta_id || ctx.meta_id || null, metaEsc = byId('metas', p.meta_id);
   const t = dbUpsert('tarefas', {
     titulo: p.titulo, descricao: null,
-    area_id: proj ? proj.area_id : (ctx.area_id || null), // área herdada do projeto escolhido
+    area_id: proj ? proj.area_id : (ctx.area_id || (metaEsc && metaEsc.area_id) || null), // do projeto escolhido; sem ele, da tela ou da meta
     projeto_id, secao_id: p.projeto_id ? null : (ctx.secao_id || null),
     vencimento: p.vencimento || ctx.def_venc || null,
     hora: p.hora, prioridade: p.prioridade,
     estimativa_min: (p.estimativa_min != null ? p.estimativa_min : 5), // toda tarefa tem duração; padrão 5min
     recorrencia: p.recorrencia, subtarefas: [], etiquetas: p.etiquetas,
     comentarios: [], links: p.links || [], ordem: Date.now() % 100000, origem: ctx.origem || null,
-    abandonada: false, concluida: false, concluida_em: null, bloco_id: bloco_id || null
+    abandonada: false, concluida: false, concluida_em: null, bloco_id: bloco_id || null,
+    // só grava a meta quando ela não vem do projeto: a do projeto é lida, nunca copiada
+    meta_id: meta_id && MetasCalc.metaIdDe({ projeto_id }, projetoPorId) !== meta_id ? meta_id : null
   });
-  toast('Tarefa criada', {icone:'<i class="fa-solid fa-circle-check" aria-hidden="true"></i>', undo: () => { dbDelete('tarefas', t.id); render(); }});
+  const volta = p.missao ? Missao.definir('tarefa', t.id, {fica: p.missaoFica}) : null; // null: a meta deixou de ser meta-chave no meio do caminho
+  const avisos = [p.metaDesconhecida ? 'Nenhuma meta ativa com “' + esc(p.metaDesconhecida) + '”: ficou sem essa ligação, e o texto continua no título.' : '',
+    p.missao && !volta ? 'Ela não virou missão: a meta não é meta-chave deste trimestre.' : p.avisoMissao || ''].filter(Boolean);
+  toast((volta ? 'Tarefa criada como missão de hoje' : 'Tarefa criada') + (avisos.length ? '. ' + avisos.join(' ') : ''), {
+    icone: '<i class="fa-solid fa-' + (volta ? 'crosshairs' : 'circle-check') + '" aria-hidden="true"></i>', ms: avisos.length ? 8000 : undefined,
+    undo: () => { if (volta && Missao.ehMissao(t)) volta(); dbDelete('tarefas', t.id); render(); }});
   return t;
 }
 
@@ -1835,7 +2046,7 @@ function taskItemHTML(t, o={}) {
     vencHTML(t),
     t.recorrencia ? '<span class="acc"><i class="fa-solid fa-repeat" aria-hidden="true"></i> '+esc(recLabel(t.recorrencia))+'</span>' : '',
     (!o.semProjeto && proj) ? '<span>'+projLabelHTML(proj)+'</span>' : '',
-    (t.etiquetas||[]).map(e => '<span class="tag" style="background:'+etiquetaCor(e)+'22;color:'+etiquetaCor(e)+'">@'+esc(e)+'</span>').join(''),
+    (t.etiquetas||[]).filter(e => e !== ETQ_MANUTENCAO).map(e => '<span class="tag" style="background:'+etiquetaCor(e)+'22;color:'+etiquetaCor(e)+'">@'+esc(e)+'</span>').join(''),
     (t.subtarefas||[]).length ? '<span><i class="fa-solid fa-square-check" aria-hidden="true"></i> '+(t.subtarefas.filter(s=>s.feito).length)+'/'+t.subtarefas.length+'</span>' : '',
     (t.comentarios||[]).length ? '<span><i class="fa-solid fa-comment" aria-hidden="true"></i> '+t.comentarios.length+'</span>' : '',
     (t.links||[]).length ? '<span><i class="fa-solid fa-link" aria-hidden="true"></i> '+t.links.length+'</span>' : '',
@@ -1861,33 +2072,64 @@ act('task-toggle', el => {
     el.classList.add('ck','pop');
     setTimeout(() => concluirTarefa(t.id), 200);
   } else {
-    dbPatch('tarefas', t.id, {concluida:false, concluida_em:null});
+    reabrirTarefa(t.id, true);
     render();
   }
 });
+/* A concluída guarda em recorrencia.proxima_id a ocorrência que ela criou: reabrir sabe o que tirar da lista,
+   e concluir de novo não cria uma segunda. */
 function concluirTarefa(id) {
   const t = byId('tarefas', id); if (!t || t.concluida) return;
-  dbPatch('tarefas', id, {concluida:true, concluida_em: nowISO()});
-  let prox = null;
-  if (t.recorrencia) {
-    const venc = proximaData(t.recorrencia, recBase(t.recorrencia, t.vencimento, hoje()));
-    if (venc) prox = dbUpsert('tarefas', {...t, id: undefined, criado_em: undefined,
-      concluida:false, concluida_em:null, vencimento: venc,
-      subtarefas: (t.subtarefas||[]).map(s => ({...s, feito:false}))});
-  }
+  const abandonada = !!t.abandonada, recAntes = t.recorrencia || null;
+  let prox = t.recorrencia && byId('tarefas', t.recorrencia.proxima_id) || null; // ficou na lista ao reabrir: é ela
+  const venc = t.recorrencia && !prox ? proximaData(t.recorrencia, recBase(t.recorrencia, t.vencimento, hoje())) : null, idProx = venc ? uid() : null;
+  dbPatch('tarefas', id, {concluida:true, concluida_em: nowISO(), abandonada:false,
+    ...(venc ? {recorrencia: {...t.recorrencia, proxima_id: idProx, proxima_data: venc}} : {})});
+  if (venc) prox = dbUpsert('tarefas', {...t, id: idProx, criado_em: undefined, recorrencia: recRegra(recAntes),
+    concluida:false, concluida_em:null, vencimento: venc,
+    subtarefas: (t.subtarefas||[]).map(s => ({...s, feito:false}))});
   if (window.aoConcluirTarefa) aoConcluirTarefa(t);
   pomoRegistrarConclusao(t);
   toast(prox ? 'Feita! Próxima: '+fmtData(prox.vencimento)+'' : (t.recorrencia ? 'Feita! Fim da série.' : 'Tarefa concluída'), {
     icone:'<i class="fa-solid fa-champagne-glasses" aria-hidden="true"></i>',
-    undo: () => { dbPatch('tarefas', id, {concluida:false, concluida_em:null}); if (prox) dbDelete('tarefas', prox.id); render(); }
+    desfaz: venc ? 'Desfazer reabre a tarefa e tira a próxima da lista.' : '',
+    undo: () => { reabrirTarefa(id); if (abandonada) dbPatch('tarefas', id, {abandonada:true}); render(); }
   });
   if (window.checkConquistas) checkConquistas('tarefa');
   render();
 }
+/* A próxima ocorrência ainda é a cópia que a conclusão criou? Nada editado, comentado, planejado nem escolhido como missão. */
+/* As duas linhas dizem o mesmo? Compara todas as colunas, menos as que não dizem se alguém mexeu. */
+function mesmaTarefa(a, b, menos = []) {
+  const chato = v => v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length) ? null
+    : Array.isArray(v) ? v.map(chato) : typeof v === 'object' ? Object.keys(v).sort().map(k => [k, chato(v[k])]) : v; // o jsonb volta do banco com as chaves em outra ordem
+  const val = (r, c) => c === 'hora' ? fmtHora(r[c]) || null : c === 'formato' ? r[c] || 'bloco' : c === 'concluida' || c === 'abandonada' ? !!r[c] : c === 'concluida_em' ? !!r[c] : chato(r[c]);
+  return COLS.tarefas.every(c => c === 'criado_em' || menos.includes(c) || JSON.stringify(val(a, c)) === JSON.stringify(val(b, c)));
+}
+/* A próxima ainda é a que a conclusão gerou? Na dúvida, não: ela fica. */
+function proximaIntocada(t, prox) {
+  return mesmaTarefa({ ...t, vencimento: t.recorrencia.proxima_data, recorrencia: recRegra(t.recorrencia), concluida: false, abandonada: false, concluida_em: null,
+      subtarefas: (t.subtarefas||[]).map(s => ({...s, feito:false})) }, prox, ['id'])
+    // plano do dia, focos (revisões e rascunhos), missão, blocos: qualquer lugar que cite a próxima
+    && !Object.keys(TABLES).some(tb => T(tb).some(r => r !== t && r !== prox && JSON.stringify(r).includes(prox.id))) && !JSON.stringify(FLAGS.rascunhos || {}).includes(prox.id);
+}
+function reabrirTarefa(id, avisar) {
+  const t = byId('tarefas', id); if (!t || !t.concluida) return;
+  const r = t.recorrencia, prox = r && r.proxima_id ? byId('tarefas', r.proxima_id) : null, sai = !!prox && proximaIntocada(t, prox);
+  const { proxima_id, proxima_data, ...regra } = r || {}, volta = { concluida: t.concluida, concluida_em: t.concluida_em, recorrencia: r || null }, copia = prox && { ...prox };
+  dbPatch('tarefas', id, {concluida:false, concluida_em:null, ...(proxima_id && (sai || !prox) ? {recorrencia: regra} : {})});
+  if (sai) dbDelete('tarefas', prox.id, { linha: copia, de: id, data: proxima_data });
+  if (prox && (avisar || !sai)) toast(sai ? 'Tarefa reaberta. A próxima, de '+fmtData(proxima_data)+', saiu da lista.'
+    : 'Tarefa reaberta. A próxima'+(prox.vencimento ? ', de '+fmtData(prox.vencimento)+',' : '')+' já foi mexida e continua na lista.', {icone:'<i class="fa-solid fa-rotate-left" aria-hidden="true"></i>', ms:8000,
+    desfaz: sai ? 'Desfazer conclui a tarefa de novo e devolve a próxima.' : 'Desfazer conclui a tarefa de novo.',
+    undo: () => { if (byId('tarefas', id)) dbPatch('tarefas', id, volta); if (sai && !byId('tarefas', copia.id)) dbUpsert('tarefas', copia); render(); } });
+}
 
 /* ---- rollover consciente (regras 13 / 3.2) ---- */
 act('rollover-menu', el => abrirRollover(el.dataset.id));
-function abrirRollover(id, aoDecidir) {
+/* aoDecidir(acao, antes); o.backlog (fechamento da semana): no lugar da caixa de entrada, que apaga o projeto,
+   tira a data e passa a P4 (é o que a vista Backlog mostra), e quem chamou mostra o desfazer */
+function abrirRollover(id, aoDecidir, o={}) {
   const t = byId('tarefas', id); if (!t) return;
   modal('<div class="bx-h"><div class="h2">Tarefa vencida</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + '<p style="margin:0 0 4px;font-weight:700">'+esc(t.titulo)+'</p>'
@@ -1895,19 +2137,23 @@ function abrirRollover(id, aoDecidir) {
     + '<div class="col">'
     + '<button class="btn big" data-rv="hoje"><i class="fa-solid fa-sun" aria-hidden="true"></i> Fazer hoje</button>'
     + '<div class="row"><input type="date" class="input" id="rv-data" value="'+addDias(hoje(),1)+'" style="flex:1"><button class="btn" data-rv="reagendar"><i class="fa-solid fa-calendar" aria-hidden="true"></i> Reagendar</button></div>'
-    + '<button class="btn big" data-rv="inbox"><i class="fa-solid fa-inbox" aria-hidden="true"></i> Caixa de entrada (sem data)</button>'
+    + (o.backlog ? '<button class="btn big" data-rv="backlog"><i class="fa-solid fa-layer-group" aria-hidden="true"></i> Backlog (sem data, prioridade P4)</button>'
+      : '<button class="btn big" data-rv="inbox"><i class="fa-solid fa-inbox" aria-hidden="true"></i> Caixa de entrada (sem data)</button>')
     + '<button class="btn big" data-rv="abandonar"><i class="fa-solid fa-dove" aria-hidden="true"></i> Abandonar (sai da lista, fica no histórico)</button>'
+    + (o.backlog && t.recorrencia ? '<p class="muted small" style="margin:0">Esta tarefa se repete: abandonar encerra a série.</p>' : '')
     + '</div>',
     { onMount: ov => ov.addEventListener('click', e => {
         const b = e.target.closest('[data-rv]'); if (!b) return;
-        const acao = b.dataset.rv;
-        if (acao === 'hoje') dbPatch('tarefas', id, {vencimento: hoje()});
+        const acao = b.dataset.rv, antes = {vencimento: t.vencimento || null, abandonada: !!t.abandonada, ...(acao === 'backlog' ? {prioridade: t.prioridade || 4} : {})};
+        if (o.backlog && acao === 'reagendar' && (ov.querySelector('#rv-data').value || spHoje()) < spHoje()) { toast('Escolha hoje ou uma data depois de hoje.'); return; }
+        if (acao === 'backlog') dbPatch('tarefas', id, {vencimento: null, prioridade: 4});
+        if (acao === 'hoje') dbPatch('tarefas', id, {vencimento: spHoje()});
         if (acao === 'reagendar') dbPatch('tarefas', id, {vencimento: ov.querySelector('#rv-data').value || addDias(hoje(),1)});
         if (acao === 'inbox') dbPatch('tarefas', id, {vencimento:null, projeto_id:null, secao_id:null});
         if (acao === 'abandonar') { dbPatch('tarefas', id, {abandonada:true});
-          toast('Abandonar também é decidir.', {undo: () => { dbPatch('tarefas', id, {abandonada:false}); render(); }}); }
+          if (!o.backlog) toast('Abandonar também é decidir.', {undo: () => { dbPatch('tarefas', id, {abandonada:false}); render(); }}); }
         closeModal();
-        if (aoDecidir) aoDecidir(); else render();
+        if (aoDecidir) aoDecidir(acao, antes); else render();
       }) });
 }
 
@@ -1933,8 +2179,9 @@ function abrirTarefa(id) {
     + '<div class="field"><label>Repetir</label><select class="select" id="td-rec">'
     + REC_TIPOS.map(([v,l]) => '<option value="'+v+'"'+(v===recT?' selected':'')+'>'+l+'</option>').join('') + '</select></div></div>'
     + '<div id="td-rec-extra">'+recExtraHTML(t.recorrencia)+'</div><div class="tiny muted" id="td-rec-prev" role="status" style="margin:-6px 0 12px">'+recPreviaTxt(t.recorrencia, t.vencimento)+'</div>'
+    + mtCampoTarefaHTML(t)
     + '<div class="field"><label>Etiquetas</label><div class="row wrap" id="td-tags">'
-    + T('etiquetas').map(e => '<span class="chip mini'+((t.etiquetas||[]).includes(e.nome)?' sel':'')+'" data-act="td-tag" data-n="'+esc(e.nome)+'" style="color:'+(e.cor||'inherit')+'">@'+esc(e.nome)+'</span>').join('')
+    + T('etiquetas').filter(e => e.nome !== ETQ_MANUTENCAO).map(e => '<span class="chip mini'+((t.etiquetas||[]).includes(e.nome)?' sel':'')+'" data-act="td-tag" data-n="'+esc(e.nome)+'" style="color:'+(e.cor||'inherit')+'">@'+esc(e.nome)+'</span>').join('')
     + '<span class="chip mini" data-act="etq-add">+ nova</span></div></div>'
     + '<div class="field"><label>Subtarefas</label><div id="td-subs">'+subtarefasHTML(t)+'</div>'
     + '<form data-sub="td-sub-add" class="row"><input class="input" id="td-sub-inp" placeholder="+ subtarefa"><button class="btn small" type="submit">Add</button></form></div>'
@@ -2011,6 +2258,10 @@ function recLerEditor() {
   }
   const ate = ($('#td-rec-ate')||{}).value; if (ate) rec.ate = ate;
   if (($('#td-rec-conc')||{}).checked) rec.apos_conclusao = true;
+  // editar a tarefa não apaga a data da ocorrência nem a ligação com a próxima; adiar para depois da data original vale como a data nova
+  const t = tdT(), r0 = (t && t.recorrencia) || {}, v = ($('#td-venc')||{}).value || '';
+  if (r0.data_original && r0.tipo === tipo && v < r0.data_original) rec.data_original = r0.data_original;
+  for (const k of ['proxima_id', 'proxima_data']) if (r0[k]) rec[k] = r0[k];
   return rec;
 }
 function recPreviaTxt(rec, venc) {
@@ -2022,7 +2273,7 @@ function recPreviaTxt(rec, venc) {
 const recAtualizaPrevia = () => { const c = $('#td-rec-prev'); if (c) c.innerHTML = recPreviaTxt(recLerEditor(), ($('#td-venc')||{}).value); };
 /* a seção acompanha a data, não o projeto — o espelho é atualizado ao mexer no vencimento */
 act('td-venc-chg', () => { const c = $('#td-sec'); if (c) c.innerHTML = secaoAtualHTML({ vencimento: $('#td-venc').value || null }); recAtualizaPrevia(); });
-act('td-proj-chg', () => {});
+act('td-proj-chg', () => mtAtualizarHeranca());
 act('td-rec', () => {});
 document.addEventListener('change', e => {
   const id = e.target.id || '';
@@ -2035,8 +2286,9 @@ act('td-rec-pular', () => {
   const t = tdT(); if (!t || !t.recorrencia) return;
   const prox = proximaData(t.recorrencia, recBase(t.recorrencia, t.vencimento, hoje()));
   if (!prox) { toast('Esta era a última ocorrência da série.'); return; }
-  const ant = t.vencimento; dbPatch('tarefas', t.id, {vencimento: prox}); closeModal(); render();
-  toast('Ocorrência pulada. Próxima: '+fmtData(prox), {undo: () => { dbPatch('tarefas', t.id, {vencimento: ant}); render(); }});
+  const ant = {vencimento: t.vencimento, recorrencia: t.recorrencia};
+  dbPatch('tarefas', t.id, {vencimento: prox, recorrencia: recRegra(t.recorrencia)}); closeModal(); render();
+  toast('Ocorrência pulada. Próxima: '+fmtData(prox), {undo: () => { dbPatch('tarefas', t.id, ant); render(); }});
 });
 act('td-rec-parar', () => {
   const t = tdT(); if (!t || !t.recorrencia) return;
@@ -2092,7 +2344,10 @@ act('td-save', () => {
     hora: $('#td-hora').value || null,
     estimativa_min: Number($('#td-est').value) || 5, // toda tarefa tem duração; padrão 5min
     recorrencia: rec,
-    etiquetas: $$('#td-tags .chip.sel').map(c => c.dataset.n)
+    ...mtLerCampoTarefa(t),
+    // etiqueta que não aparece como opção (triagem, manutencao, reavaliar:…) não pode sumir ao salvar
+    etiquetas: (() => { const ops = $$('#td-tags [data-n]').map(c => c.dataset.n);
+      return $$('#td-tags .chip.sel').map(c => c.dataset.n).concat((t.etiquetas||[]).filter(e => !ops.includes(e))); })()
   });
   closeModal(); render(); toast('Salvo');
 });
@@ -2376,7 +2631,8 @@ const projFields = [
   {k:'icone', l:'Emoji do projeto', meia:1, def:'📁'},
   {k:'area_id', t:'sel', l:'Área da vida (obrigatória)', meia:1, req:1, opts: () => optsAreas(true)},
   {k:'status', t:'sel', l:'Status', meia:1, opts:[['ativo','ativo'],['pausado','pausado'],['concluido','concluído'],['arquivado','arquivado']].map(([v,t])=>({v,t}))},
-  {k:'prazo', t:'date', l:'Prazo', meia:1}
+  {k:'prazo', t:'date', l:'Prazo', meia:1},
+  {k:'meta_id', t:'sel', l:'Meta', dica:'vale para as tarefas daqui que não têm meta própria', opts: () => mtOpcoes()}
 ];
 const resolveOpts = fields => fields.map(f => ({...f, opts: typeof f.opts === 'function' ? f.opts() : f.opts}));
 const optsFrentes = atual => [{v:'',t:'— escolha a frente —'}].concat(ordenar(T('projetos').filter(p => p.id === atual || (p.tipo !== 'projeto' && p.status !== 'arquivado')), p => norm(p.nome))
@@ -2387,6 +2643,7 @@ const projetosDaFrente = id => T('projetos').filter(p => p.pai_id === id);
 function projModal(o) { // {titulo, vals, id, onSave, onDelete}
   const fields = resolveOpts(projFields), campo = k => fields.find(f => f.k === k);
   campo('pai_id').opts = optsFrentes(o.vals.pai_id).filter(x => x.v !== o.id);   // nunca dentro de si mesmo
+  campo('meta_id').opts = mtOpcoes(o.vals.meta_id);
   editModal({ titulo: o.titulo, fields, vals: o.vals, onDelete: o.onDelete,
     onMount: ov => {
       const el = k => ov.querySelector('[name="'+k+'"]');
@@ -2482,8 +2739,8 @@ function soltarTarefa(antesDeId, secBody) {
 act('qa-tarefa', () => {
   closeModal();
   modal('<div class="bx-h"><div class="h2"><i class="fa-solid fa-circle-check" aria-hidden="true"></i> Nova tarefa</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
-    + quickAddHTML({ph:'ex.: Reunião sexta 14:30 #trabalho @urgente p1'})
-    + '<p class="tiny muted" style="margin:10px 2px 0">Entendo: <kbd>amanhã</kbd> <kbd>sexta 14:30</kbd> <kbd>d30</kbd> (duração) <kbd>a cada 3 dias</kbd> <kbd>dia 15</kbd> <kbd>#projeto</kbd> <kbd>@etiqueta</kbd> <kbd>p1</kbd>–<kbd>p4</kbd></p>'
+    + quickAddHTML({ph:'ex.: Enviar proposta hoje 9h >meta !missao'})
+    + '<p class="tiny muted" style="margin:10px 2px 0">Entendo: <kbd>amanhã</kbd> <kbd>sexta 14:30</kbd> <kbd>d30</kbd> (duração) <kbd>a cada 3 dias</kbd> <kbd>dia 15</kbd> <kbd>#projeto</kbd> <kbd>@etiqueta</kbd> <kbd>&gt;meta</kbd> <kbd>!missao</kbd> (missão de hoje) <kbd>p1</kbd>–<kbd>p4</kbd></p>'
     + '<div class="bx-foot"><button class="btn primary" data-act="qa-sub-modal">Criar tarefa</button></div>',
     { onMount: ov => setTimeout(() => { const i = ov.querySelector('.qa-inp'); if (i) i.focus(); }, 80) });
 });
@@ -2491,12 +2748,7 @@ act('qa-sub-modal', el => {
   // a caixa é a DESTE modal — nunca a da tela que ficou atrás
   const box = (el.closest('.box') && el.closest('.box').querySelector('.qa-box')) || qaAtiva();
   const inp = qaInp(box); if (!inp) return;
-  const p = parseNL(inp.value);
-  if (!p.titulo) { toast('Escreva o título da tarefa.', {icone:'<i class="fa-solid fa-pen-nib" aria-hidden="true"></i>'}); return; }
-  acFechar();
-  const ctx = qaCtx(box);
-  const concluir = () => { criarTarefaParseada(p, ctx); closeModal(); render(); };
-  if (p.projetoDesconhecido) ofereceCriarProjeto(p, concluir); else concluir();
+  qaEnviar(box, inp, () => { closeModal(); render(); });
 });
 /* ════════════════ ETAPA 4 — HÁBITOS (3 tipos, streaks, heatmap, fonte_auto) ════════════════ */
 const regDoDia = (h, data) => T('habito_registros').find(r => r.habito_id === h.id && r.data === (data || hoje()));
@@ -2548,15 +2800,17 @@ function streakSemanal(h) {
 function habitoStreak(h) { return h.tipo === 'semanal' ? streakSemanal(h) : streakDiario(h); }
 
 /* marcar / desmarcar (manual) — regra 3: fonte_auto nunca manual */
+/* rotina criada fora do formulário pode vir sem ícone: nunca imprimir "null" nem "undefined" */
+const HAB_ICONE = '<i class="fa-solid fa-repeat" aria-hidden="true"></i>', habIcone = h => (h && h.icone) || HAB_ICONE;
 function marcarHabito(h, delta, data) {
   data = data || hoje();
-  if (h.fonte_auto) { toast('Este hábito é automático — registre '+({treino:'um treino',corrida:'uma corrida',leitura:'páginas lidas'}[h.fonte_auto]||'no módulo')+' e ele marca sozinho.', {icone:'<i class="fa-solid fa-link" aria-hidden="true"></i>'}); return false; }
+  if (h.fonte_auto) { toast('Esta rotina é automática: registre '+({treino:'um treino',corrida:'uma corrida',leitura:'páginas lidas'}[h.fonte_auto]||'no módulo')+' e ela se marca sozinha.', {icone:'<i class="fa-solid fa-link" aria-hidden="true"></i>'}); return false; }
   const reg = regDoDia(h, data);
   if (h.tipo === 'quantidade') {
     const novo = Math.max(0, (reg ? Number(reg.valor) : 0) + (delta === undefined ? 1 : delta));
     if (reg) dbPatch('habito_registros', reg.id, { valor: novo });
     else dbUpsert('habito_registros', { habito_id: h.id, data, valor: novo });
-    if (novo >= Number(h.meta_quantidade || 1)) toast(h.icone + ' ' + esc(h.nome) + ': meta do dia batida!', {icone:'<i class="fa-solid fa-bullseye" aria-hidden="true"></i>'});
+    if (novo >= Number(h.meta_quantidade || 1)) toast(habIcone(h) + ' ' + esc(h.nome) + ': meta do dia batida!', {icone:'<i class="fa-solid fa-bullseye" aria-hidden="true"></i>'});
   } else {
     if (reg) dbDelete('habito_registros', reg.id);
     else { dbUpsert('habito_registros', { habito_id: h.id, data, valor: 1 });
@@ -2589,14 +2843,14 @@ function habitoChipsHTML() {
     let extra = '';
     if (h.tipo === 'quantidade') extra = ' ' + fmtNum(reg ? reg.valor : 0) + '/' + fmtNum(h.meta_quantidade||1);
     if (h.tipo === 'semanal') { const s = streakSemanal(h); extra = ' ' + s.estaSemana + '/' + (h.freq_semanal||1) + ' sem.'; }
-    return '<span class="chip'+(feito?' done':'')+'" data-act="hab-marcar" data-id="'+h.id+'">'+h.icone+' '+esc(h.nome)+extra+(h.fonte_auto?' <i class="fa-solid fa-link" aria-hidden="true"></i>':'')+'</span>';
+    return '<span class="chip'+(feito?' done':'')+'" data-act="hab-marcar" data-id="'+h.id+'">'+habIcone(h)+' '+esc(h.nome)+extra+(h.fonte_auto?' <i class="fa-solid fa-link" aria-hidden="true"></i>':'')+'</span>';
   }).join('') + '</div>';
 }
 act('hab-marcar', el => {
   const h = byId('habitos', el.dataset.id); if (!h) return;
   if (h.tipo === 'quantidade' && Number(h.meta_quantidade) > 1 && !h.fonte_auto) {
     const reg = regDoDia(h);
-    modal('<div class="bx-h"><div class="h2">'+h.icone+' '+esc(h.nome)+'</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
+    modal('<div class="bx-h"><div class="h2">'+habIcone(h)+' '+esc(h.nome)+'</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
       + '<p class="muted small" style="margin-top:0">Hoje: <b>'+fmtNum(reg?reg.valor:0)+'</b> / '+fmtNum(h.meta_quantidade)+' '+esc(h.unidade||'')+'</p>'
       + '<div class="row"><button class="btn big" data-act="hab-qtd" data-id="'+h.id+'" data-d="1">+1</button>'
       + '<button class="btn big" data-act="hab-qtd" data-id="'+h.id+'" data-d="-1">−1</button></div>'
@@ -2621,59 +2875,71 @@ function heatmapHabito(h, nDias) {
 
 /* página HÁBITOS */
 reg('habitos', {
-  titulo: 'Hábitos',
+  titulo: 'Rotinas',
   render: () => {
     const hs = habitosAtivos();
     const arquivados = T('habitos').filter(h => h.ativo === false);
-    let html = '<div class="row" style="margin-bottom:10px"><div class="h1" style="flex:1"><i class="fa-solid fa-repeat" aria-hidden="true"></i> Hábitos</div><button class="btn primary small" data-act="hab-add"><i class="fa-solid fa-plus" aria-hidden="true"></i> Hábito</button></div>';
-    html += '<div class="card"><div class="h3">Hoje</div>' + (habitoChipsHTML() || '<span class="muted small">Nenhum hábito para hoje.</span>') + '</div>';
+    let html = '<div class="row" style="margin-bottom:10px"><div class="h1" style="flex:1"><i class="fa-solid fa-repeat" aria-hidden="true"></i> Rotinas</div><button class="btn primary small" data-act="hab-add"><i class="fa-solid fa-plus" aria-hidden="true"></i> Rotina</button></div>';
+    html += '<div class="card"><div class="h3">Hoje</div>' + (habitoChipsHTML() || '<span class="muted small">Nenhuma rotina para hoje.</span>') + '</div>';
     html += hs.map(h => {
       const s = habitoStreak(h);
       const tipoLabel = h.tipo === 'diario' ? 'diário' : h.tipo === 'semanal' ? (h.freq_semanal||1)+'×/semana' : fmtNum(h.meta_quantidade||1)+' '+esc(h.unidade||'')+'/dia';
       const recomeço = s.atual === 0 && s.recorde > 0;
-      return '<div class="card"><div class="card-h"><span style="font-size:22px">'+h.icone+'</span>'
+      return '<div class="card"><div class="card-h"><span style="font-size:22px">'+habIcone(h)+'</span>'
         + '<div style="flex:1"><div class="h2" style="margin:0">'+esc(h.nome)+(h.fonte_auto?' <span class="badge acc">auto <i class="fa-solid fa-link" aria-hidden="true"></i></span>':'')+'</div>'
-        + '<div class="tiny muted">'+tipoLabel+' · '+(areaDe(h.area_id)?areaDe(h.area_id).nome:'sem área')+(h.tolerancia_streak?' · tolerância <i class="fa-solid fa-check" aria-hidden="true"></i>':'')+'</div></div>'
+        + '<div class="tiny muted">'+tipoLabel+' · '+(areaDe(h.area_id)?esc(areaDe(h.area_id).nome):'sem área')+(h.hora?' · '+fmtHora(h.hora):'')+(byId('metas', h.meta_id)?' · <i class="fa-solid fa-bullseye" aria-hidden="true"></i> '+esc(byId('metas', h.meta_id).nome):'')+(h.tolerancia_streak?' · tolerância <i class="fa-solid fa-check" aria-hidden="true"></i>':'')+'</div></div>'
         + '<div class="center"><div style="font-size:17px;font-weight:800">'+(s.atual>0?'<span class="fire"><i class="fa-solid fa-fire" aria-hidden="true"></i></span> '+s.atual:'—')+'</div><div class="tiny muted">recorde '+s.recorde+'</div></div>'
         + '<button class="iconbtn" data-act="hab-edit" data-id="'+h.id+'"><i class="fa-solid fa-pen" aria-hidden="true"></i></button></div>'
         + (recomeço ? '<div class="banner acc" style="margin:4px 0 10px"><i class="fa-solid fa-seedling" aria-hidden="true"></i> Recomeço faz parte. Seu recorde de <b>'+s.recorde+(h.tipo==='semanal'?' semanas':' dias')+'</b> continua seu.</div>' : '')
         + heatmapHabito(h) + '</div>';
-    }).join('') || '<div class="card"><div class="empty"><span class="em"><i class="fa-solid fa-repeat" aria-hidden="true"></i></span>Crie seu primeiro hábito — pequeno e fácil de manter.</div></div>';
+    }).join('') || '<div class="card"><div class="empty"><span class="em"><i class="fa-solid fa-repeat" aria-hidden="true"></i></span>Crie sua primeira rotina — pequena e fácil de manter.</div></div>';
     if (arquivados.length) html += '<details class="help"><summary><i class="fa-solid fa-box" aria-hidden="true"></i> Arquivados ('+arquivados.length+')</summary><div class="row wrap" style="margin-top:8px">'
-      + arquivados.map(h => '<span class="chip" data-act="hab-edit" data-id="'+h.id+'">'+h.icone+' '+esc(h.nome)+'</span>').join('') + '</div></details>';
+      + arquivados.map(h => '<span class="chip" data-act="hab-edit" data-id="'+h.id+'">'+habIcone(h)+' '+esc(h.nome)+'</span>').join('') + '</div></details>';
     return html;
   }
 });
-const habFields = () => [
+const habFields = metaAtual => [
   {k:'nome', l:'Nome', req:1, foco:1, ph:'ex.: Meditar'},
-  {k:'icone', l:'Ícone (emoji)', meia:1, def:'✅'},
+  {k:'icone', l:'Ícone (opcional)', meia:1},
   {k:'area_id', t:'sel', l:'Área', meia:1, opts: optsAreas()},
+  {k:'meta_id', t:'sel', l:'Meta', opts: mtOpcoes(metaAtual)},
+  {k:'hora', t:'time', l:'Hora (entra na agenda)', meia:1},
+  {k:'duracao_min', t:'num', l:'Duração (min)', meia:1, step:'1', ph:'ex.: 30'},
+  {k:'versao_minima', l:'Versão mínima', ph:'ex.: 5 minutos', dica:'o menor jeito de cumprir em um dia difícil'},
   {k:'tipo', t:'sel', l:'Tipo', opts:[{v:'diario',t:'Diário (marcar o dia)'},{v:'semanal',t:'Semanal (X vezes por semana)'},{v:'quantidade',t:'Quantidade por dia (ex.: 8 copos)'}]},
   {k:'meta_quantidade', t:'num', l:'Meta por dia (se quantidade)', meia:1},
   {k:'unidade', l:'Unidade', meia:1, ph:'copos, páginas…'},
   {k:'freq_semanal', t:'num', l:'Vezes por semana (se semanal)', meia:1},
-  {k:'fonte_auto', t:'sel', l:'Marcação automática', meia:1, opts:[{v:'',t:'manual'},{v:'treino',t:'🏋️ ao registrar treino'},{v:'corrida',t:'🏃 ao registrar corrida'},{v:'leitura',t:'📖 ao registrar leitura'}], dica:'hábito automático nunca é marcado à mão'},
+  {k:'fonte_auto', t:'sel', l:'Marcação automática', meia:1, opts:[{v:'',t:'manual'},{v:'treino',t:'ao registrar treino'},{v:'corrida',t:'ao registrar corrida'},{v:'leitura',t:'ao registrar leitura'}], dica:'rotina automática nunca é marcada à mão'},
   {k:'tolerancia_streak', t:'chk', l:'Tolerância no streak', dica:'perdoa 1 falha a cada 7 dias ativos'}
 ];
 function diasAtivosChips(sel) {
   return '<div class="field"><label>Dias ativos</label><div class="row wrap" id="hab-dias">'
     + DIAS_SEM.map((d,i) => '<span class="chip mini'+((sel||[0,1,2,3,4,5,6]).includes(i)?' sel':'')+'" data-act="td-rec-dia" data-d="'+i+'">'+d+'</span>').join('') + '</div></div>';
 }
-act('hab-add', () => editModal({ titulo:'Novo hábito', fields: habFields(), extra: diasAtivosChips(null),
-  onSave: v => { v.dias_ativos = $$('#hab-dias .chip.sel').map(c => Number(c.dataset.d)); if (!v.dias_ativos.length) v.dias_ativos = [0,1,2,3,4,5,6];
-    v.fonte_auto = v.fonte_auto || null; v.ativo = true; dbUpsert('habitos', v); render(); } }));
+/* os chips de dias somem com o modal: precisam ser lidos na validação, antes de ele fechar */
+function validarRotina(v) {
+  if (v.duracao_min != null) { v.duracao_min = Math.round(v.duracao_min); if (v.duracao_min < 1) return 'A duração precisa ser de pelo menos 1 minuto.'; }
+  v.dias_ativos = $$('#hab-dias .chip.sel').map(c => Number(c.dataset.d)); if (!v.dias_ativos.length) v.dias_ativos = [0,1,2,3,4,5,6];
+  v.fonte_auto = v.fonte_auto || null; v.icone = v.icone || HAB_ICONE;
+  return '';
+}
+function novaRotina(vals) { // vals: o que já vem preenchido (meta e área, quando nasce de uma meta)
+  editModal({ titulo:'Nova rotina', fields: habFields(vals && vals.meta_id), vals, extra: diasAtivosChips(null), validar: validarRotina,
+    onSave: v => { v.ativo = true; dbUpsert('habitos', v); render(); } });
+}
+act('hab-add', () => novaRotina(null));
 act('hab-edit', el => {
   const h = byId('habitos', el.dataset.id);
-  editModal({ titulo:'Editar hábito', fields: habFields(), vals: h, extra: diasAtivosChips(h.dias_ativos)
-      + '<button type="button" class="btn small'+(h.ativo===false?' ok':'')+'" data-act="hab-arq" data-id="'+h.id+'" style="margin-bottom:10px">'+(h.ativo===false?'<i class="fa-solid fa-play" aria-hidden="true"></i> Reativar hábito':'<i class="fa-solid fa-box" aria-hidden="true"></i> Arquivar hábito (pausa sem perder histórico)')+'</button>',
-    onSave: v => { v.dias_ativos = $$('#hab-dias .chip.sel').map(c => Number(c.dataset.d)); if (!v.dias_ativos.length) v.dias_ativos = [0,1,2,3,4,5,6];
-      v.fonte_auto = v.fonte_auto || null; dbPatch('habitos', h.id, v); render(); },
+  editModal({ titulo:'Editar rotina', fields: habFields(h.meta_id), vals: h, validar: validarRotina, extra: diasAtivosChips(h.dias_ativos)
+      + '<button type="button" class="btn small'+(h.ativo===false?' ok':'')+'" data-act="hab-arq" data-id="'+h.id+'" style="margin-bottom:10px">'+(h.ativo===false?'<i class="fa-solid fa-play" aria-hidden="true"></i> Reativar rotina':'<i class="fa-solid fa-box" aria-hidden="true"></i> Arquivar rotina (pausa sem perder histórico)')+'</button>',
+    onSave: v => { dbPatch('habitos', h.id, v); render(); },
     onDelete: () => {
       const regs = T('habito_registros').filter(r => r.habito_id === h.id);
       const bkpH = {...h}, bkpR = regs.map(r => ({...r}));
       regs.forEach(r => dbDelete('habito_registros', r.id));
       dbDelete('habitos', h.id); render();
-      toast('Hábito e histórico excluídos.', {undo: () => { dbUpsert('habitos', bkpH); bkpR.forEach(r => dbUpsert('habito_registros', r)); render(); }});
+      toast('Rotina e histórico excluídos.', {undo: () => { dbUpsert('habitos', bkpH); bkpR.forEach(r => dbUpsert('habito_registros', r)); render(); }});
     } });
 });
 act('hab-arq', el => { const h = byId('habitos', el.dataset.id); dbPatch('habitos', h.id, {ativo: h.ativo === false}); closeModal(); render(); });
@@ -2681,8 +2947,8 @@ act('hab-arq', el => { const h = byId('habitos', el.dataset.id); dbPatch('habito
 /* FAB: hábito */
 act('qa-habito', () => {
   closeModal();
-  modal('<div class="bx-h"><div class="h2"><i class="fa-solid fa-repeat" aria-hidden="true"></i> Marcar hábito</div><button class="btn small" data-act="hab-add-close"><i class="fa-solid fa-plus" aria-hidden="true"></i> Novo</button></div>'
-    + (habitoChipsHTML() || '<div class="empty"><span class="em"><i class="fa-solid fa-repeat" aria-hidden="true"></i></span>Nenhum hábito ainda.</div>'));
+  modal('<div class="bx-h"><div class="h2"><i class="fa-solid fa-repeat" aria-hidden="true"></i> Marcar rotina</div><button class="btn small" data-act="hab-add-close"><i class="fa-solid fa-plus" aria-hidden="true"></i> Nova</button></div>'
+    + (habitoChipsHTML() || '<div class="empty"><span class="em"><i class="fa-solid fa-repeat" aria-hidden="true"></i></span>Nenhuma rotina ainda.</div>'));
 });
 act('hab-add-close', () => { closeModal(); Actions['hab-add'](); });
 /* ════════════════ ETAPA 5 — TELA HOJE v1 (tarefas + hábitos + agenda + timer + capacidade) ════════════════ */
@@ -3131,7 +3397,7 @@ reg('hoje', {
     let html = '<div class="h1">'+saud+'</div>'
       + '<p class="muted small" style="margin:-2px 0 12px">'+ucfirst(fmtData(hoje(),{semHoje:1}))+' · '
       + deHoje.length+' tarefa'+(deHoje.length===1?'':'s')+' hoje'+(atrasadas.length?' <span class="err">(+'+atrasadas.length+' atrasadas)</span>':'')
-      + ' · '+habPend+' hábito'+(habPend===1?'':'s')+' pendente'+(habPend===1?'':'s')+' · '+fmtMin(cap.min)+' no plano</p>';
+      + ' · '+habPend+' rotina'+(habPend===1?'':'s')+' pendente'+(habPend===1?'':'s')+' · '+fmtMin(cap.min)+' no plano</p>';
     for (const fn of HojeExtras.alertas) { try { html += fn() || ''; } catch(e) {} }
     if (window.ritualBotoesHTML) html += ritualBotoesHTML();
     html += capacidadeHTML() + velocimetroDiaHTML();
@@ -3145,7 +3411,7 @@ reg('hoje', {
       + hojeAtrasadasHTML()
       + hojeSemanaHTML()
       + hojeBacklogHTML()
-      + '<div class="card"><div class="h3"><i class="fa-solid fa-repeat" aria-hidden="true"></i> Hábitos de hoje</div>'+(habitoChipsHTML() || '<span class="muted small">Nenhum hábito ativo.</span>')+'</div>'
+      + '<div class="card"><div class="h3"><i class="fa-solid fa-repeat" aria-hidden="true"></i> Rotinas de hoje</div>'+(habitoChipsHTML() || '<span class="muted small">Nenhuma rotina ativa.</span>')+'</div>'
       + timerCardHTML() + '</div></div>';
     return html;
   },
@@ -3182,7 +3448,8 @@ function janelaMin() { return Math.max(1, Number(getCfg('janela_util', 8))) * 60
 function planejarDia() {
   const atrasadas = ordenar(tarefasPendentes().filter(t => t.vencimento && t.vencimento < spHoje()), t => t.vencimento);
   window._planAtr = { lista: atrasadas, sel: new Set() };
-  if (!atrasadas.length) { planejarProjetos(); return; }
+  MissaoUI.iniciarPlano();
+  if (!atrasadas.length) { MissaoUI.planejar(); return; } // missão do dia e, depois dela, os projetos
   modal('<div id="plan-box"></div>', { onMount: () => planAtrasadasDraw(), fixo: true });
 }
 function planAtrasadasDraw() {
@@ -3198,7 +3465,7 @@ function planAtrasadasDraw() {
   };
   const escolhidas = A.lista.filter(t => A.sel.has(t.id));
   const soma = sum(escolhidas.map(estMin)), janela = janelaMin();
-  box.innerHTML = '<div class="bx-h"><div class="h2"><i class="fa-solid fa-sun" aria-hidden="true"></i> 1/2 · Atrasadas</div><button class="iconbtn" data-act="m-close" aria-label="Fechar"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
+  box.innerHTML = '<div class="bx-h"><div class="h2"><i class="fa-solid fa-sun" aria-hidden="true"></i> '+MissaoUI.passoPlano('atrasadas')+'Atrasadas</div><button class="iconbtn" data-act="m-close" aria-label="Fechar"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + '<p class="muted small" style="margin-top:0">Antes de montar o dia: <b>quais destas '+A.lista.length+' atrasada'+(A.lista.length===1?'':'s')+' entram hoje?</b> '
     + 'As escolhidas passam a valer como tarefas de hoje e seguem as regras normais do planejamento. As demais continuam atrasadas — dá para decidir depois na tela Hoje.</p>'
     + '<div class="row wrap" style="gap:6px;margin-bottom:8px"><button class="btn small" data-act="plan-atr-todas">Selecionar todas</button>'
@@ -3212,18 +3479,19 @@ act('plan-atr-tog', el => { const A = window._planAtr, id = el.dataset.id;
   if (A.sel.has(id)) A.sel.delete(id); else A.sel.add(id); planAtrasadasDraw(); });
 act('plan-atr-todas', () => { const A = window._planAtr; A.lista.forEach(t => A.sel.add(t.id)); planAtrasadasDraw(); });
 act('plan-atr-nenhuma', () => { window._planAtr.sel.clear(); planAtrasadasDraw(); });
-act('plan-atr-ok', () => planejarProjetos());
+act('plan-atr-ok', () => MissaoUI.planejar());
 
 /* ---- Passo 2: projetos + corte da janela (regras atuais, inalteradas) ---- */
 function planejarProjetos() {
   const A = window._planAtr || { sel: new Set() };
   // as atrasadas escolhidas entram no mesmo bolo das de hoje
-  const doDia = tarefasPendentes().filter(t => t.vencimento === spHoje() || A.sel.has(t.id));
+  const doDia = tarefasPendentes().filter(t => t.vencimento === spHoje() || A.sel.has(t.id) || MissaoUI.noPlano(t));
   const grupos = {};
   for (const t of doDia) { const k = t.projeto_id || '__none__'; (grupos[k] = grupos[k] || []).push(t); }
   const chaves = Object.keys(grupos).sort((a, b) => (a === '__none__') - (b === '__none__')
     || (byId('projetos', a) ? norm(byId('projetos', a).nome) : '').localeCompare(byId('projetos', b) ? norm(byId('projetos', b).nome) : ''));
   const veioDoPasso1 = !!$('#plan-box');   // já existe caixa aberta: reaproveita em vez de empilhar
+  if (!chaves.length && MissaoUI.concluirSoMissao()) return;
   if (!chaves.length) {
     const vazio = '<div class="bx-h"><div class="h2"><i class="fa-solid fa-sun" aria-hidden="true"></i> Planejar o dia</div><button class="iconbtn" data-act="m-close" aria-label="Fechar"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
       + '<div class="empty"><span class="em"><i class="fa-solid fa-cloud-sun" aria-hidden="true"></i></span>Nenhuma tarefa com vencimento hoje.'
@@ -3273,11 +3541,11 @@ function planDraw() {
   const foraN = tarefas.length - cut, over = soma > janela;
   const A = window._planAtr || { lista: [], sel: new Set() };
   const temPasso1 = !!(A.lista && A.lista.length);
-  box.innerHTML = '<div class="bx-h"><div class="h2"><i class="fa-solid fa-sun" aria-hidden="true"></i> '+(temPasso1?'2/2 · ':'')+'Planejar o dia</div><button class="iconbtn" data-act="m-close" aria-label="Fechar"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
+  box.innerHTML = '<div class="bx-h"><div class="h2"><i class="fa-solid fa-sun" aria-hidden="true"></i> '+MissaoUI.passoPlano('projetos')+'Planejar o dia</div><button class="iconbtn" data-act="m-close" aria-label="Fechar"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + (temPasso1 ? '<div class="banner '+(A.sel.size?'acc':'warn')+'">'+(A.sel.size
         ? '<i class="fa-solid fa-alarm-clock" aria-hidden="true"></i><span class="bn-t">'+A.sel.size+' atrasada'+(A.sel.size===1?'':'s')+' entra'+(A.sel.size===1?'':'m')+' no dia — passam a valer como de hoje ao confirmar.'
         : '<i class="fa-solid fa-alarm-clock" aria-hidden="true"></i><span class="bn-t">Nenhuma atrasada escolhida — elas continuam atrasadas.')
-      + '</span><button class="btn small ghost" data-act="plan-voltar-atr">rever</button></div>' : '')
+      + '</span><button class="btn small ghost" data-act="plan-voltar-atr">rever</button></div>' : '') + MissaoUI.planoAvisoHTML()
     + '<p class="muted small" style="margin-top:0">Escolha os projetos do dia (todos já vêm marcados). A lista é montada por <b>prioridade da tarefa</b> <i class="fa-solid fa-arrow-right" aria-hidden="true"></i> menor duração, até o limite de <b>'+fmtMin(janela)+'</b>. O que passar fica <b>fora do plano</b> (mas continua de hoje).</p>'
     + '<div class="row wrap" style="gap:6px;margin-bottom:10px">'+(chips || '<span class="tiny muted">Nenhum projeto com tarefa hoje.</span>')+'</div>'
     + '<div class="card pad0"><div class="list" style="padding:0 10px;max-height:44vh;overflow:auto">'
@@ -3295,8 +3563,9 @@ act('plan-concluir', () => {
   const ordem = tarefas.slice(0, cut).map(t => t.id);   // só o que coube no limite entra no plano
   // só agora as atrasadas escolhidas viram tarefas de hoje: cancelar no meio não mexe em nada
   let repro = 0;
-  for (const t of tarefas) if (A.sel.has(t.id) && t.vencimento !== spHoje()) { dbPatch('tarefas', t.id, { vencimento: spHoje() }); repro++; }
+  for (const t of tarefas) if (A.sel.has(t.id) && t.vencimento !== spHoje()) { dbPatch('tarefas', t.id, recMover(t, spHoje())); repro++; }
   salvarPlanoDia([...P.sel], ordem);
+  MissaoUI.aplicarPlano();
   dbUpsert('dias', { data: spHoje(), ...(diaRow(spHoje())||{}), planejado: true });
   closeModal(true); render();
   const foraN = tarefas.length - cut;
@@ -3305,7 +3574,7 @@ act('plan-concluir', () => {
 /* enviar uma tarefa (de hoje-fora-do-plano, atrasada ou da semana) ao plano do dia — nunca bloqueia, só avisa se estourar 8h */
 act('plan-add', el => {
   const t = byId('tarefas', el.dataset.id); if (!t) return;
-  if (t.vencimento !== spHoje()) dbPatch('tarefas', t.id, { vencimento: spHoje() });
+  if (t.vencimento !== spHoje()) dbPatch('tarefas', t.id, recMover(t, spHoje()));
   const p = planoDia();
   const projs = p && Array.isArray(p.projetos) ? p.projetos.slice() : [];
   const pk = t.projeto_id || '__none__'; if (!projs.includes(pk)) projs.push(pk);
@@ -3414,7 +3683,7 @@ act('ritual-encerrar', () => {
     + [1,2,3,4,5].map(n => '<button type="button" class="chip'+(val===n?' sel':'')+'" data-rit-esc="'+nome+'" data-v="'+n+'" style="flex:1;justify-content:center">'+emojis[n-1]+'</button>').join('')+'</div></div>';
   modal('<div class="bx-h"><div class="h2"><i class="fa-solid fa-moon" aria-hidden="true"></i> Encerrar o dia</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + '<div class="row" style="margin-bottom:12px"><div class="kpi" style="flex:1"><div class="l">tarefas</div><div class="v">'+feitas+'</div></div>'
-    + '<div class="kpi" style="flex:1"><div class="l">hábitos</div><div class="v">'+habsOk+'</div></div>'
+    + '<div class="kpi" style="flex:1"><div class="l">rotinas</div><div class="v">'+habsOk+'</div></div>'
     + '<div class="kpi" style="flex:1"><div class="l">tempo real</div><div class="v" style="font-size:17px">'+fmtMin(minFoco)+'</div></div></div>'
     + escala('Energia', d.energia, ['🪫','😴','😐','🙂','⚡'])
     + escala('Humor', d.humor, ['😞','😕','😐','🙂','😄'])
@@ -5037,7 +5306,7 @@ function relatorioTabHTML(ini) {
 }
 /* ════════════════ ETAPA 12 — METAS (vínculos automáticos + visão anual) ════════════════ */
 const VINCULOS_META = [ // só texto: os rótulos vão para <option>
-  ['', 'manual'], ['habito', 'hábito'], ['categoria_financeira', 'categoria financeira'], ['aportes', 'aportes em investimentos'],
+  ['', 'manual'], ['habito', 'rotina'], ['categoria_financeira', 'categoria financeira'], ['aportes', 'aportes em investimentos'],
   ['corrida_km', 'km de corrida'], ['livros', 'livros concluídos'],
   ['treino_sessoes', 'sessões de treino'], ['peso', 'peso corporal'], ['patrimonio', 'patrimônio']
 ];
@@ -5129,7 +5398,7 @@ function metaRitmoTxt(m, p) {
   if (!p.reduzir) return 'precisa de ' + b(p.ritmo, '/sem');
   return 'precisa reduzir ' + (p.fin ? b(p.atual - p.alvo, ' por mês') : b(p.ritmo, '/sem')); // gasto é total do mês, não acumula por semana
 }
-function metaCardHTML(m) {
+function metaCardHTML(m, extra) { // extra: HTML no pé do cartão (ignora o índice quando usado em map)
   const p = metaProgresso(m);
   const cor = p.status === 'batida' ? 'var(--ok)' : p.status === 'risco' ? 'var(--warn)' : p.status === 'vencida' ? 'var(--err)' : 'var(--acc)';
   // reduzir sem valor inicial: não há de onde medir a barra
@@ -5147,7 +5416,7 @@ function metaCardHTML(m) {
     : p.semDados ? metaSemDadosTxt(m, p)+' · alvo '+fmtNum(p.alvo, 1)+' '+un
     : '<b style="color:var(--txt)">'+fmtNum(p.atual, 1)+'</b> / '+fmtNum(p.alvo, 1)+' '+un;
   const ritmo = metaRitmoTxt(m, p);
-  return '<div class="card"><div class="card-h"><div class="h2" style="font-size:15px">'+esc(m.nome)+'</div>'+stBadge
+  return '<div class="card"><div class="card-h"><button type="button" class="h2 mt-nm" data-act="nav" data-r="metas/ver/'+m.id+'">'+esc(m.nome)+'</button>'+stBadge
     + '<button class="iconbtn" data-act="meta-edit" data-id="'+m.id+'" aria-label="Editar meta"><i class="fa-solid fa-pen" aria-hidden="true"></i></button></div>'
     + '<div class="row" style="margin-bottom:6px"><div class="bar thick" style="flex:1"><i style="width:'+(p.semDados ? 0 : Math.round(p.pct*100))+'%;background:'+cor+'"></i></div>'
     + '<b class="small">'+pct+'</b></div>'
@@ -5162,7 +5431,7 @@ function metaCardHTML(m) {
     + (areaDe(m.area_id) ? '<span>· '+areaChipHTML(m.area_id)+'</span>' : '') + '</div>'
     + (p.fin && p.fin.estado === 'erro' ? '<button class="btn small" data-act="meta-fin-recarregar" style="margin-top:8px"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i> Tentar de novo</button>' : '')
     + (!m.vinculo_tipo && !simNao && p.status !== 'encerrada' ? '<button class="btn small" data-act="meta-reg" data-id="'+m.id+'" style="margin-top:8px"><i class="fa-solid fa-plus" aria-hidden="true"></i> Registrar progresso</button>' : '')
-    + '</div>';
+    + (typeof extra === 'string' ? extra : '') + '</div>';
 }
 reg('metas', {
   titulo: 'Metas',
@@ -5193,76 +5462,7 @@ reg('metas', {
     return html;
   }
 });
-function metaModal(m) {
-  const vals = m || { direcao:'aumentar', ano: new Date().getFullYear(), fator_conversao: 1 };
-  const vincOpts = tipo => tipo === 'habito' ? habitosAtivos().map(h => ({v:h.id, t:h.icone+' '+h.nome}))
-    : tipo === 'categoria_financeira' ? T('categorias_financeiras').map(c => ({v:c.id, t:c.nome})) : [];
-  modal('<div class="bx-h"><div class="h2">'+(m?'Editar':'Nova')+' meta</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
-    + '<div class="field"><label>Nome *</label><input class="input" id="mt-nome" value="'+esc(vals.nome||'')+'" autofocus placeholder="ex.: Correr 300 km no ano"></div>'
-    + '<div class="frow"><div class="field"><label>Alvo *</label><input class="input" type="number" step="any" id="mt-alvo" value="'+(vals.valor_alvo??'')+'"></div>'
-    + '<div class="field"><label>Unidade</label><input class="input" id="mt-uni" value="'+esc(vals.unidade||'')+'" placeholder="km, livros, R$…"></div></div>'
-    + '<div class="frow"><div class="field"><label>Vínculo automático</label><select class="select" id="mt-vinc" data-chg="mt-vinc-chg">'
-    + VINCULOS_META.map(([v,l]) => '<option value="'+v+'"'+(v===(vals.vinculo_tipo||'')?' selected':'')+'>'+l+'</option>').join('')+'</select></div>'
-    + '<div class="field"><label>Direção</label><select class="select" id="mt-dir">'
-    + [['aumentar','aumentar'],['reduzir','reduzir']].map(([v,l]) => '<option value="'+v+'"'+(v===vals.direcao?' selected':'')+'>'+l+'</option>').join('')+'</select></div></div>'
-    + '<div class="field" id="mt-vinc-id-box" style="'+(vincOpts(vals.vinculo_tipo).length?'':'display:none')+'"><label>Qual?</label><select class="select" id="mt-vinc-id">'
-    + vincOpts(vals.vinculo_tipo).map(o => '<option value="'+o.v+'"'+(o.v===vals.vinculo_id?' selected':'')+'>'+esc(o.t)+'</option>').join('')+'</select></div>'
-    + '<div class="frow"><div class="field"><label>Ano (opcional)</label><input class="input" type="number" id="mt-ano" value="'+(vals.ano||'')+'"></div>'
-    + '<div class="field"><label>Prazo (opcional)</label><input class="input" type="date" id="mt-prazo" value="'+(vals.prazo||'')+'"></div></div>'
-    + '<div class="frow"><div class="field"><label>Área</label><select class="select" id="mt-area">'
-    + optsAreas().map(o => '<option value="'+o.v+'"'+(o.v===(vals.area_id||'')?' selected':'')+'>'+esc(o.t)+'</option>').join('')+'</select></div>'
-    + '<div class="field"><label>Fator de conversão</label><input class="input" type="number" step="any" id="mt-fator" value="'+(vals.fator_conversao??1)+'"></div></div>'
-    + (m ? '<label class="checkline"><input type="checkbox" id="mt-conc"'+(MetasCalc.statusDe(m) === 'batida'?' checked':'')+'> marcar como concluída</label>' : '')
-    + '<div class="bx-foot">'+(m?'<button class="btn danger" data-act="meta-del" data-id="'+m.id+'">Excluir</button><span class="sp"></span>':'')
-    + '<button class="btn ghost" data-act="m-close">Cancelar</button><button class="btn primary" data-act="meta-save" data-id="'+(m?m.id:'')+'">Salvar</button></div>');
-}
-act('mt-vinc-chg', el => {
-  const tipo = el.value;
-  const box = $('#mt-vinc-id-box'), sel = $('#mt-vinc-id');
-  const opts = tipo === 'habito' ? habitosAtivos().map(h => ({v:h.id, t:h.icone+' '+h.nome}))
-    : tipo === 'categoria_financeira' ? T('categorias_financeiras').map(c => ({v:c.id, t:c.nome})) : [];
-  if (opts.length) { box.style.display = ''; sel.innerHTML = opts.map(o => '<option value="'+o.v+'">'+esc(o.t)+'</option>').join(''); }
-  else box.style.display = 'none';
-  if (tipo === 'peso') $('#mt-dir').value = 'reduzir';
-});
-act('meta-add', () => metaModal(null));
-act('meta-edit', el => metaModal(byId('metas', el.dataset.id)));
-act('meta-save', el => {
-  const nome = $('#mt-nome').value.trim(), alvo = Number($('#mt-alvo').value);
-  if (!nome || !(alvo > 0)) { toast('Preencha nome e alvo.'); return; }
-  const tipo = $('#mt-vinc').value || null;
-  const ant = el.dataset.id ? byId('metas', el.dataset.id) : null, stAnt = ant ? MetasCalc.statusDe(ant) : 'ativa';
-  if (!(ant && ant.tipo === 'sim_nao') && alvo === (Number(ant && ant.valor_inicial) || 0)) { toast('O alvo precisa ser diferente do valor inicial.'); return; }
-  const status = $('#mt-conc') && $('#mt-conc').checked ? 'batida' : stAnt === 'batida' ? 'ativa' : stAnt;
-  // parte da linha que já existe: o formulário não mostra todos os campos
-  dbUpsert('metas', { tipo: 'numero', valor_inicial: 0, trimestres_chave: [], valor_atual: 0, ...ant, id: el.dataset.id || undefined, nome, valor_alvo: alvo, unidade: $('#mt-uni').value.trim() || null,
-    vinculo_tipo: tipo, vinculo_id: ($('#mt-vinc-id-box').style.display === 'none' ? null : $('#mt-vinc-id').value || null),
-    direcao: $('#mt-dir').value, ano: Number($('#mt-ano').value) || null, prazo: $('#mt-prazo').value || null,
-    area_id: $('#mt-area').value || null, fator_conversao: Number($('#mt-fator').value) || 1,
-    status, concluida: status === 'batida' });
-  closeModal(); render();
-});
-act('meta-del', el => { const m = {...byId('metas', el.dataset.id)};
-  const regs = T('meta_registros').filter(r => r.meta_id === m.id).map(r => ({...r}));
-  regs.forEach(r => dbDelete('meta_registros', r.id));
-  dbDelete('metas', el.dataset.id); closeModal(); render();
-  toast('Meta excluída.', {undo: () => { dbUpsert('metas', m); regs.forEach(r => dbUpsert('meta_registros', r)); render(); }}); });
-act('meta-reg', el => {
-  const m = byId('metas', el.dataset.id);
-  modal('<div class="bx-h"><div class="h2">'+esc(m.nome)+'</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
-    + '<div class="frow"><div class="field"><label>Quanto somar</label><input class="input" type="number" step="any" id="mr-val" autofocus></div>'
-    + '<div class="field"><label>Data</label><input class="input" type="date" id="mr-data" value="'+hoje()+'"></div></div>'
-    + '<div class="field"><label>Nota</label><input class="input" id="mr-nota"></div>'
-    + '<div class="bx-foot"><button class="btn primary" data-act="meta-reg-save" data-id="'+m.id+'"><i class="fa-solid fa-check" aria-hidden="true"></i> Registrar</button></div>');
-});
-act('meta-reg-save', el => {
-  const v = Number($('#mr-val').value);
-  if (!v) { toast('Informe o valor.'); return; }
-  dbUpsert('meta_registros', { meta_id: el.dataset.id, data: $('#mr-data').value || hoje(), valor: v, nota: $('#mr-nota').value.trim() || null });
-  closeModal(); render();
-  const m = byId('metas', el.dataset.id), p = metaProgresso(m);
-  toast(p.atingida ? ' Meta "'+esc(m.nome)+'" batida!' : 'Progresso registrado ('+Math.round(p.pct*100)+'%)');
-});
+/* formulário (metaModal), registro de avanço e exclusão de metas: assets/components/tela-metas.js */
 /* ════════════════ ETAPA 13 — FINANÇAS · FLUXO (Painel A) ════════════════ */
 const lancDoMes = ym => T('lancamentos_financeiros').filter(l => mesDe(l.data) === ym);
 const catFin = id => byId('categorias_financeiras', id);
@@ -6316,7 +6516,8 @@ function investTabHTML() {
     + inativos.map(a => '<span class="chip" data-act="ativo-edit" data-id="'+a.id+'">'+esc(a.nome)+'</span>').join('') + '</div></details>';
   return html;
 }
-act('invest-meta-criar', () => { metaModal(null); setTimeout(() => { $('#mt-vinc').value = 'patrimonio'; $('#mt-uni').value = 'R$'; $('#mt-nome').value = 'Chegar a R$ '; $('#mt-nome').focus(); }, 80); });
+act('invest-meta-criar', () => { const fin = T('areas').find(a => norm(a.nome).trim() === 'financas');
+  metaModal(null, { vinculo_tipo: 'patrimonio', unidade: 'R$', nome: 'Chegar a R$ ', area_id: fin ? fin.id : null }); });
 act('mov-del', el => { const m = {...byId('investimentos_movimentos', el.dataset.id)}; dbDelete('investimentos_movimentos', el.dataset.id); render();
   toast('Movimento excluído.', {undo: () => { dbUpsert('investimentos_movimentos', m); render(); }}); });
 const ativoFields = [
@@ -6359,23 +6560,19 @@ act('saldo-salvar', el => {
   render();
 });
 /* ════════════════ ETAPA 15 — REVISÃO SEMANAL GUIADA ════════════════ */
-function semanaEmRevisao() { // última semana (dom–sáb) cujo sábado já chegou
-  const dom = fimSemana(hoje());
-  const fim = dom <= hoje() ? dom : addDias(dom, -7);
-  return { ini: addDias(fim, -6), fim };
-}
+/* A tela é a de fechamento-semana.js; os quatro passos daqui ficaram sem rota. metricasSemana continua em uso. */
+const semanaEmRevisao = () => MetasCalc.semanaRevisada(spHoje()); // última semana (dom–sáb) cujo sábado já chegou
 /* dia das prioridades: a segunda-feira depois do sábado `fim`; se ela já passou, hoje (não nasce atrasada) */
 function diaDasPrioridades(fim) { const seg = addDias(fim, 2), h = spHoje(); return seg < h ? h : seg; }
 function revisaoPendente() {
   const { fim } = semanaEmRevisao();
   return !T('revisoes').some(r => r.tipo === 'semanal' && r.periodo_fim === fim);
 }
-HojeExtras.alertas.push(() => revisaoPendente()
-  ? avisoHTML('acc', 'data-act="nav" data-r="revisao/semanal"', 'compass', 'Revisão semanal pendente — ~10 min para fechar a semana com clareza') : '');
+HojeExtras.alertas.push(() => fsAvisosHTML()); // fechamento da semana e revisão do trimestre (fechamento-semana.js)
 
 function metricasSemana(ini, fim) {
   const noPeriodo = d => d >= ini && d <= fim;
-  const tarefas = T('tarefas').filter(t => t.concluida && noPeriodo((t.concluida_em||'').slice(0,10))).length;
+  const tarefas = T('tarefas').filter(t => t.concluida && t.concluida_em && noPeriodo(fsDia(t.concluida_em))).length; // dia em São Paulo, não em UTC
   let habPoss = 0, habFeitos = 0;
   for (const h of habitosAtivos()) {
     if (h.tipo === 'semanal') { habPoss += h.freq_semanal || 1;
@@ -6403,7 +6600,7 @@ function metricasSemana(ini, fim) {
 function metricasCardsHTML(mx) {
   const kpi = (l, v, d) => '<div class="kpi"><div class="l">'+l+'</div><div class="v" style="font-size:19px">'+v+'</div>'+(d?'<div class="d muted tiny">'+d+'</div>':'')+'</div>';
   return '<div class="grid4" style="margin-bottom:4px">'
-    + kpi('✅ tarefas', mx.tarefas) + kpi('🔁 hábitos', mx.habitos_pct != null ? mx.habitos_pct + '%' : '—')
+    + kpi('✅ tarefas', mx.tarefas) + kpi('🔁 rotinas', mx.habitos_pct != null ? mx.habitos_pct + '%' : '—')
     + kpi('🏋️ treinos', mx.treinos) + kpi('🏃 km', fmtNum(mx.km,1))
     + kpi('📖 páginas', mx.paginas) + kpi('✍️ palavras', fmtNum(mx.palavras))
     + kpi('🎯 foco', fmtMin(mx.foco_min)) + kpi('⚡ energia média', mx.energia_media != null ? mx.energia_media + '/5' : '—')
@@ -6429,7 +6626,7 @@ reg('revisao', {
       const streaks = habitosAtivos().map(h => ({ h, s: habitoStreak(h) })).filter(x => x.s.atual > 0).sort((a, b) => b.s.atual - a.s.atual).slice(0, 5);
       const emRisco = T('metas').filter(metaAtiva).map(m => ({ m, p: metaProgresso(m) })).filter(x => x.p.status === 'risco' || x.p.status === 'vencida');
       html += '<div class="card"><div class="h2">2/4 · Streaks vivos <i class="fa-solid fa-fire" aria-hidden="true"></i></div>'
-        + (streaks.length ? '<div class="row wrap">'+streaks.map(x => '<span class="chip">'+x.h.icone+' '+esc(x.h.nome)+' <b>'+x.s.atual+(x.h.tipo==='semanal'?'sem':'d')+'</b></span>').join('')+'</div>'
+        + (streaks.length ? '<div class="row wrap">'+streaks.map(x => '<span class="chip">'+habIcone(x.h)+' '+esc(x.h.nome)+' <b>'+x.s.atual+(x.h.tipo==='semanal'?'sem':'d')+'</b></span>').join('')+'</div>'
           : '<span class="muted small">Nenhum streak ativo — recomeçar também é constância.</span>') + '</div>'
         + '<div class="card"><div class="h2">Metas pedindo atenção <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i></div>'
         + (emRisco.length ? emRisco.map(x => metaCardHTML(x.m)).join('') : '<span class="muted small">Nenhuma meta em risco. <i class="fa-solid fa-hands-clapping" aria-hidden="true"></i></span>') + '</div>'
@@ -6539,7 +6736,7 @@ reg('dashboard', {
       + '<button class="btn small" data-act="nav" data-r="retro"><i class="fa-solid fa-cloud-sun" aria-hidden="true"></i> Retrospectiva</button></div>'
       + '<div class="grid4" style="margin-bottom:14px">'
       + kpiHTML('<i class="fa-solid fa-circle-check" aria-hidden="true"></i> tarefas hoje', feitasHoje + '<span class="muted" style="font-size:14px"> feitas</span>', pendHoje ? pendHoje + ' pendentes' : 'dia limpo')
-      + kpiHTML('🔁 hábitos (7d)', mx.habitos_pct != null ? mx.habitos_pct + '%' : '—', melhor ? '🔥 melhor streak: ' + melhor.atual + (melhor.h.tipo === 'semanal' ? ' sem' : ' dias') : '')
+      + kpiHTML('🔁 rotinas (7d)', mx.habitos_pct != null ? mx.habitos_pct + '%' : '—', melhor ? '🔥 melhor streak: ' + melhor.atual + (melhor.h.tipo === 'semanal' ? ' sem' : ' dias') : '')
       + kpiHTML('🎯 foco (7d)', fmtMin(mx.foco_min), mx.energia_media != null ? '⚡ energia ' + mx.energia_media + '/5' : '')
       + kpiHTML('🏋️ treinos (7d)', mx.treinos, '🏃 ' + fmtNum(mx.km, 1) + ' km')
       + kpiHTML('📖 páginas (7d)', fmtNum(mx.paginas), '✍️ ' + fmtNum(mx.palavras) + ' palavras')
@@ -6552,7 +6749,7 @@ reg('dashboard', {
       + '<div class="card"><div class="h3" style="margin-bottom:6px"><i class="fa-solid fa-building-columns" aria-hidden="true"></i> Patrimônio — 12 meses</div>'
         + (serieP.some(p => p.y > 0) ? svgLinha(serieP, { h:150, fmt: v => fmtBRL(v) }) : '<div class="empty small">registre saldos em Finanças <i class="fa-solid fa-arrow-right" aria-hidden="true"></i> Investimentos</div>') + '</div>'
       + '</div>'
-      + (hsDiarios.length ? '<div class="card"><div class="h3" style="margin-bottom:6px"><i class="fa-solid fa-repeat" aria-hidden="true"></i> Constância dos hábitos — 12 semanas</div>'
+      + (hsDiarios.length ? '<div class="card"><div class="h3" style="margin-bottom:6px"><i class="fa-solid fa-repeat" aria-hidden="true"></i> Constância das rotinas — 12 semanas</div>'
         + heatmapHTML(porDia, 84, v => v >= 1 ? 4 : v >= 0.75 ? 3 : v >= 0.4 ? 2 : v > 0 ? 1 : 0) + '</div>' : '')
       + (topMetas.length ? '<div class="card"><div class="card-h"><div class="h2"><i class="fa-solid fa-bullseye" aria-hidden="true"></i> Metas em destaque</div>'
         + '<button class="btn small" data-act="nav" data-r="metas">ver todas <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button></div>'
@@ -6573,9 +6770,9 @@ const CONQUISTAS_DEF = [
     check: () => T('tarefas').some(t => t.concluida) },
   { id:'tarefas_100', icon:'💯', nome:'Centenário', desc:'Conclua 100 tarefas.',
     check: () => T('tarefas').filter(t => t.concluida).length >= 100 },
-  { id:'streak_7', icon:'🔥', nome:'Em chamas', desc:'Streak de 7 em algum hábito.',
+  { id:'streak_7', icon:'🔥', nome:'Em chamas', desc:'Streak de 7 em alguma rotina.',
     check: () => habitosAtivos().some(h => habitoStreak(h).atual >= 7) },
-  { id:'streak_30', icon:'🌟', nome:'Mês sólido', desc:'Streak de 30 em algum hábito.',
+  { id:'streak_30', icon:'🌟', nome:'Mês sólido', desc:'Streak de 30 em alguma rotina.',
     check: () => habitosAtivos().some(h => habitoStreak(h).atual >= 30) },
   { id:'treino_1', icon:'🏋️', nome:'Primeiro treino', desc:'Registre seu primeiro treino.',
     check: () => T('treino_sessoes').length > 0 },
@@ -6697,7 +6894,7 @@ reg('retro', {
       + (ano === anoAtual && hoje().slice(5,7) !== '12' ? '<div class="banner acc tiny" style="margin-bottom:10px">O ano ainda está rolando — estes números crescem até dezembro. <i class="fa-solid fa-face-smile-wink" aria-hidden="true"></i></div>' : '')
       + '<div class="grid4" style="margin-bottom:14px">'
       + kpiHTML('✅ tarefas concluídas', fmtNum(tarefas), '')
-      + kpiHTML('🔁 dias com hábitos', fmtNum(diasComHabito), 'de ' + (ano === anoAtual ? diffDias(ini, hoje()) + 1 : 365))
+      + kpiHTML('🔁 dias com rotinas', fmtNum(diasComHabito), 'de ' + (ano === anoAtual ? diffDias(ini, hoje()) + 1 : 365))
       + kpiHTML('🏃 km corridos', fmtNum(km, 1), corridasAno.length + ' corridas')
       + kpiHTML('🏋️ treinos', fmtNum(treinos), '')
       + kpiHTML('📚 livros concluídos', fmtNum(livros), fmtNum(paginas) + ' páginas')

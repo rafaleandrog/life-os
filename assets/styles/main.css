@@ -166,7 +166,7 @@ hr.sep{border:none;border-top:1px solid var(--line-strong);margin:12px 0}
 .select{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%237F8582'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 11px center;padding-right:28px}
 @media (max-width:899px){.input,.select{height:44px;font-size:16px}}
 .field{display:flex;flex-direction:column;gap:5px;margin-bottom:12px}
-.field>label{font-size:12px;font-weight:500;color:var(--txt2)}
+.field>label,.field>.lb{font-size:12px;font-weight:500;color:var(--txt2)}
 .frow{display:flex;gap:10px;flex-wrap:wrap}
 .frow>.field{flex:1;min-width:0}
 .checkline{display:flex;align-items:center;gap:9px;cursor:pointer;font-size:13.5px;padding:4px 0}
@@ -231,15 +231,20 @@ hr.sep{border:none;border-top:1px solid var(--line-strong);margin:12px 0}
 
 /* ---------- Toast ---------- */
 #toasts{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(var(--tabbar-h) + 18px + env(safe-area-inset-bottom));
-  z-index:90;display:flex;flex-direction:column;gap:8px;align-items:center;width:max-content;max-width:92vw}
+  z-index:10000;display:flex;flex-direction:column;gap:8px;align-items:center;width:max-content;max-width:92vw}
 @media (min-width:900px){#toasts{bottom:24px}}
+/* no celular os botões do modal ficam embaixo: com um aberto, o aviso vai para o topo (por cima do Entrar com Google). Só o Desfazer recebe toque. */
+#toasts{pointer-events:none}
+.toast button{pointer-events:auto}
+@media (max-width:899px){body:has(#overlays .overlay) #toasts,body:has(#gaveta.on) #toasts{top:calc(8px + env(safe-area-inset-top));bottom:auto}}
 .toast{background:var(--elev);border:1px solid var(--border);color:var(--txt);padding:10px 14px;border-radius:8px;
   box-shadow:var(--shadow);display:flex;align-items:center;gap:12px;font-weight:600;font-size:13.5px;animation:up .2s;max-width:92vw}
-.toast button{border:none;background:none;color:var(--acc);font-weight:800;cursor:pointer;font-size:13.5px;padding:0}
+.toast button{border:none;background:none;color:var(--acc);font-weight:800;cursor:pointer;font-size:13.5px;min-width:44px;min-height:44px;margin:-10px -8px -10px auto;padding:0 8px;flex:none}
+.toast small{display:block;margin-top:2px;font-weight:500;font-size:12.5px;color:var(--txt2)}
 
 /* ---------- Menu ➕ (radial/grade) ---------- */
 .fabmenu{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;padding:4px 2px 8px}
-.fabmenu button{background:var(--elev);border:1px solid var(--border);border-radius:8px;padding:14px 6px;cursor:pointer;
+.fabmenu button{min-width:0;background:var(--elev);border:1px solid var(--border);border-radius:8px;padding:14px 6px;cursor:pointer;
   display:flex;flex-direction:column;align-items:center;gap:6px;color:var(--txt);font-weight:600;font-size:12.5px;transition:all .12s}
 .fabmenu button:hover{border-color:var(--acc);background:var(--acc-soft)}
 .fabmenu .em{font-size:23px}
@@ -315,17 +320,26 @@ hr.sep{border:none;border-top:1px solid var(--line-strong);margin:12px 0}
 
 /* ---------- Quick add / parser ---------- */
 .qa-box{position:relative}
-.qa-tokens{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;min-height:4px}
+.qa-tokens{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;min-height:4px}
 .tok{display:inline-flex;align-items:center;gap:5px;padding:3px 10px;border-radius:7px;font-size:12px;font-weight:700;animation:up .15s}
 .tok.dt{background:var(--ok-soft);color:var(--ok)} .tok.hr{background:rgba(106,168,255,.14);color:var(--p3)}
 .tok.rec{background:var(--acc-soft);color:var(--acc)} .tok.proj{background:var(--warn-soft);color:var(--warn)}
 .tok.tag{background:rgba(106,168,255,.14);color:var(--p3)} .tok.pri{background:var(--err-soft);color:var(--err)}
 .tok.dur{background:rgba(192,132,252,.16);color:#c084fc}
-.tok button{border:none;background:none;color:inherit;cursor:pointer;padding:0;font-size:11px;opacity:.7}
+.tok.meta{background:var(--acc-soft);color:var(--acc)}
+.tok{max-width:100%;min-height:36px}.tok>span{min-width:0;overflow-wrap:anywhere}
+.tok button{flex:none;width:44px;height:44px;margin:-4px -10px -4px -8px;border:none;background:none;color:inherit;cursor:pointer;padding:0;font-size:12px;opacity:.8}
+/* no celular a folha cresce com a lista; solta, ela ficava cortada no pé da tela */
+@media (max-width:899px){.box .qa-ac{position:static;margin-top:4px}}
+.qa-ac-n{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.qa-metas{display:flex;flex-direction:column;gap:8px}
+.qa-metas .btn{height:auto;min-height:44px;padding:8px 12px;justify-content:flex-start;text-align:left;white-space:normal}
+.qa-metas .btn span{min-width:0;overflow-wrap:anywhere}.qa-metas small{display:block;color:var(--txt2);font-weight:400}
+.qa-perg>p{overflow-wrap:anywhere}.qa-perg-pe{flex-wrap:wrap;gap:8px}.qa-perg-pe .btn{min-height:44px}
 .qa-inwrap{position:relative}
 .qa-ac{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:55;background:var(--elev);
   border:1px solid var(--border);border-radius:10px;box-shadow:0 8px 18px rgba(0,0,0,.4);overflow:hidden auto;max-height:260px}
-.qa-ac-item{display:flex;align-items:center;gap:8px;padding:9px 12px;cursor:pointer;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.qa-ac-item{display:flex;align-items:center;gap:8px;min-height:44px;padding:9px 12px;cursor:pointer;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .qa-ac-item.on,.qa-ac-item:hover{background:rgba(47,181,160,.18)}
 .escrita-cards{display:flex;gap:12px;overflow-x:auto;padding:4px 2px 12px;-webkit-overflow-scrolling:touch}
 .txt-card{flex:0 0 218px;background:var(--card);border:1px solid var(--border);border-radius:12px;padding:14px;cursor:pointer;transition:border-color .12s,transform .12s}
@@ -380,6 +394,8 @@ hr.sep{border:none;border-top:1px solid var(--line-strong);margin:12px 0}
   background:var(--elev);color:#fff;font-size:15px;border:1px solid var(--border);cursor:pointer;
   box-shadow:none;display:grid;place-items:center;transition:transform .15s}
 #feedback-fab:hover{opacity:1}
+#feedback-fab.sobre{opacity:0;pointer-events:none}
+@media(max-width:899px){#feedback-fab{bottom:calc(var(--tabbar-h) + 20px + env(safe-area-inset-bottom))}}
 @media(min-width:900px){#feedback-fab{right:28px;bottom:76px}}
 @keyframes pulse{50%{opacity:.35}}
 .fire{animation:firewig 1s ease-in-out infinite alternate;display:inline-block}

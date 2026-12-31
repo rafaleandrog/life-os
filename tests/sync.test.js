@@ -18,14 +18,15 @@ const T = (id, extra) => Object.assign({ id, titulo: 'tarefa ' + id, prioridade:
       if (!u.pathname.startsWith('/rest/v1/')) return r.abort();
       if (derrubarRede) return r.abort();
       const t = u.pathname.replace('/rest/v1/', ''), m = r.request().method();
-      if (m === 'GET') { const body = JSON.stringify(nuvem[t] || []); if (ctl.depoisDaFoto) await ctl.depoisDaFoto(t); // a foto já foi tirada: o que mudar agora não está nela
+      if (m === 'GET') { const body = JSON.stringify(ctl.pagina ? ctl.pagina(t, u, r.request().headers().range) : nuvem[t] || []); if (ctl.depoisDaFoto) await ctl.depoisDaFoto(t); // a foto já foi tirada: o que mudar agora não está nela
         return r.fulfill({ status: 200, contentType: 'application/json', body }); }
+      if (m === 'PATCH') { if (ctl.antesDoPost && await ctl.antesDoPost(t, [JSON.parse(r.request().postData())]) === 'cair') return r.abort(); const k = u.search.slice(1).split('=')[0], id = decodeURIComponent(u.search.split('=eq.')[1].split('&')[0]), y = (nuvem[t] || []).find(z => String(z[k]) === id); if (!y) return r.fulfill({ status: 200, contentType: 'application/json', body: '[]' }); const x = JSON.parse(r.request().postData()); posts.push([t, [id]]); Object.assign(y, x); return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([{ [k]: id }]) }); }
       if (m === 'POST') { const rows = JSON.parse(r.request().postData() || '[]'); if (ctl.antesDoPost && await ctl.antesDoPost(t, rows) === 'cair') return r.abort();
         posts.push([t, rows.map(x => x.id)]);
         for (const x of rows) { nuvem[t] = (nuvem[t] || []).filter(y => y.id !== x.id).concat([x]); } return r.fulfill({ status: 204, body: '' }); }
       if (m === 'DELETE') { if (ctl.antesDoDelete) await ctl.antesDoDelete(t);
         const [k, v] = u.search.slice(1).split('='), id = decodeURIComponent(v).replace(/^eq\./, ''); dels.push([t, id]);
-        nuvem[t] = (nuvem[t] || []).filter(y => String(y[k]) !== id); return r.fulfill({ status: 204, body: '' }); }
+        nuvem[t] = (nuvem[t] || []).filter(y => String(y[k]) !== id); if (ctl.perderResposta) { ctl.perderResposta = false; return r.abort(); } return r.fulfill({ status: 204, body: '' }); }
       r.fulfill({ status: 200, body: '[]' });
     });
     await pg.goto(BASE + '#/geral'); await pg.waitForFunction(() => typeof pullAll === 'function' && typeof S !== 'undefined');
@@ -199,6 +200,63 @@ const T = (id, extra) => Object.assign({ id, titulo: 'tarefa ' + id, prioridade:
       dbUpsert('tarefas', t); });
     const d = await pg.evaluate(() => [S.deadQueue, JSON.parse(localStorage.getItem(LSK.dead))].map(q => q.map(i => i.t + ':' + i.id).join()));
     ok(d[0] === 'tarefas:t2,metas:t1' && d[1] === d[0], 'Ke: recriar o item retira da quarentena só a exclusão dele (' + d[0] + ')');
+  });
+
+  /* ---- apagada em outro aparelho e editada aqui (L): o envio não pode recriar ---- */
+  const apagar = (c, id) => { c.nuvem.tarefas = c.nuvem.tarefas.filter(t => t.id !== id); };
+  const avisos = pg => pg.evaluate(() => [...document.querySelectorAll('.toast')].map(t => t.innerText).join(' | '));
+
+  await cenario('La', base, async (pg, c) => { // o temporizador de envio vence com o download no ar
+    apagar(c, 't2'); await pg.evaluate(() => { window.__env = 0; const f = sb; sb = async (m, cam, ...r) => { if (m !== 'GET' && window.__baixa) window.__env++; return f(m, cam, ...r); }; });
+    c.depoisDaFoto = async t => { if (t !== 'tarefas') return; c.depoisDaFoto = null; await pg.evaluate(() => { window.__baixa = true; dbPatch('tarefas', 't2', { titulo: 'editada' }); dbUpsert('tarefas', { id: 'n1', titulo: 'n1' }); }); await new Promise(k => setTimeout(k, 1300)); await pg.evaluate(() => { window.__baixa = false; }); };
+    await pg.evaluate(() => pullAll(true)); await esperarFila(pg);
+    ok(await pg.evaluate(() => window.__env) === 0, 'La: o envio automático espera o download terminar');
+    ok(!tNuvem(c, 't2') && await titulo(pg, 't2') === undefined && tNuvem(c, 'n1') === 'n1', 'La: a apagada não volta, e o item criado no meio do download chega à nuvem');
+  });
+
+  await cenario('Lb', base, async (pg, c) => { // sem pull no meio: a exclusão só é descoberta no envio
+    apagar(c, 't2'); await pg.evaluate(async () => { dbPatch('tarefas', 't2', { titulo: 'minha edição' }); dbPatch('tarefas', 't1', { titulo: 'segue' }); await flush(true); }); await esperarFila(pg);
+    ok(!tNuvem(c, 't2') && await titulo(pg, 't2') === undefined, 'Lb: apagada na nuvem e editada aqui não é recriada pelo envio');
+    ok(tNuvem(c, 't1') === 'segue', 'Lb: o resto do envio segue normalmente');
+    ok(/"minha edição" foi apagado em outro aparelho/.test(await avisos(pg)), 'Lb: a edição descartada não some calada');
+    await desfazer(pg); await pg.evaluate(() => flush(true)); await esperarFila(pg);
+    ok(tNuvem(c, 't2') === 'minha edição' && await titulo(pg, 't2') === 'minha edição', 'Lb: Desfazer recria o item com a edição');
+    await pg.evaluate(() => dbPatch('tarefas', 't2', { titulo: 'de novo' })); await pg.evaluate(() => pullAll(true)); await esperarFila(pg); ok(tNuvem(c, 't2') === 'de novo', 'Lb: e volta a ser um item normal');
+  });
+
+  await cenario('Lc', base, async (pg, c) => { // sessão expirada: a RLS responde vazio para tudo e recusa a gravação
+    const guardada = c.nuvem.tarefas; c.nuvem.tarefas = []; c.antesDoPost = async () => 'cair';
+    await pg.evaluate(async () => { dbPatch('tarefas', 't1', { titulo: 'não perder' }); await flush(true); });
+    ok(await titulo(pg, 't1') === 'não perder' && await pg.evaluate(() => S.queue.length) === 1, 'Lc: resposta vazia não é prova de exclusão; a edição fica na fila');
+    c.nuvem.tarefas = guardada; c.antesDoPost = null; await pg.evaluate(() => flush(true)); await esperarFila(pg); ok(tNuvem(c, 't1') === 'não perder', 'Lc: e chega quando a sessão volta');
+  });
+
+  await cenario('Ld', base, async (pg, c) => { // criada aqui, enviada, apagada em outro lugar antes de qualquer pull
+    await enviar(pg, () => { dbUpsert('tarefas', { id: 'n1', titulo: 'nova' }); }); ok(tNuvem(c, 'n1') === 'nova', 'Ld: item criado aqui é enviado');
+    apagar(c, 'n1'); await enviar(pg, () => { dbPatch('tarefas', 'n1', { titulo: 'nova 2' }); }); await esperarFila(pg); ok(!tNuvem(c, 'n1'), 'Ld: depois de enviado, vale a mesma regra');
+    c.rede(true); await enviar(pg, () => { dbPatch('tarefas', 't1', { titulo: 'sem rede' }); }); ok(await titulo(pg, 't1') === 'sem rede' && await pg.evaluate(() => S.queue.length) === 1, 'Ld: falha de rede não é exclusão'); c.rede(false);
+    await pg.evaluate(async () => { S.syncPausado = false; await fullPush(); }); await esperarFila(pg); apagar(c, 't2'); await pg.evaluate(() => fullPush()); await esperarFila(pg); ok(tNuvem(c, 't2') === 'tarefa t2' && tNuvem(c, 't1') === 'sem rede', 'Ld: o envio completo (backup, nuvem vazia) continua recriando tudo');
+  });
+
+  await cenario('Le', base, async (pg, c) => { // o DELETE chegou, a resposta não
+    for (const [t, id] of [['tarefas', 't2'], ['metas', 'mt']]) {
+      if (t === 'metas') { c.nuvem.metas = [{ id: 'mt', nome: 'Meta', valor_alvo: 9 }, { id: 'mu', nome: 'Outra', valor_alvo: 1 }]; await pg.evaluate(() => { S.syncPausado = false; return pullAll(true); }); }
+      c.perderResposta = true; await pg.evaluate(async ([t, id]) => { window.__r = { ...dbDelete(t, id) }; S.syncPausado = false; await flush(true); }, [t, id]);
+      ok(!c.nuvem[t].some(x => x.id === id) && await pg.evaluate(() => S.queue.some(q => q.op === 'del')), 'Le: ' + t + ': apagada na nuvem, com a exclusão ainda na fila');
+      await pg.evaluate(async t => { dbUpsert(t, window.__r); S.syncPausado = false; await flush(true); }, t); await esperarFila(pg);
+      ok(c.nuvem[t].some(x => x.id === id) && await pg.evaluate(([t, id]) => !!byId(t, id), [t, id]) && !/apagado em outro aparelho/.test(await avisos(pg)), 'Le: ' + t + ': Desfazer recria, sem o aviso falso');
+    }
+  });
+
+  await cenario('Lf', async (pg, c) => { // mais de uma página: sem order, o banco muda a ordem de uma página para outra
+    c.nuvem.tarefas = Array.from({ length: 1500 }, (_, i) => T('p' + String(i).padStart(4, '0'), { criado_em: new Date(Date.UTC(2026, 0, 1) + (1500 - i) * 60000).toISOString() })); c.nuvem.areas = [{ id: 'z', nome: 'Primeira' }, { id: 'a', nome: 'Segunda' }];
+    let vez = 0; c.ordens = {}; c.pagina = (t, u, faixa) => { const l = (c.nuvem[t] || []).slice(), o = u.searchParams.get('order'); (c.ordens[t] = c.ordens[t] || []).push(o); if (l.length < 1000) return l;
+      if (o) l.sort((x, y) => x.id < y.id ? -1 : 1); else if (vez++ % 2) l.reverse(); const [de, ate] = (faixa || '0-999').split('-').map(Number); return l.slice(de, ate + 1); };
+    await pg.evaluate(ls => { S.queue = []; S.deadQueue = []; S.data.tarefas = ls; S.vistos = { uid: 'u1', t: { tarefas: ls.map(t => t.id) } }; }, c.nuvem.tarefas);
+  }, async (pg, c) => {
+    await pg.evaluate(() => pullAll(true)); const r = await pg.evaluate(() => [S.data.tarefas.length, new Set(S.data.tarefas.map(t => t.id)).size, S.data.tarefas[0].id, S.data.areas.map(a => a.id).join()]);
+    ok(r[0] === 1500 && r[1] === 1500, 'Lf: com 1500 linhas, nenhuma fica fora entre as páginas nem parece apagada (' + r[0] + ')');
+    ok(r[2] === 'p1499' && r[3] === 'z,a' && c.ordens.areas.every(o => !o), 'Lf: a tabela grande vem por data de criação, e a pequena na ordem de sempre');
   });
 
   /* ---- metas, objetivos e missão do dia (M) ---- */

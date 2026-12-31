@@ -292,6 +292,46 @@
 .rv-x{margin-top:20px;font-size:13px}.rv-x summary{cursor:pointer;color:var(--txt2);min-height:32px;display:flex;align-items:center}
 .rv-h{display:grid;grid-template-columns:70px 1fr auto 20px;gap:12px;align-items:center;width:100%;min-height:44px;padding:6px 8px;border:none;border-bottom:1px solid var(--line);background:none;color:var(--txt);cursor:pointer;text-align:left}
 .rv-h:hover{background:var(--hover)}.rv-hd{color:var(--txt2);font-size:13px}.rv-hs{color:var(--txt3);font-size:12.5px}
+/* Fechamento da semana e revisão do trimestre */
+@media (max-width:899px){.pg-a:has(.rv-ab){flex-wrap:wrap;max-width:100%}.rv-ab button{min-height:44px}}
+.fs{max-width:960px}
+.fs .btn,.fs .iconbtn,.fs .input,.fs .select,.fs-ps button{min-height:44px}
+.fs .iconbtn{min-width:44px}
+.fs .input,.fs .select,.fs .textarea{font-size:16px}
+.fs>.btn{margin:0 0 10px}.fs:not(.pg)>.btn{margin-top:14px}
+.fs-ps{display:flex;margin:4px 0 12px}
+.fs-ps button{flex:1;padding:0 6px}
+.fs-c h3,.fs-mr h3{font-size:14.5px;font-weight:600;margin:0;flex:1;min-width:0;overflow-wrap:anywhere}
+.fs-mh{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.fs-mh .fs-n{flex:1;margin:0}
+.fs-mr{padding:8px 0}.fs-mr+.fs-mr{border-top:1px solid var(--line)}
+.fs-n{margin:8px 0 0;font-size:13.5px;color:var(--txt2);line-height:1.45;overflow-wrap:anywhere}
+.fs-n b{color:var(--txt);font-weight:600}
+.pg.fs>.fs-n{margin:4px 0 10px}
+.fs-ok{color:var(--ok)}
+.fs-es{padding-top:8px;border-top:1px solid var(--line)}
+.fs-v{margin:4px 0 8px;font-size:13px;color:var(--txt3);line-height:1.45}
+.fs-lb{display:block;margin:12px 0 5px;font-size:13px;color:var(--txt2)}
+.fs-row{display:flex;gap:8px;align-items:center}
+.fs-row .input{flex:1;min-width:0}.fs-row .btn{flex:none}
+.fs-gp{margin:16px 0 4px!important;font-size:13px!important;color:var(--txt2)}
+.fs-tx{flex:1;min-width:0;font-size:14px;overflow-wrap:anywhere;text-align:left}
+.fs-tx small{display:block;margin-top:2px;font-size:12.5px;color:var(--txt3)}
+.fs-li{display:flex;align-items:center;gap:8px;min-height:48px;padding:6px 0;border-bottom:1px solid var(--line)}
+.fs-ul{list-style:none;margin:6px 0 0;padding:0}
+.fs-ul li{display:flex;gap:10px;padding:7px 0;border-bottom:1px solid var(--line)}
+.fs-dt{flex:none;width:72px;font-size:13px;color:var(--txt3)}
+.fs-pd{padding-bottom:8px;border-bottom:1px solid var(--line)}
+.fs-pd .tr{border-bottom:none}
+.fs-mt{flex:1;min-width:0;padding-left:29px;font-size:12.5px;color:var(--txt3);overflow-wrap:anywhere}
+.fs-op{display:flex;align-items:center;gap:10px;width:100%;min-height:48px;padding:6px 8px;border:none;border-bottom:1px solid var(--line);background:none;color:var(--txt);font-family:inherit;cursor:pointer}
+.fs-op>i{color:var(--txt3);width:18px}.fs-op.on>i{color:var(--acc-txt)}.fs-op.on{background:var(--sel)}
+.fs-op:hover{background:var(--hover)}.fs-op:disabled{opacity:.45;cursor:default}
+.fs-dt2 summary{display:flex;align-items:center;min-height:44px;font-size:13px;color:var(--txt2);cursor:pointer}
+.fs-larga{width:100%;margin-top:12px}
+.fs-3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:10px}
+.fs-3 .btn{padding:0 4px}.fs-3 .btn.on{background:var(--acc-soft);border-color:var(--acc);color:var(--acc-txt)}
+.fs-rd{display:flex;gap:8px;margin:4px 0 16px}.fs-rd .btn{flex:1}
 /* triagem */
 .tg-faixa{position:sticky;top:0;z-index:6;display:flex;align-items:center;gap:8px;padding:8px 12px;margin:0 -2px;background:var(--warn-soft);border:1px solid rgba(228,162,27,.4);color:var(--warn);border-radius:var(--r-md);font-size:13px}
 @media (max-width:899px){.tg-faixa{top:8px}}
@@ -427,6 +467,50 @@ button>.fa-solid:only-child,.iconbtn>.fa-solid,.tb .fa-solid{margin-right:0}
 .fc-am{width:100%;min-height:44px}
 .fc-ou{margin:14px 0 8px;font-size:12px;color:var(--txt3);text-align:center}
 .fc-dt{display:flex;gap:8px}.fc-dt input{flex:1;min-height:44px;font-size:16px}
+/* Fase 4: missão do dia (Principal, Planejar o dia e modais) */
+.ms,.ms-convite{max-width:960px}
+.ms{margin:0 0 14px}
+.ms-tri{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;font-size:13px;color:var(--txt2)}
+.ms-tri b{color:var(--txt);font-weight:600}
+.ms-tri p{flex-basis:100%;margin:4px 0 0;font-family:var(--serif);font-size:17px;line-height:1.35;color:var(--txt);overflow-wrap:anywhere}
+.ms-convite{display:flex;align-items:center;gap:9px;width:100%;min-height:44px;margin:0 0 12px;padding:4px 0;border:0;background:none;color:var(--txt2);font-size:13.5px;text-align:left;cursor:pointer}
+.ms-convite i{color:var(--acc-txt)}
+.ms-metas{display:grid;gap:0 20px;margin:8px 0 12px}
+@media (min-width:900px){.ms-metas{grid-template-columns:repeat(3,minmax(0,1fr));align-items:start}}
+.ms-meta{display:grid;gap:5px;width:100%;min-width:0;min-height:44px;padding:8px 0;border:0;background:none;color:var(--txt);text-align:left;cursor:pointer}
+.ms-mn{font-size:13.5px;font-weight:500;line-height:1.35;overflow-wrap:anywhere}
+.ms-mb{display:block;height:5px;border-radius:3px;background:rgba(255,255,255,.09);overflow:hidden}
+.ms-mb>i{display:block;height:100%;background:var(--acc);border-radius:3px}
+.ms-meta.batida .ms-mb>i{background:var(--ok)}.ms-meta.risco .ms-mb>i{background:var(--warn)}.ms-meta.vencida .ms-mb>i{background:var(--err)}
+.ms-mv{font-size:12px;color:var(--txt2);overflow-wrap:anywhere}
+.ms-px{justify-content:flex-start;padding:0;color:var(--acc-txt)}
+.ms-c{padding:14px 16px;border:1px solid color-mix(in srgb,var(--acc) 40%,var(--line));border-radius:var(--r-card);background:var(--raised)}
+.ms-c.fechada{border-color:var(--line-strong)}
+.ms-c h2{display:flex;align-items:center;gap:7px;margin:0 0 6px;font-size:12.5px;font-weight:600;color:var(--acc-txt)}
+.ms-nome{display:block;width:100%;margin:0 0 4px;padding:0;border:0;background:none;color:var(--txt);font-size:16px;font-weight:600;line-height:1.35;text-align:left;overflow-wrap:anywhere}
+.ms-abre{min-height:44px;cursor:pointer}
+.ms-p{margin:0 0 8px;font-size:13.5px;line-height:1.45;color:var(--txt2);overflow-wrap:anywhere}
+.ms-r{display:flex;align-items:center;gap:8px;margin:8px 0 4px;font-size:14px}
+.ms-r i{color:var(--acc-txt)}
+.ms .btn,.ms-m .btn,.ms-pl .btn,.fc-b .btn{min-height:44px}
+.ms-bt{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0 4px}
+.ms-bt .btn{padding:0 8px}
+.ms-bt .primary{grid-column:1/-1}
+.ms-larga{width:100%}
+@media (min-width:900px){.ms-c .ms-bt{display:flex}.ms-c .ms-bt .btn{padding:0 16px}.ms-c .ms-larga{width:auto}}
+.ms-ops{display:grid;gap:8px;margin:0 0 10px}
+.ms-op{display:flex;align-items:flex-start;gap:11px;width:100%;min-height:48px;padding:11px 12px;border:1px solid var(--line-strong);border-radius:var(--r-card);background:none;color:var(--txt);text-align:left;cursor:pointer}
+.ms-op:hover{background:var(--hover)}
+.ms-op>i{width:18px;margin-top:3px;text-align:center;color:var(--acc-txt)}
+.ms-op span{flex:1;min-width:0}
+.ms-op b{display:block;font-size:14px;font-weight:500;line-height:1.4;overflow-wrap:anywhere}
+.ms-op small{display:block;margin-top:2px;font-size:12px;color:var(--txt2);overflow-wrap:anywhere}
+.ms-op em{font-style:normal;color:var(--acc-txt)}
+.ms-novo{margin-bottom:8px;border-style:dashed}
+.ms-m .input{min-width:0;min-height:44px;font-size:16px}
+.ms-dica{margin:0 0 8px;font-size:12px;line-height:1.4;color:var(--txt2)}
+.ms-err{margin:0;font-size:13px;color:var(--err)}
+.cm.ms-mk{color:var(--acc-on);background:var(--acc);border-color:var(--acc);font-weight:600}
 
 /* Geral: vistas, concluídas e backlog */
 .g-vistas{display:flex;flex-wrap:wrap;gap:8px;margin:2px 0 10px}
@@ -459,3 +543,12 @@ button>.fa-solid:only-child,.iconbtn>.fa-solid,.tb .fa-solid{margin-right:0}
 .pj-ac{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 10px}
 .pg-h+.bn-b,.pg-h+.hj-plan{margin-top:8px}
 .tar-vistas .chip{flex:none} /* as vistas rolam de lado; sem isto os rótulos se sobrepõem */
+
+/* metas agendadas para o trimestre novo, excesso de metas-chave e mudança de prazo nos focos */
+.fs-ag{margin-bottom:14px}
+.fs-ag .btn{margin-top:10px}
+.fs-ag small i,.fs-muda i{width:16px;text-align:center}
+.mt-exc{flex-wrap:wrap}
+.mt-exc .bn-t{flex:1 1 180px}
+.mt-exc .btn{min-height:44px;color:var(--txt)}
+.fs-tx small.fs-muda{color:var(--warn)}

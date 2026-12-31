@@ -43,7 +43,7 @@ const MENU = [
   // telas de tarefas: só três (o resto é painel dentro delas)
   ['hoje','','Principal'], ['agenda','','Agenda'], ['geral','','Geral'],
   // demais módulos
-  ['habitos','','Hábitos'], ['treino','','Treino'], ['leitura','','Leitura'],
+  ['habitos','','Rotinas'], ['treino','','Treino'], ['leitura','','Leitura'],
   ['escrita','','Escrita'], ['metas','','Metas'], ['financas','','Finanças'], ['dashboard','','Dashboard'],
   ['retro','','Retro'], ['config','','Config'],
   // rotas internas (abertas de dentro da Principal): fora do menu
@@ -89,7 +89,8 @@ act('nav-close', el => { closeModal(); nav(el.dataset.r); });
 
 /* ============ MENU + (registro em ≤ 2 toques) ============ */
 const FAB_ITENS = [
-  ['qa-tarefa','circle-check','Tarefa'], ['qa-habito','repeat','Hábito'], ['qa-treino','dumbbell','Treino'],
+  ['qa-tarefa','circle-check','Tarefa'], ['qa-missao','crosshairs','Missão de hoje'], ['qa-avanco','bullseye','Avanço de meta'],
+  ['qa-habito','repeat','Rotina'], ['qa-treino','dumbbell','Treino'],
   ['qa-corrida','person-running','Corrida'], ['qa-leitura','book-open','Leitura'], ['qa-gasto','money-bill-transfer','Gasto'],
   ['qa-aporte','chart-line','Aporte'], ['qa-peso','scale-balanced','Peso']
   // ['qa-bloco','stopwatch','Bloco']  // OCULTO junto com a Agenda (blocos de tempo desativados)

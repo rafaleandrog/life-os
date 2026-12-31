@@ -27,14 +27,16 @@ function legendaAgenda() {
   const chaves = FRENTES_AGENDA.slice();
   const temSem = eventosAtivos().some(e => chaveCalendario(e) === SEM_FRENTE) || T('tarefas').some(t => aberta(t) && t.vencimento && chaveTarefa(t) === SEM_FRENTE);
   if (temSem) chaves.push(SEM_FRENTE);
+  if (habitosAtivos().some(h => h.hora)) chaves.push(ROTINAS_AG);
   return '<div class="ag-leg" role="group" aria-label="Frentes">' + chaves.map(k => {
     const off = AG.ocultos.has(k);
-    return '<button class="ag-lg' + (off ? ' off' : '') + '" data-act="ag-leg" data-k="' + esc(k) + '" aria-pressed="' + !off + '"><i style="--c:' + corCalendario(k) + '"></i>' + esc(k) + '</button>';
+    return '<button class="ag-lg' + (off ? ' off' : '') + '" data-act="ag-leg" data-k="' + esc(k) + '" aria-pressed="' + !off + '"><i style="--c:' + (k === ROTINAS_AG ? COR_ROTINA : corCalendario(k)) + '"></i>' + esc(k) + '</button>';
   }).join('') + '</div>';
 }
 act('ag-leg', el => { const k = el.dataset.k; if (AG.ocultos.has(k)) AG.ocultos.delete(k); else AG.ocultos.add(k); render({ manterScroll: true, semFade: true }); });
 const visivel = e => !AG.ocultos.has(chaveCalendario(e));
 const tarefaVisivel = t => !AG.ocultos.has(chaveTarefa(t));
+const rotinasDoDiaAg = d => AG.ocultos.has(ROTINAS_AG) ? [] : rotinasDoDia(d);
 const tarefasDoDiaAg = d => tarefasAbertasDoDia(d).filter(tarefaVisivel);
 function cabecalhoAgenda(visao, data) {
   const seg = [['dia', 'Dia'], ['semana', 'Semana'], ['agenda', 'Lista']];
@@ -59,6 +61,7 @@ function blocosAgendaDia(data) {
   const blocos = [], pz = [];
   for (const x of eventosDoDia(data, eventosAtivos().filter(visivel)).timed) blocos.push({ tipo: 'ev', ini: x.ini, fim: x.fim, e: x.e });
   for (const t of tarefasDoDiaAg(data)) { const b = blocoDeTarefa(t); if (b) blocos.push({ tipo: 'ta', ini: b.ini, fim: b.fim, t }); else { const z = prazoDeTarefa(t); if (z) pz.push({ tipo: 'pz', ini: z.ini, fim: z.fim, t, col: 0, cols: 1 }); } }
+  for (const r of rotinasDoDiaAg(data)) blocos.push({ tipo: 'ro', ini: r.ini, fim: r.fim, h: r.h, feita: r.feita, data });
   return layoutBlocos(blocos).concat(pz);
 }
 function blocoHTML(b) {
@@ -71,6 +74,7 @@ function blocoHTML(b) {
     return '<div class="ag-ev' + (e.status === 'provisorio' ? ' prov' : '') + (curto ? ' curto' : '') + '" style="' + pos + ';--c:' + corEvento(e) + '" title="' + esc(e.titulo + ' · ' + hm + (e.local ? ' · ' + e.local : '')) + '">'
       + '<b>' + esc(e.titulo) + '</b>' + (curto ? '<span>' + minParaHM(b.ini) + '</span>' : '<span>' + hm + '</span>' + (e.local && h > 52 ? '<span>' + esc(e.local) + '</span>' : '')) + '</div>';
   }
+  if (b.tipo === 'ro') return '<button class="ag-ev ag-ta ag-ro' + (b.feita ? ' feita' : '') + (b.fim - b.ini <= 30 ? ' curto' : '') + '" style="' + pos + ';--c:' + COR_ROTINA + '" data-act="ag-rotina" data-id="' + b.h.id + '" data-d="' + b.data + '" title="' + esc('Rotina: ' + b.h.nome + ' · ' + hm + (b.feita ? ' · feita' : '')) + '"><b><i class="fa-solid fa-' + (b.feita ? 'check' : 'repeat') + '" aria-hidden="true"></i> ' + nomeRotina(b.h) + '</b><span>' + (b.fim - b.ini <= 30 ? minParaHM(b.ini) : hm) + '</span></button>';
   const t = b.t, curto = (b.fim - b.ini) <= 30;
   if (b.tipo === 'pz') return '<button class="ag-ev ag-pz curto" style="top:' + (top - 11).toFixed(1) + 'px;--c:' + corTarefa(t) + '" data-act="tt-abrir" data-id="' + t.id + '" title="' + esc('Prazo ' + minParaHM(b.ini) + ': ' + t.titulo) + '"><i class="fa-solid fa-flag" aria-hidden="true"></i><b>' + minParaHM(b.ini) + ' · ' + esc(t.titulo) + '</b></button>';
   return '<button class="ag-ev ag-ta' + (curto ? ' curto' : '') + '" style="' + pos + ';--c:' + corTarefa(t) + '" data-act="tt-abrir" data-id="' + t.id + '" title="' + esc('Tarefa: ' + t.titulo + ' · ' + hm) + '"><b><i class="fa-solid fa-check" aria-hidden="true"></i> ' + esc(t.titulo) + '</b><span>' + (curto ? minParaHM(b.ini) : hm) + '</span></button>';
@@ -102,6 +106,7 @@ function listaAgendaHTML(data) {
     for (const x of dia) linhas.push({ k: -1, h: '<div class="al-i"><span class="al-h">Dia inteiro</span><i class="al-b" style="--c:' + corEvento(x.e) + '"></i><div class="al-c"><b>' + esc(x.e.titulo) + '</b><small>' + esc(chaveCalendario(x.e)) + '</small></div></div>' });
     for (const x of timed) linhas.push({ k: x.ini, h: '<div class="al-i' + (x.e.status === 'provisorio' ? ' prov' : '') + '"><span class="al-h">' + minParaHM(x.ini) + '<small>' + minParaHM(x.fim >= 1440 ? 0 : x.fim) + '</small></span><i class="al-b" style="--c:' + corEvento(x.e) + '"></i><div class="al-c"><b>' + esc(x.e.titulo) + '</b><small>' + esc(chaveCalendario(x.e)) + (x.e.local ? ' · ' + esc(x.e.local) : '') + (x.e.status === 'provisorio' ? ' · provisório' : '') + '</small></div></div>' });
     for (const t of ts) linhas.push({ k: t.hora ? hmParaMin(t.hora) : 2000, h: '<div class="al-i ta" role="button" tabindex="0" data-act="tt-abrir" data-id="' + t.id + '"><span class="al-h">' + (t.hora ? fmtHora(t.hora) : 'Sem horário') + '</span><i class="al-b tarefa" style="--c:' + corTarefa(t) + '"></i><div class="al-c"><b>' + esc(t.titulo) + '</b><small>' + ICO.revisar + ' ' + esc(chaveTarefa(t)) + (duracaoMin(t) ? ' · ' + fmtHoras(duracaoMin(t)) : (t.hora ? ' · prazo' : '')) + '</small></div></div>' });
+    for (const r of rotinasDoDiaAg(d)) linhas.push({ k: r.ini, h: '<div class="al-i ta' + (r.feita ? ' feita' : '') + '" role="button" tabindex="0" data-act="ag-rotina" data-id="' + r.h.id + '" data-d="' + d + '"><span class="al-h">' + fmtHora(r.h.hora) + '</span><i class="al-b tarefa" style="--c:' + COR_ROTINA + '"></i><div class="al-c"><b>' + nomeRotina(r.h) + '</b><small><i class="fa-solid fa-' + (r.feita ? 'check' : 'repeat') + '" aria-hidden="true"></i> Rotina' + (r.feita ? ' · feita' : '') + (r.h.duracao_min ? ' · ' + fmtHoras(r.h.duracao_min) : '') + '</small></div></div>' });
     if (!linhas.length && d !== data) continue;
     alguma = alguma || linhas.length > 0;
     const dt = pDate(d);
@@ -110,6 +115,22 @@ function listaAgendaHTML(data) {
   }
   return html || vazioHTML('Nada na agenda nos próximos dias.');
 }
+/* toque na rotina: ver, marcar (hoje ou dias passados) e editar */
+act('ag-rotina', el => {
+  const h = byId('habitos', el.dataset.id), d = el.dataset.d; if (!h) return;
+  const feita = diaFeito(h, d), m = byId('metas', h.meta_id);
+  modal('<div class="bx-h"><div class="h2">' + nomeRotina(h) + '</div><button class="iconbtn" data-act="m-close" aria-label="Fechar"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
+    + '<p class="muted">' + fmtData(d) + ' às ' + fmtHora(h.hora) + (h.duracao_min ? ' · ' + fmtHoras(h.duracao_min) : '') + (m ? '<br>Meta: ' + esc(m.nome) : '') + (h.versao_minima ? '<br>Versão mínima: ' + esc(h.versao_minima) : '') + '</p>'
+    + '<div class="bx-foot"><button class="btn ghost" data-act="ag-rotina-editar" data-id="' + h.id + '"><i class="fa-solid fa-pen" aria-hidden="true"></i> Editar</button>'
+    + (d <= spHoje() && !h.fonte_auto ? '<button class="btn primary" data-act="ag-rotina-marcar" data-id="' + h.id + '" data-d="' + d + '"><i class="fa-solid fa-' + (feita ? 'rotate-left' : 'check') + '" aria-hidden="true"></i> ' + (feita ? 'Desmarcar' : 'Marcar como feita') + '</button>' : '') + '</div>');
+});
+act('ag-rotina-editar', el => { closeModal(); Actions['hab-edit'](el); });
+act('ag-rotina-marcar', el => {
+  const h = byId('habitos', el.dataset.id), d = el.dataset.d; if (!h) return;
+  const r = regDoDia(h, d), v = r ? Number(r.valor) || 0 : 0; // por quantidade: completa o que falta, ou zera
+  marcarHabito(h, h.tipo === 'quantidade' ? (diaFeito(h, d) ? -v : Number(h.meta_quantidade || 1) - v) : undefined, d);
+  closeModal(); render({ manterScroll: true, semFade: true });
+});
 reg('agenda', {
   titulo: 'Agenda',
   render: (params) => {

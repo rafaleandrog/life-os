@@ -77,7 +77,7 @@ const COLS = {
   projetos:['id','area_id','nome','icone','status','prazo','criado_em','tipo','pai_id','meta_id'],
   secoes:['id','projeto_id','nome','ordem'],
   etiquetas:['id','nome','cor'],
-  tarefas:['id','titulo','descricao','area_id','projeto_id','secao_id','vencimento','hora','prioridade','estimativa_min','recorrencia','subtarefas','etiquetas','comentarios','links','ordem','origem','abandonada','concluida','concluida_em','criado_em','bloco_id','tipo_acao','urgencia','responder_a','meta_id','versao_minima'],
+  tarefas:['id','titulo','descricao','area_id','projeto_id','secao_id','vencimento','hora','prioridade','estimativa_min','recorrencia','subtarefas','etiquetas','comentarios','links','ordem','origem','abandonada','concluida','concluida_em','criado_em','bloco_id','tipo_acao','urgencia','responder_a','meta_id','versao_minima','formato'],
   filtros:['id','nome','criterios','ordem'],
   habitos:['id','nome','icone','area_id','tipo','meta_quantidade','unidade','freq_semanal','dias_ativos','tolerancia_streak','fonte_auto','ativo','criado_em','meta_id','hora','duracao_min','versao_minima'],
   habito_registros:['id','habito_id','data','valor'],
@@ -138,6 +138,11 @@ function loadLocal() {
   dedupPorId(); // consolida qualquer id repetido herdado de cache corrompido
   try { S.queue = JSON.parse(localStorage.getItem(LSK.queue) || '[]'); } catch(_) { S.queue = []; }
   try { S.deadQueue = JSON.parse(localStorage.getItem(LSK.dead) || '[]'); } catch(_) { S.deadQueue = []; }
+  // fila gravada pela versão anterior: dias e metas iam por linha inteira, e os vazios apagariam o que há na nuvem. Uma vez só
+  if (!FLAGS.filaPorColuna) {
+    for (const it of [...S.queue, ...S.deadQueue]) if (it.op === 'up' && it.rows && POR_COLUNA.has(it.t)) it.rows = it.rows.map(r => Object.fromEntries(Object.entries(r).filter(([, v]) => v !== null)));
+    FLAGS.filaPorColuna = 1; saveFlags(); saveQueue(); saveDead();
+  }
   try { const v = JSON.parse(localStorage.getItem(LSK.vistos) || 'null'); if (v && v.t) S.vistos = v; } catch(_) {}
 }
 /* Deduplicação defensiva: nunca manter dois registros com a MESMA chave primária
@@ -161,33 +166,54 @@ const saveCfg = () => localStorage.setItem(LSK.cfg, JSON.stringify(CFG));
 const T = t => S.data[t] || [];
 const byId = (t, id) => T(t).find(r => r[TABLES[t]] === id);
 const ordenar = (arr, fn, desc) => [...arr].sort((a, b) => { const x = fn(a), y = fn(b); return (x<y?-1:x>y?1:0) * (desc?-1:1); });
+/* Tabelas em que cada coluna é lançada num momento e talvez num aparelho (metas: o nome aqui, a virada do trimestre lá; dias: energia de manhã no celular, missão no
+   computador). Delas vai para a fila só o que mudou: a linha inteira levaria o valor velho das outras colunas e
+   apagaria o que outro aparelho lançou. No banco, o upsert só mexe nas colunas enviadas; na criação, as que faltam
+   ficam com o padrão. */
+const POR_COLUNA = new Set(['dias', 'metas']);
+const GRUPOS_COLUNA = [c => c.startsWith('missao_'), c => c === 'status' || c === 'concluida']; // vão sempre juntas
+const colunasMudadas = (t, antes, row) => { const pk = TABLES[t], v = x => x === undefined ? null : x, out = { [pk]: row[pk] };
+  for (const c of COLS[t]) if (c !== pk && (antes ? JSON.stringify(v(antes[c])) !== JSON.stringify(v(row[c])) : row[c] !== undefined)) out[c] = v(row[c]);
+  // a resposta de uma missão não pode cair em outra, escolhida em outro aparelho; nem a situação da meta desmentir concluida
+  for (const g of GRUPOS_COLUNA) { const cs = COLS[t].filter(g); if (cs.some(c => c in out)) for (const c of cs) out[c] = v(row[c]); }
+  return out; };
+function enviarMudanca(t, antes, row) {
+  if (!POR_COLUNA.has(t)) { enqueue('up', t, [row]); return; }
+  const m = colunasMudadas(t, antes, row);
+  if (!antes && t === 'metas') for (const c of COLS[t]) if (!(c in m)) m[c] = null; // criação ou volta: linha completa (nome e alvo são obrigatórios)
+  if (!antes || Object.keys(m).length > 1) enqueue('up', t, [m]);
+}
 function dbUpsert(t, row) {
   const pk = TABLES[t];
   if (row[pk] === undefined || row[pk] === null) row[pk] = pk === 'id' ? uid() : row[pk];
   if (!row.criado_em && ['areas','projetos','tarefas','habitos','lancamentos_financeiros','investimentos_ativos','investimentos_movimentos','treino_planilhas','treino_sessoes','corridas','livros','artigos','leitura_notas','textos','revisoes','metas','objetivos','feedback','alimentos','nutricao_registros','nutricao_refeicoes'].includes(t)) row.criado_em = nowISO();
   const arr = T(t);
-  const i = arr.findIndex(r => r[pk] === row[pk]);
+  const i = arr.findIndex(r => r[pk] === row[pk]), antes = i < 0 ? null : arr[i];
   if (i < 0) arr.push(row); else arr[i] = row;
-  enqueue('up', t, [row]);
+  enviarMudanca(t, antes === row ? null : antes, row);
   saveLocal();
+  if (window.aoMudarDado) aoMudarDado(t, antes, row); // missão do dia (missao.js)
   return row;
 }
 function dbPatch(t, id, patch) {
   const row = byId(t, id);
   if (!row) return null;
+  const antes = { ...row };
   Object.assign(row, patch);
-  enqueue('up', t, [row]);
+  enviarMudanca(t, antes, row);
   saveLocal();
+  if (window.aoMudarDado) aoMudarDado(t, antes, row);
   return row;
 }
-function dbDelete(t, id) {
+function dbDelete(t, id, se) { // se: só apaga na nuvem se ela ainda estiver igual (ver reabrirTarefa)
   const pk = TABLES[t];
   const arr = T(t);
   const i = arr.findIndex(r => r[pk] === id);
   if (i < 0) return null;
   const [row] = arr.splice(i, 1);
-  enqueue('del', t, id);
+  enqueue('del', t, id, se);
   saveLocal();
+  if (window.aoMudarDado) aoMudarDado(t, row, null);
   return row;
 }
 /* configurações sincronizadas (tabela configuracoes) */
