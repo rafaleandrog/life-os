@@ -1678,11 +1678,18 @@ function nlAcharMeta(s, escolhas) { // {ini, fim, raw, frag, metas}: 1 meta = ac
   }
   return ambiguo || nada;
 }
+const dataExiste = iso => { const [a, m, d] = iso.split('-').map(Number); return m >= 1 && m <= 12 && d >= 1 && d <= new Date(a, m, 0).getDate(); };
+/* fração antes de medida ("1/2 kg", "3/4 de xícara") não é data */
+const NL_MEDIDA = /^\s+(?:de\s+)?(?:kg|quilos?|mg|g|gramas?|ml|l|litros?|cm|km|metros?|x[íi]caras?|colher(?:es)?|copos?|d[úu]zias?|horas?)(?![\p{L}\d])/iu;
 /* escolhas: { nome da meta: id } já escolhidos na lista de sugestões (duas metas podem ter o mesmo nome) */
 function parseNL(txt, escolhas) {
   let s = ' ' + String(txt || '') + ' ';
   const toks = [];
-  const eat = (re, fn) => { const m = s.match(re); if (m) { s = s.replace(re, ' '); fn(m); } return !!m; };
+  // fn devolve false quando o trecho não vale (hora 25:00, dia 31/02): ele fica no título e a busca segue
+  const eat = (re, fn) => {
+    for (const m of s.matchAll(new RegExp(re.source, re.flags + 'g'))) if (fn(m) !== false) { s = s.slice(0, m.index) + ' ' + s.slice(m.index + m[0].length); return true; }
+    return false;
+  };
   const out = { titulo:'', vencimento:null, hora:null, recorrencia:null, prioridade:4, projeto_id:null, projetoDesconhecido:null, estimativa_min:null, etiquetas:[], etiquetasNovas:[], links:[], tokens:toks,
     meta_id:null, metasPossiveis:null, metaDesconhecida:null, missao:false };
   const h0 = spHoje();
@@ -1698,19 +1705,20 @@ function parseNL(txt, escolhas) {
   // !missao — a tarefa vira a missão de hoje
   eat(/\s!miss(?:ã|a\u0303?)o(?![\p{L}\d_])/iu, m => { out.missao = true; toks.push({tipo:'missao', label:'Missão de hoje', raw:m[0].trim()}); });
   // #projeto — só VINCULA a projeto existente (criar projeto é só pelo formulário, com área obrigatória)
-  eat(/#([\p{L}\d_-]+)/u, m => {
+  // # e @ só no início ou depois de espaço: "joao@contas.com" é texto
+  eat(/\s#([\p{L}\d_-]+)/u, m => {
     const nome = m[1];
     const p = T('projetos').find(x => norm(x.nome).startsWith(norm(nome)));
-    if (p) { out.projeto_id = p.id; toks.push({tipo:'proj', label:p.nome, raw:m[0]}); }
-    else { out.projetoDesconhecido = nome; toks.push({tipo:'proj', label:nome+': projeto novo, criar?', raw:m[0]}); }
+    if (p) { out.projeto_id = p.id; toks.push({tipo:'proj', label:p.nome, raw:m[0].trim()}); }
+    else { out.projetoDesconhecido = nome; toks.push({tipo:'proj', label:nome+': projeto novo, criar?', raw:m[0].trim()}); }
   });
   // @etiquetas (várias)
   for (let g = 0; g < 5; g++) {
-    if (!eat(/@([\p{L}\d_-]+)/u, m => {
+    if (!eat(/\s@([\p{L}\d_-]+)/u, m => {
       const nome = m[1].toLowerCase();
       const e = T('etiquetas').find(x => norm(x.nome) === norm(nome));
-      if (e) { out.etiquetas.push(e.nome); toks.push({tipo:'tag', label:'@ '+e.nome, raw:m[0]}); }
-      else { out.etiquetasNovas.push(nome); out.etiquetas.push(nome); toks.push({tipo:'tag', label:'@ '+nome+' (nova)', raw:m[0]}); }
+      if (e) { out.etiquetas.push(e.nome); toks.push({tipo:'tag', label:'@ '+e.nome, raw:m[0].trim()}); }
+      else { out.etiquetasNovas.push(nome); out.etiquetas.push(nome); toks.push({tipo:'tag', label:'@ '+nome+' (nova)', raw:m[0].trim()}); }
     })) break;
   }
   // prioridade
@@ -1719,10 +1727,10 @@ function parseNL(txt, escolhas) {
   eat(/\bd(\d{1,3})\b/i, m => { out.estimativa_min = Number(m[1]); toks.push({tipo:'dur', label:fmtMin(Number(m[1])), raw:m[0]}); });
   // recorrências (antes das datas)
   const dowAlt = '(?:segunda|ter[cç]a|quarta|quinta|sexta|s[áa]bado|domingo)(?:-feira)?';
-  { const r = recParseTexto(s); if (r) { // "toda terça", "dia sim dia não", "último dia útil", "a cada 2 semanas"…
+  { const r = recParseTexto(s); if (r && !(r.rec.dia < 1 || r.rec.dia > 31)) { // "toda terça", "dia sim dia não", "último dia útil", "a cada 2 semanas"…
       const i = s.indexOf(r.raw); if (i >= 0) s = s.slice(0, i) + ' ' + s.slice(i + r.raw.length);
       out.recorrencia = r.rec; toks.push({tipo:'rec', label:'Repete: ' + recLabel(r.rec), raw:r.raw}); } }
-  eat(/\btodo dia (\d{1,2})\b/i, m => { out.recorrencia = {tipo:'mensal', dia:Number(m[1])}; toks.push({tipo:'rec', label:'todo dia '+m[1], raw:m[0]}); });
+  eat(/\btodo dia (\d{1,2})\b/i, m => { if (m[1] < 1 || m[1] > 31) return false; out.recorrencia = {tipo:'mensal', dia:Number(m[1])}; toks.push({tipo:'rec', label:'todo dia '+m[1], raw:m[0]}); });
   if (!out.recorrencia) eat(/\ba cada (\d{1,3}) dias?\b/i, m => { out.recorrencia = {tipo:'intervalo', intervalo:Number(m[1])}; toks.push({tipo:'rec', label:'a cada '+m[1]+' dias', raw:m[0]}); });
   if (!out.recorrencia) eat(/\b(todo dia|todos os dias|diariamente)\b/i, () => { out.recorrencia = {tipo:'diaria'}; toks.push({tipo:'rec', label:'todo dia', raw:''}); });
   if (!out.recorrencia) eat(new RegExp('\\btodas?\\s+(?:as\\s+)?((?:'+dowAlt+'(?:\\s*(?:,|e)\\s*)?)+)','iu'), m => recSemanal(m));
@@ -1741,15 +1749,19 @@ function parseNL(txt, escolhas) {
   eat(/\bhoje\b/i, m => setData(h0, 'hoje', m[0])) ||
   eat(/\bpr[óo]xima semana\b/i, m => setData(addDias(inicioSemana(h0),8), 'próx. semana', m[0])) ||
   eat(/\bem (\d{1,3}) dias?\b/i, m => setData(addDias(h0, Number(m[1])), 'em '+m[1]+' dias', m[0])) ||
-  eat(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/, m => {
+  eat(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{4}|\d{2}))?\b(?!\/\d)/, m => {
+    if (s[m.index - 1] === '/') return false; // pedaço de algo maior, como 2026/12/10
+    if (!m[3] && /^[123]\/[234]$/.test(m[0]) && Number(m[1]) < Number(m[2]) && NL_MEDIDA.test(s.slice(m.index + m[0].length))) return false; // "1/2 kg"
     let y = m[3] ? (m[3].length === 2 ? 2000+Number(m[3]) : Number(m[3])) : anoDe(h0);
-    let iso = y + '-' + pad2(m[2]) + '-' + pad2(m[1]);
-    if (!m[3] && iso < h0) iso = (y+1) + iso.slice(4);
-    setData(iso, fmtDataCurta(iso) + (m[3]?'/'+y:''), m[0]);
+    const iso = a => a + '-' + pad2(m[2]) + '-' + pad2(m[1]);
+    if (!m[3] && iso(y) < h0) y++;
+    if (!dataExiste(iso(y))) return false;
+    setData(iso(y), fmtDataCurta(iso(y)) + (m[3]?'/'+y:''), m[0]);
   }) ||
-  eat(/\bdia (\d{1,2})\b/i, m => {
-    const dia = Number(m[1]); const d = pDate(h0); let iso = d.getFullYear()+'-'+pad2(d.getMonth()+1)+'-'+pad2(dia);
-    if (iso < h0) { const d2 = new Date(d.getFullYear(), d.getMonth()+1, dia); iso = dISO(d2); }
+  eat(/\bdia (\d{1,2})\b(?![\/:]\d)/i, m => {
+    const dia = Number(m[1]), d = pDate(h0); if (dia < 1 || dia > 31) return false;
+    let iso, i = 0; // o próximo mês que tem esse dia: "dia 31" em fevereiro é 31 de março
+    do { const p = new Date(d.getFullYear(), d.getMonth() + i++, 1); iso = p.getFullYear()+'-'+pad2(p.getMonth()+1)+'-'+pad2(dia); } while (iso < h0 || !dataExiste(iso));
     setData(iso, 'dia '+dia, m[0]);
   }) ||
   eat(new RegExp('\\b(?:pr[óo]xima\\s+)?('+dowAlt+')\\b','iu'), m => {
@@ -1757,14 +1769,12 @@ function parseNL(txt, escolhas) {
     if (dow !== undefined) setData(proxDow(dow), DIAS_SEM_FULL[dow], m[0]);
   });
   // hora
-  const setHora = (h, mi, raw) => { h = Number(h); mi = Number(mi||0);
-    if (h >= 0 && h <= 23 && mi <= 59) { out.hora = pad2(h)+':'+pad2(mi); toks.push({tipo:'hora', label:pad2(h)+':'+pad2(mi), raw: pre && String(txt).includes(pre+' '+raw) ? pre+' '+raw : raw}); } };
-  const as = /\s[àa]s\s+(?=\d{1,2}(?::\d{2}|h(?:\d{2})?)\b)/i; // "às 9h": o "às" vai junto com a hora
-  const pre = (s.match(as) || [''])[0].trim();
-  s = s.replace(as, ' ');
-  eat(/\b(\d{1,2}):(\d{2})\b/, m => setHora(m[1], m[2], m[0])) ||
-  eat(/\b(\d{1,2})h(\d{2})?\b/i, m => setHora(m[1], m[2], m[0])) ||
-  eat(/\s[àa]s (\d{1,2})\b/i, m => setHora(m[1], 0, m[0].trim()));
+  const setHora = m => { const h = Number(m[2]), mi = Number(m[3] || m[4] || 0); if (h > 23 || mi > 59 || s[m.index - 1] === ':') return false;
+    const inteiro = m[0].trim(), raw = String(txt).includes(inteiro) ? inteiro : inteiro.replace(/^[àa]s\s+/i, '');
+    out.hora = pad2(h)+':'+pad2(mi); toks.push({tipo:'hora', label:out.hora, raw}); };
+  // o "às" sai só quando é o da hora lida; sem "h" nem ":", a hora só vale com "às" acentuado ("Levar as 3 caixas" é texto)
+  eat(/(\s[àa]s\s+|\b)(\d{1,2})(?::(\d{2})|h(\d{2})?)\b(?!:\d)/i, setHora) ||
+  eat(/(\sàs\s+)(\d{1,2})\b(?![:\/.,]\d)/i, setHora);
   // completa recorrência sem data explícita: primeira ocorrência = hoje, se hoje já bate com a regra
   if (out.recorrencia) {
     const r = out.recorrencia;
@@ -1874,7 +1884,7 @@ function qaResolverMissao(p, ctx, criar) {
 function acAtualizar(inp) {
   const box = qaBox(inp); const ac = box && box.querySelector('.qa-ac'); if (!ac) return;
   const pos = inp.selectionStart != null ? inp.selectionStart : inp.value.length;
-  const antes = inp.value.slice(0, pos), m = antes.match(/([#@])([\p{L}\d_-]*)$/u) || acFragMeta(antes);
+  const antes = inp.value.slice(0, pos), t = antes.match(/(?:^|\s)([#@][\p{L}\d_-]*)$/u), m = t ? [t[1], t[1][0], t[1].slice(1)] : acFragMeta(antes);
   if (!m) { acFechar(); return; }
   const tipo = m[1], frag = m[2];
   let itens;
