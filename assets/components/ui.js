@@ -379,6 +379,10 @@ window.addEventListener('popstate', () => {
   for (let n = _modals.length - prof; n > 0; n--) { const m = _modals.pop(); m.el.remove(); if (m.onClose) m.onClose(); }
   _agendarSincHist();                                // fechar um pode ter aberto outro
 });
+/* Recarregar com um modal aberto: ele some, mas a entrada dele fica no histórico e o Voltar pareceria falhar. A
+   reconciliação de sempre desfaz as entradas que sobraram; a rota é a mesma em todas elas. */
+_histReal = Number((history.state || {}).lifeosModal) || 0;
+if (_histReal) _agendarSincHist();
 function confirmBox(msg, onYes, o={}) {
   modal('<div class="bx-h"><div class="h2">'+esc(o.titulo||'Confirmar')+'</div></div><p class="muted">'+msg+'</p>'
     + '<div class="bx-foot"><button class="btn ghost" data-act="m-close">Cancelar</button>'

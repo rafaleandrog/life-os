@@ -328,7 +328,7 @@ async function sb(metodo, caminho, corpo, headersExtra) {
 }
 
 /* ---- Fila offline (zero perda de registros) ---- */
-function enqueue(op, t, payload) {
+function enqueue(op, t, payload, se) {
   if (!CFG.url || !CFG.key) return; // sem Supabase configurado: nada a sincronizar
   if (op === 'up') {
     const pk = TABLES[t];
@@ -345,7 +345,7 @@ function enqueue(op, t, payload) {
     S.queue = S.queue.filter(it => !desfeito(it));
     if (S.deadQueue.some(desfeito)) { S.deadQueue = S.deadQueue.filter(it => !desfeito(it)); saveDead(); } // "reenviar" apagaria o item recriado
   } else {
-    S.queue.push({ op:'del', t, id: payload });
+    S.queue.push({ op:'del', t, id: payload, ...(se ? { se } : {}) });
   }
   saveQueue();
   // Uma ação nova do usuário merece tentativa limpa: sai da pausa e zera o backoff.
@@ -392,13 +392,13 @@ function sanearLinha(t, row) {
 /* Mapeia o objeto local para o formato EXATO da tabela: só as colunas existentes,
    sempre o mesmo conjunto (ausentes → null), sem campos extras. Acrescenta user_id.
    Resolve o 400 "All object keys must match" e o 400 "column does not exist". */
-function normalizar(t, row, userId) {
+function normalizar(t, row, userId, parcial) { // parcial: só as colunas presentes, sem completar
   const cols = COLS[t];
   const out = {};
   if (!cols) { Object.assign(out, row); }
-  else for (const c of cols) { const v = row[c]; if (v === undefined && POR_COLUNA.has(t)) continue; out[c] = (v === undefined ? null : v); }
+  else for (const c of cols) { const v = row[c]; if (v === undefined && (parcial || t === 'dias')) continue; out[c] = (v === undefined ? null : v); }
   if (t === 'projetos' && !out.tipo) out.tipo = 'frente'; // coluna NOT NULL no banco
-  if (t === 'metas') { // idem: linha criada antes da migração não tem esses campos
+  if (t === 'metas' && !parcial) { // idem: linha criada antes da migração não tem esses campos
     if (!out.tipo) out.tipo = 'numero';
     if (!out.status) out.status = out.concluida ? 'batida' : 'ativa';
     if (out.valor_inicial == null) out.valor_inicial = 0;
@@ -417,7 +417,7 @@ function logFalha(t, op, payload, e) {
 }
 function removerDaFila(it) { const j = S.queue.indexOf(it); if (j >= 0) S.queue.splice(j, 1); saveQueue(); }
 function paraQuarentena(it, motivo, payload) {
-  S.deadQueue.push({ op: it.op, t: it.t, rows: it.rows, id: it.id, motivo, payload: payload || null, quando: nowISO() });
+  S.deadQueue.push({ op: it.op, t: it.t, rows: it.rows, id: it.id, ...(it.se ? { se: it.se } : {}), motivo, payload: payload || null, quando: nowISO() });
   if (S.deadQueue.length > 200) S.deadQueue = S.deadQueue.slice(-200);
   saveDead();
 }
@@ -438,17 +438,48 @@ function notificarFalhaSync(e, it) {
    pode ser sessão expirada (RLS), e aí vale o upsert, que o banco recusa sem perda. Tabelas de chave natural (dias,
    configuracoes…) seguem no upsert: ali a linha é o dia ou o ajuste, não um item. Devolve false se foi apagada lá. */
 const jaVista = (t, id, uid) => S.vistos.uid === uid && (S.vistos.t[t] || []).includes(id);
+const metaParcial = (t, r) => t === 'metas' && COLS.metas.some(c => !(c in r)); // só as colunas mudadas; completa, recebe os valores padrão
 async function enviarLinha(t, id, payload, uid) {
-  const pk = TABLES[t], oc = ON_CONFLICT[t] || pk;
-  if (oc === pk && jaVista(t, id, uid)) {
+  const pk = TABLES[t], oc = ON_CONFLICT[t] || pk, soMudou = metaParcial(t, payload);
+  // meta com parte das colunas vai por PATCH mesmo sem ter sido vista: se ela existir lá, o resto não pode ser coberto
+  if (oc === pk && (soMudou || jaVista(t, id, uid))) {
     const r = await sb('PATCH', t + '?' + pk + '=eq.' + encodeURIComponent(id) + '&select=' + pk, payload, { Prefer: 'return=representation' });
     if (r && r.length) return true;
-    const outras = await sb('GET', t + '?select=' + pk + '&limit=1');
+    const outras = jaVista(t, id, uid) && await sb('GET', t + '?select=' + pk + '&limit=1');
     if (jaVista(t, id, uid) && outras && outras.length) return false; // deixou de ser vista: excluída e refeita aqui nesse instante
+    if (soMudou) payload = normalizar(t, sanearLinha(t, { ...byId(t, id), ...payload }).row, uid); // vai criar: linha completa
   }
   await sb('POST', t + '?on_conflict=' + oc, [payload], { Prefer: 'resolution=merge-duplicates,return=minimal' });
   if (S.vistos.uid === uid && !jaVista(t, id, uid)) { (S.vistos.t[t] = S.vistos.t[t] || []).push(id); saveVistos(); }
   return true;
+}
+/* coluna que acabou de ser gravada sai do que estava recusado: o valor velho não pode voltar a aparecer nem ser reenviado */
+function limparRecusadas(t, id, colunas) {
+  const pk = TABLES[t], tira = o => Object.fromEntries(Object.entries(o).filter(([c]) => c === pk || c === 'user_id' || !colunas.includes(c)));
+  let mexeu = false;
+  for (const it of S.deadQueue) if (it.op === 'up' && it.t === t && it.rows && it.rows.some(r => r[pk] === id)) { mexeu = true;
+    it.rows = it.rows.map(r => r[pk] === id ? tira(r) : r).filter(r => Object.keys(r).length > 1); if (it.payload) it.payload = tira(it.payload); }
+  if (mexeu) { S.deadQueue = S.deadQueue.filter(it => it.op !== 'up' || !it.rows || it.rows.length); saveDead(); }
+}
+/* Exclusão com condição (a próxima ocorrência, ao reabrir): só vale se a nuvem ainda tiver a linha como estava aqui e ninguém
+   a tiver posto no plano, na missão ou num bloco. Mexida em outro aparelho, ela volta para a lista. Sem rede não se
+   confere, e o pedido espera na fila sem apagar nada. Devolve true se pode apagar. */
+async function podeApagar(it) {
+  const q = encodeURIComponent(it.id), la = ((await sb('GET', it.t + '?id=eq.' + q)) || []).find(r => r.id === it.id);
+  if (!la) return true; // já não existe lá
+  const usa = async (cam, f) => ((await sb('GET', cam)) || []).some(f);
+  const mexida = !mesmaTarefa(la, it.se.linha)
+    || await usa('configuracoes?chave=eq.plano_dia', r => r.chave === 'plano_dia' && JSON.stringify(r.valor || '').includes(it.id))
+    || await usa('dias?missao_id=eq.' + q, r => r.missao_id === it.id) || await usa('blocos?tarefa_id=eq.' + q, r => r.tarefa_id === it.id);
+  if (!mexida) return true;
+  if (S.queue.indexOf(it) < 0) return false; // desfeito enquanto conferia
+  removerDaFila(it); _enviados++;
+  if (!byId(it.t, it.id)) T(it.t).push(la);
+  const de = byId('tarefas', it.se.de); // religa: concluir de novo não cria outra
+  if (de && de.recorrencia && !de.recorrencia.proxima_id) dbPatch('tarefas', de.id, { recorrencia: { ...de.recorrencia, proxima_id: it.id, proxima_data: it.se.data } });
+  saveLocal();
+  toast('A próxima "' + esc(la.titulo) + '" foi mexida em outro aparelho e continua na lista.', { icone:'<i class="fa-solid fa-rotate-left" aria-hidden="true"></i>', ms: 8000 });
+  return false;
 }
 let _baixando = 0; // o envio automático espera o download: o próprio pullAll envia a fila depois de limpar as exclusões
 let _enviados = 0; // linhas que a nuvem já confirmou (gravadas ou apagadas): diz ao pullAll se a foto baixada envelheceu
@@ -475,7 +506,9 @@ async function flush(forcar) {
     for (const it of ordenada) {
       if (S.queue.indexOf(it) < 0) continue;
       if (it.op === 'del') {
-        try { await sb('DELETE', it.t + '?' + TABLES[it.t] + '=eq.' + encodeURIComponent(it.id)); _enviados++; removerDaFila(it);
+        try { if (it.se && !(await podeApagar(it))) { sumiu = true; continue; }
+          if (S.queue.indexOf(it) < 0) continue; // desfeito enquanto conferia
+          await sb('DELETE', it.t + '?' + TABLES[it.t] + '=eq.' + encodeURIComponent(it.id)); _enviados++; removerDaFila(it);
           // apagado por nós: se voltar por "Desfazer", o próximo pull não pode tomá-lo por exclusão remota
           if (S.vistos.t[it.t]) { S.vistos.t[it.t] = S.vistos.t[it.t].filter(id => id !== it.id); saveVistos(); } }
         catch (e) {
@@ -484,7 +517,7 @@ async function flush(forcar) {
           if (e.tipo === 'rede' || e.tipo === 'servidor') { transitorio = true; notificarFalhaSync(e); break laco; }
           if (e.tipo === 'auth' || e.tipo === 'tabela') { S.syncPausado = true; notificarFalhaSync(e); break laco; }
           logFalha(it.t, 'del', { id: it.id }, e);
-          paraQuarentena({ op:'del', t:it.t, id:it.id }, e.msg || ('erro ' + (e.status || '')), { id: it.id });
+          paraQuarentena({ op:'del', t:it.t, id:it.id, se:it.se }, e.msg || ('erro ' + (e.status || '')), { id: it.id });
           removerDaFila(it); notificarFalhaSync(e, it);
         }
         continue;
@@ -496,10 +529,11 @@ async function flush(forcar) {
         const r = restantes[0];
         const s = sanearLinha(it.t, r);
         if (s.descartar) { paraQuarentena({ op:'up', t:it.t, rows:[r] }, s.motivo, normalizar(it.t, r, me.id)); restantes.shift(); continue; }
-        const payload = normalizar(it.t, s.row, me.id);   // cada linha pertence à conta logada (RLS)
+        const payload = normalizar(it.t, s.row, me.id, metaParcial(it.t, s.row));   // cada linha pertence à conta logada (RLS)
         try {
           const id = r[TABLES[it.t]], existe = await enviarLinha(it.t, id, payload, me.id);
           _enviados++; restantes.shift();
+          if (existe && POR_COLUNA.has(it.t)) limparRecusadas(it.t, id, Object.keys(r));
           if (!existe) { S.vistos.t[it.t] = (S.vistos.t[it.t] || []).filter(x => x !== id); saveVistos(); aplicarExclusoesRemotas({ [it.t]: new Set([id]) }); sumiu = true; }
         } catch (e) {
           S.syncErr = e.msg || String(e);
@@ -556,7 +590,7 @@ const estaPendente = (t, id) => {
 function mesclarPendentes(novo) {
   const sobre = (t, rows) => {
     const pk = TABLES[t]; const arr = novo[t] || (novo[t] = []);
-    for (const r of rows) { const i = arr.findIndex(x => x[pk] === r[pk]); if (i < 0) arr.push(POR_COLUNA.has(t) ? {...r} : r); else arr[i] = POR_COLUNA.has(t) ? {...arr[i], ...r} : r; } // por coluna: o resto continua como está na nuvem
+    for (const r of rows) { const i = arr.findIndex(x => x[pk] === r[pk]); if (i < 0) arr.push(POR_COLUNA.has(t) ? {...(t === 'metas' ? byId(t, r[pk]) : null), ...r} : r); else arr[i] = POR_COLUNA.has(t) ? {...arr[i], ...r} : r; } // por coluna: o resto continua como está na nuvem
   };
   const recusados = porColuna => { for (const it of S.deadQueue) if (it.op === 'up' && it.rows && !quarentenaVelha(it) && POR_COLUNA.has(it.t) === porColuna) sobre(it.t, it.rows); };
   recusados(true); // antes da fila: o que ficou para trás não cobre a mesma coluna lançada depois
@@ -716,7 +750,7 @@ function dedupRemoto() {
     if (!dups.length) continue;
     // 1) reponta filhos para o id canônico (enfileira update)
     for (const [ct, campo] of p.filhos) {
-      for (const c of T(ct)) if (remap[c[campo]] !== undefined) { c[campo] = remap[c[campo]]; enqueue('up', ct, [c]); }
+      for (const c of T(ct)) if (remap[c[campo]] !== undefined) { c[campo] = remap[c[campo]]; enqueue('up', ct, [POR_COLUNA.has(ct) ? { [TABLES[ct]]: c[TABLES[ct]], [campo]: c[campo] } : c]); }
     }
     // 2) remove duplicatas do cache local
     S.data[p.t] = arr.filter(r => remap[r[pk]] === undefined);
@@ -1314,7 +1348,7 @@ act('sync-tentar', async () => {       // retomar após pausa do backoff
 });
 function reenfileirarMorto(d) {        // devolve um item da quarentena para a fila
   if (d.op === 'up' && d.rows) enqueue('up', d.t, d.rows);
-  else if (d.op === 'del') enqueue('del', d.t, d.id);
+  else if (d.op === 'del') enqueue('del', d.t, d.id, d.se);
 }
 act('dead-descartar', el => { const i = +el.dataset.i; S.deadQueue.splice(i, 1); saveDead(); atualizarSyncUI(); rodarSaude(); toast('Item descartado.', {icone:'<i class="fa-solid fa-trash" aria-hidden="true"></i>'}); });
 act('dead-descartar-todos', () => confirmBox('Descartar todos os ' + S.deadQueue.length + ' registros recusados? Eles serão removidos da fila e não voltarão.', () => {
@@ -2050,25 +2084,30 @@ function concluirTarefa(id) {
   render();
 }
 /* A próxima ocorrência ainda é a cópia que a conclusão criou? Nada editado, comentado, planejado nem escolhido como missão. */
-function proximaIntocada(t, prox) {
+/* As duas linhas dizem o mesmo? Compara todas as colunas, menos as que não dizem se alguém mexeu. */
+function mesmaTarefa(a, b, menos = []) {
   const chato = v => v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length) ? null
     : Array.isArray(v) ? v.map(chato) : typeof v === 'object' ? Object.keys(v).sort().map(k => [k, chato(v[k])]) : v; // o jsonb volta do banco com as chaves em outra ordem
-  const igual = (a, b) => JSON.stringify(chato(a)) === JSON.stringify(chato(b));
-  return !prox.concluida && !prox.abandonada && prox.vencimento === t.recorrencia.proxima_data
-    && ['titulo','descricao','prioridade','estimativa_min','projeto_id','area_id','secao_id','meta_id','versao_minima','bloco_id','etiquetas','links','comentarios'].every(c => igual(t[c], prox[c]))
-    && fmtHora(t.hora) === fmtHora(prox.hora) && igual(recRegra(t.recorrencia), recRegra(prox.recorrencia)) && !(prox.recorrencia||{}).data_original
-    && igual((t.subtarefas||[]).map(s => s.texto), (prox.subtarefas||[]).map(s => s.texto)) && !(prox.subtarefas||[]).some(s => s.feito)
-    && !T('blocos').some(b => b.tarefa_id === prox.id) && !T('dias').some(d => d.missao_id === prox.id);
+  const val = (r, c) => c === 'hora' ? fmtHora(r[c]) || null : c === 'formato' ? r[c] || 'bloco' : c === 'concluida' || c === 'abandonada' ? !!r[c] : c === 'concluida_em' ? !!r[c] : chato(r[c]);
+  return COLS.tarefas.every(c => c === 'criado_em' || menos.includes(c) || JSON.stringify(val(a, c)) === JSON.stringify(val(b, c)));
 }
-/* Desfaz a conclusão (círculo, gaveta, missão e Desfazer). A próxima criada por ela sai junto, se ninguém mexeu nela. */
+/* A próxima ainda é a que a conclusão gerou? Na dúvida, não: ela fica. */
+function proximaIntocada(t, prox) {
+  return mesmaTarefa({ ...t, vencimento: t.recorrencia.proxima_data, recorrencia: recRegra(t.recorrencia), concluida: false, abandonada: false, concluida_em: null,
+      subtarefas: (t.subtarefas||[]).map(s => ({...s, feito:false})) }, prox, ['id'])
+    // plano do dia, focos (revisões e rascunhos), missão, blocos: qualquer lugar que cite a próxima
+    && !Object.keys(TABLES).some(tb => T(tb).some(r => r !== t && r !== prox && JSON.stringify(r).includes(prox.id))) && !JSON.stringify(FLAGS.rascunhos || {}).includes(prox.id);
+}
 function reabrirTarefa(id, avisar) {
   const t = byId('tarefas', id); if (!t || !t.concluida) return;
   const r = t.recorrencia, prox = r && r.proxima_id ? byId('tarefas', r.proxima_id) : null, sai = !!prox && proximaIntocada(t, prox);
-  const { proxima_id, proxima_data, ...regra } = r || {};
+  const { proxima_id, proxima_data, ...regra } = r || {}, volta = { concluida: t.concluida, concluida_em: t.concluida_em, recorrencia: r || null }, copia = prox && { ...prox };
   dbPatch('tarefas', id, {concluida:false, concluida_em:null, ...(proxima_id && (sai || !prox) ? {recorrencia: regra} : {})});
-  if (sai) dbDelete('tarefas', prox.id);
+  if (sai) dbDelete('tarefas', prox.id, { linha: copia, de: id, data: proxima_data });
   if (prox && (avisar || !sai)) toast(sai ? 'Tarefa reaberta. A próxima, de '+fmtData(proxima_data)+', saiu da lista.'
-    : 'Tarefa reaberta. A próxima'+(prox.vencimento ? ', de '+fmtData(prox.vencimento)+',' : '')+' já foi mexida e continua na lista.', {icone:'<i class="fa-solid fa-rotate-left" aria-hidden="true"></i>', ms:5000});
+    : 'Tarefa reaberta. A próxima'+(prox.vencimento ? ', de '+fmtData(prox.vencimento)+',' : '')+' já foi mexida e continua na lista.', {icone:'<i class="fa-solid fa-rotate-left" aria-hidden="true"></i>', ms:8000,
+    desfaz: sai ? 'Desfazer conclui a tarefa de novo e devolve a próxima.' : 'Desfazer conclui a tarefa de novo.',
+    undo: () => { if (byId('tarefas', id)) dbPatch('tarefas', id, volta); if (sai && !byId('tarefas', copia.id)) dbUpsert('tarefas', copia); render(); } });
 }
 
 /* ---- rollover consciente (regras 13 / 3.2) ---- */
