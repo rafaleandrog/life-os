@@ -1614,19 +1614,59 @@ function proxDow(dow, aPartir) { // inclui o próprio dia
   for (let i = 0; i < 8; i++) { if (pDate(d).getDay() === dow) return d; d = addDias(d, 1); }
   return d;
 }
-function parseNL(txt) {
+/* ---- >meta ----
+   É comando só quando o ">" abre uma palavra (começo do texto ou depois de espaço) e vem colado a ela:
+   "a > b", "->" e "5>3" continuam sendo texto. Vale o nome inteiro (é o que a sugestão escreve) ou um pedaço
+   sem espaço; pedaço de uma letra ou que começa com número ("TV >50") não é adivinhado. */
+const nlChave = t => norm(t).replace(/\s+/g, ' ').trim();
+const nlPalavras = t => norm(t).split(/[^\p{L}\d]+/u).filter(Boolean);
+function nlAcharMeta(s, escolhas) { // {ini, fim, raw, frag, metas}: 1 meta = achou, várias = ambíguo, nenhuma = não achou
+  const ms = T('metas').filter(metaAtiva); let ambiguo = null, nada = null;
+  for (const m of s.matchAll(/(^|\s)>(?=\S)/g)) {
+    const ini = m.index + m[1].length, resto = s.slice(ini + 1);
+    let r = null;
+    for (const f of [...resto.matchAll(/\S(?=\s|$)/g)].map(x => x.index + 1).slice(0, 40).reverse()) { // nome inteiro, do maior para o menor
+      const txt = resto.slice(0, f), chaves = [nlChave(txt), nlChave(txt.replace(/[.,;:!?]+$/, ''))];
+      const metas = ms.filter(x => chaves.includes(nlChave(x.nome)));
+      if (metas.length) { r = { fim: ini + 1 + f, frag: txt, metas }; break; }
+    }
+    if (!r) {
+      const w = resto.match(/^\p{L}[\p{L}\p{M}\d_-]+/u); if (!w) continue;
+      const ps = nlPalavras(w[0]);
+      r = { fim: ini + 1 + w[0].length, frag: w[0], metas: ms.filter(x => { const ns = nlPalavras(x.nome); return ps.every(a => ns.some(b => b.startsWith(a))); }) };
+    }
+    if (r.metas.length > 1 && escolhas) { const e = r.metas.find(x => x.id === escolhas[nlChave(x.nome)] && nlChave(x.nome) === nlChave(r.frag)); if (e) r.metas = [e]; }
+    r.ini = ini; r.raw = s.slice(ini, r.fim);
+    if (r.metas.length === 1) return r;
+    if (r.metas.length) ambiguo = ambiguo || r; else nada = nada || r;
+  }
+  return ambiguo || nada;
+}
+/* escolhas: { nome da meta: id } já escolhidos na lista de sugestões (duas metas podem ter o mesmo nome) */
+function parseNL(txt, escolhas) {
   let s = ' ' + String(txt || '') + ' ';
   const toks = [];
   const eat = (re, fn) => { const m = s.match(re); if (m) { s = s.replace(re, ' '); fn(m); } return !!m; };
-  const out = { titulo:'', vencimento:null, hora:null, recorrencia:null, prioridade:4, projeto_id:null, projetoDesconhecido:null, estimativa_min:null, etiquetas:[], etiquetasNovas:[], links:[], tokens:toks };
+  const out = { titulo:'', vencimento:null, hora:null, recorrencia:null, prioridade:4, projeto_id:null, projetoDesconhecido:null, estimativa_min:null, etiquetas:[], etiquetasNovas:[], links:[], tokens:toks,
+    meta_id:null, metasPossiveis:null, metaDesconhecida:null, missao:false };
+  const h0 = spHoje();
   // URL → vai para o campo de link da tarefa e some do título (antes de #/@ p/ não comer partes da url)
-  eat(/\bhttps?:\/\/[^\s]+/i, m => { const u = m[0]; out.links.push({ titulo: u, url: u }); toks.push({tipo:'link', label:'🔗 link', raw:u}); });
+  eat(/\bhttps?:\/\/[^\s]+/i, m => { const u = m[0]; out.links.push({ titulo: u, url: u }); toks.push({tipo:'link', label:'link', raw:u}); });
+  // >meta antes do resto: o nome da meta pode ter "amanhã", "p1" ou "#" dentro
+  const mt = nlAcharMeta(s, escolhas);
+  if (mt && mt.metas.length) {
+    s = s.slice(0, mt.ini) + ' ' + s.slice(mt.fim);
+    if (mt.metas.length === 1) { out.meta_id = mt.metas[0].id; toks.push({tipo:'meta', label:mt.metas[0].nome, raw:mt.raw}); }
+    else { out.metasPossiveis = { frag: mt.frag, ids: mt.metas.map(x => x.id) }; toks.push({tipo:'meta', label:mt.frag+': qual das '+mt.metas.length+' metas?', raw:mt.raw}); }
+  }
+  // !missao — a tarefa vira a missão de hoje
+  eat(/\s!miss(?:ã|a\u0303?)o(?![\p{L}\d_])/iu, m => { out.missao = true; toks.push({tipo:'missao', label:'Missão de hoje', raw:m[0].trim()}); });
   // #projeto — só VINCULA a projeto existente (criar projeto é só pelo formulário, com área obrigatória)
   eat(/#([\p{L}\d_-]+)/u, m => {
     const nome = m[1];
     const p = T('projetos').find(x => norm(x.nome).startsWith(norm(nome)));
-    if (p) { out.projeto_id = p.id; toks.push({tipo:'proj', label:'# '+(p.icone||'📁')+' '+p.nome, raw:m[0]}); }
-    else { out.projetoDesconhecido = nome; toks.push({tipo:'proj', label:'# '+nome+' — criar?', raw:m[0]}); }
+    if (p) { out.projeto_id = p.id; toks.push({tipo:'proj', label:p.nome, raw:m[0]}); }
+    else { out.projetoDesconhecido = nome; toks.push({tipo:'proj', label:nome+': projeto novo, criar?', raw:m[0]}); }
   });
   // @etiquetas (várias)
   for (let g = 0; g < 5; g++) {
@@ -1640,39 +1680,40 @@ function parseNL(txt) {
   // prioridade
   eat(/\bp([1-4])\b/i, m => { out.prioridade = Number(m[1]); toks.push({tipo:'pri', label:'P'+m[1], raw:m[0]}); });
   // duração estimada (QUANTO TEMPO leva): d5, d15, d30, d60, d90… (minutos) — distinto de 9h/14h (QUANDO ocorre)
-  eat(/\bd(\d{1,3})\b/i, m => { out.estimativa_min = Number(m[1]); toks.push({tipo:'dur', label:'⏳ '+fmtMin(Number(m[1])), raw:m[0]}); });
+  eat(/\bd(\d{1,3})\b/i, m => { out.estimativa_min = Number(m[1]); toks.push({tipo:'dur', label:fmtMin(Number(m[1])), raw:m[0]}); });
   // recorrências (antes das datas)
   const dowAlt = '(?:segunda|ter[cç]a|quarta|quinta|sexta|s[áa]bado|domingo)(?:-feira)?';
   { const r = recParseTexto(s); if (r) { // "toda terça", "dia sim dia não", "último dia útil", "a cada 2 semanas"…
       const i = s.indexOf(r.raw); if (i >= 0) s = s.slice(0, i) + ' ' + s.slice(i + r.raw.length);
       out.recorrencia = r.rec; toks.push({tipo:'rec', label:'Repete: ' + recLabel(r.rec), raw:r.raw}); } }
-  eat(/\btodo dia (\d{1,2})\b/i, m => { out.recorrencia = {tipo:'mensal', dia:Number(m[1])}; toks.push({tipo:'rec', label:'🔁 todo dia '+m[1], raw:m[0]}); });
-  if (!out.recorrencia) eat(/\ba cada (\d{1,3}) dias?\b/i, m => { out.recorrencia = {tipo:'intervalo', intervalo:Number(m[1])}; toks.push({tipo:'rec', label:'🔁 a cada '+m[1]+' dias', raw:m[0]}); });
-  if (!out.recorrencia) eat(/\b(todo dia|todos os dias|diariamente)\b/i, () => { out.recorrencia = {tipo:'diaria'}; toks.push({tipo:'rec', label:'🔁 todo dia', raw:''}); });
+  eat(/\btodo dia (\d{1,2})\b/i, m => { out.recorrencia = {tipo:'mensal', dia:Number(m[1])}; toks.push({tipo:'rec', label:'todo dia '+m[1], raw:m[0]}); });
+  if (!out.recorrencia) eat(/\ba cada (\d{1,3}) dias?\b/i, m => { out.recorrencia = {tipo:'intervalo', intervalo:Number(m[1])}; toks.push({tipo:'rec', label:'a cada '+m[1]+' dias', raw:m[0]}); });
+  if (!out.recorrencia) eat(/\b(todo dia|todos os dias|diariamente)\b/i, () => { out.recorrencia = {tipo:'diaria'}; toks.push({tipo:'rec', label:'todo dia', raw:''}); });
   if (!out.recorrencia) eat(new RegExp('\\btodas?\\s+(?:as\\s+)?((?:'+dowAlt+'(?:\\s*(?:,|e)\\s*)?)+)','iu'), m => recSemanal(m));
   if (!out.recorrencia) eat(new RegExp('\\btodos?\\s+(?:os\\s+)?((?:'+dowAlt+'(?:\\s*(?:,|e)\\s*)?)+)','iu'), m => recSemanal(m));
   function recSemanal(m) {
     const dias = [...m[1].matchAll(new RegExp(dowAlt,'giu'))].map(x => DOW_NOMES[norm(x[0]).replace('-feira','')]).filter(d => d !== undefined);
-    if (dias.length) { out.recorrencia = {tipo:'semanal', dias:[...new Set(dias)].sort()}; toks.push({tipo:'rec', label:'🔁 '+dias.map(d => DIAS_SEM[d]).join(', '), raw:m[0]}); }
+    if (dias.length) { out.recorrencia = {tipo:'semanal', dias:[...new Set(dias)].sort()}; toks.push({tipo:'rec', label:dias.map(d => DIAS_SEM[d]).join(', '), raw:m[0]}); }
   }
-  if (!out.recorrencia) eat(/\b(todo m[eê]s|mensalmente)\b/i, () => { out.recorrencia = {tipo:'mensal'}; toks.push({tipo:'rec', label:'🔁 todo mês', raw:''}); });
-  if (!out.recorrencia) eat(/\b(toda semana|semanalmente)\b/i, () => { out.recorrencia = {tipo:'semanal'}; toks.push({tipo:'rec', label:'🔁 toda semana', raw:''}); });
+  if (!out.recorrencia) eat(/\b(todo m[eê]s|mensalmente)\b/i, () => { out.recorrencia = {tipo:'mensal'}; toks.push({tipo:'rec', label:'todo mês', raw:''}); });
+  if (!out.recorrencia) eat(/\b(toda semana|semanalmente)\b/i, () => { out.recorrencia = {tipo:'semanal'}; toks.push({tipo:'rec', label:'toda semana', raw:''}); });
   // datas
-  const setData = (iso, label, raw) => { out.vencimento = iso; toks.push({tipo:'data', label:'📅 '+label, raw}); };
-  eat(/\bdepois de amanh[ãa]\b/i, m => setData(addDias(hoje(),2), 'depois de amanhã', m[0])) ||
-  eat(/\bamanh[ãa]\b/i, m => setData(addDias(hoje(),1), 'amanhã', m[0])) ||
-  eat(/\bhoje\b/i, m => setData(hoje(), 'hoje', m[0])) ||
-  eat(/\bpr[óo]xima semana\b/i, m => setData(addDias(inicioSemana(hoje()),8), 'próx. semana', m[0])) ||
-  eat(/\bem (\d{1,3}) dias?\b/i, m => setData(addDias(hoje(), Number(m[1])), 'em '+m[1]+' dias', m[0])) ||
+  const setData = (iso, label, raw) => { out.vencimento = iso; toks.push({tipo:'data', label, raw}); };
+  // (?![\p{L}\d]) e não \b: para o JS o "ã" não é letra, e "amanhã" com til nunca era reconhecido
+  eat(/\bdepois de amanh[ãa](?![\p{L}\d])/iu, m => setData(addDias(h0,2), 'depois de amanhã', m[0])) ||
+  eat(/\bamanh[ãa](?![\p{L}\d])/iu, m => setData(addDias(h0,1), 'amanhã', m[0])) ||
+  eat(/\bhoje\b/i, m => setData(h0, 'hoje', m[0])) ||
+  eat(/\bpr[óo]xima semana\b/i, m => setData(addDias(inicioSemana(h0),8), 'próx. semana', m[0])) ||
+  eat(/\bem (\d{1,3}) dias?\b/i, m => setData(addDias(h0, Number(m[1])), 'em '+m[1]+' dias', m[0])) ||
   eat(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/, m => {
-    let y = m[3] ? (m[3].length === 2 ? 2000+Number(m[3]) : Number(m[3])) : new Date().getFullYear();
+    let y = m[3] ? (m[3].length === 2 ? 2000+Number(m[3]) : Number(m[3])) : anoDe(h0);
     let iso = y + '-' + pad2(m[2]) + '-' + pad2(m[1]);
-    if (!m[3] && iso < hoje()) iso = (y+1) + iso.slice(4);
+    if (!m[3] && iso < h0) iso = (y+1) + iso.slice(4);
     setData(iso, fmtDataCurta(iso) + (m[3]?'/'+y:''), m[0]);
   }) ||
   eat(/\bdia (\d{1,2})\b/i, m => {
-    const dia = Number(m[1]); const d = new Date(); let iso = d.getFullYear()+'-'+pad2(d.getMonth()+1)+'-'+pad2(dia);
-    if (iso < hoje()) { const d2 = new Date(d.getFullYear(), d.getMonth()+1, dia); iso = dISO(d2); }
+    const dia = Number(m[1]); const d = pDate(h0); let iso = d.getFullYear()+'-'+pad2(d.getMonth()+1)+'-'+pad2(dia);
+    if (iso < h0) { const d2 = new Date(d.getFullYear(), d.getMonth()+1, dia); iso = dISO(d2); }
     setData(iso, 'dia '+dia, m[0]);
   }) ||
   eat(new RegExp('\\b(?:pr[óo]xima\\s+)?('+dowAlt+')\\b','iu'), m => {
@@ -1681,17 +1722,23 @@ function parseNL(txt) {
   });
   // hora
   const setHora = (h, mi, raw) => { h = Number(h); mi = Number(mi||0);
-    if (h >= 0 && h <= 23 && mi <= 59) { out.hora = pad2(h)+':'+pad2(mi); toks.push({tipo:'hora', label:' '+pad2(h)+':'+pad2(mi), raw}); } };
+    if (h >= 0 && h <= 23 && mi <= 59) { out.hora = pad2(h)+':'+pad2(mi); toks.push({tipo:'hora', label:pad2(h)+':'+pad2(mi), raw: pre && String(txt).includes(pre+' '+raw) ? pre+' '+raw : raw}); } };
+  const as = /\s[àa]s\s+(?=\d{1,2}(?::\d{2}|h(?:\d{2})?)\b)/i; // "às 9h": o "às" vai junto com a hora
+  const pre = (s.match(as) || [''])[0].trim();
+  s = s.replace(as, ' ');
   eat(/\b(\d{1,2}):(\d{2})\b/, m => setHora(m[1], m[2], m[0])) ||
   eat(/\b(\d{1,2})h(\d{2})?\b/i, m => setHora(m[1], m[2], m[0])) ||
-  eat(/\b[àa]s (\d{1,2})\b/i, m => setHora(m[1], 0, m[0]));
+  eat(/\s[àa]s (\d{1,2})\b/i, m => setHora(m[1], 0, m[0].trim()));
   // completa recorrência sem data explícita: primeira ocorrência = hoje, se hoje já bate com a regra
   if (out.recorrencia) {
     const r = out.recorrencia;
-    if (r.tipo === 'semanal' && !(r.dias && r.dias.length)) r.dias = [pDate(out.vencimento || hoje()).getDay()];
-    if (r.tipo === 'mensal' && !r.dia && !r.semana) r.dia = pDate(out.vencimento || hoje()).getDate();
-    if (!out.vencimento) out.vencimento = recPrimeira(r, hoje());
+    if (r.tipo === 'semanal' && !(r.dias && r.dias.length)) r.dias = [pDate(out.vencimento || h0).getDay()];
+    if (r.tipo === 'mensal' && !r.dia && !r.semana) r.dia = pDate(out.vencimento || h0).getDate();
+    if (!out.vencimento) out.vencimento = recPrimeira(r, h0);
   }
+  if (out.missao && out.vencimento && out.vencimento !== h0) toks.find(t => t.tipo === 'missao').label = 'Missão: vale só para hoje';
+  // meta não encontrada: o texto fica no título (se outra regra não o leu, como em ">hoje")
+  if (mt && !mt.metas.length && s.includes(mt.raw)) { out.metaDesconhecida = mt.frag; toks.push({tipo:'meta', label:mt.frag+': meta não encontrada', raw:mt.raw}); }
   out.titulo = s.replace(/\s+/g,' ').trim();
   return out;
 }
@@ -1707,7 +1754,7 @@ const proximaData = (rec, apos) => recProxima(rec, apos || hoje());
 function quickAddHTML(ctx) {
   const c = ctx || {};
   return '<div class="qa-box" data-ctx="'+esc(JSON.stringify(c))+'"><form data-sub="qa-sub"><div class="qa-inwrap">'
-    + '<input class="input qa-inp" data-inp="qa-parse" autocomplete="off" placeholder="'+esc(c.ph || '+ ex.: Pagar internet amanhã 9h d30 #casa @contas p2')+'">'
+    + '<input class="input qa-inp" data-inp="qa-parse" autocomplete="off" placeholder="'+esc(c.ph || '+ ex.: Pagar internet hoje 9h d30 #casa @contas >meta !missao')+'">'
     + '<div class="qa-ac" hidden></div></div>'
     + '</form><div class="qa-tokens"></div></div>';
 }
@@ -1718,10 +1765,11 @@ const qaCtx = box => { try { return JSON.parse((box && box.dataset.ctx) || '{}')
 function qaAtiva() { const m = $$('#overlays .qa-box'); return m.length ? m[m.length-1] : $('.qa-box'); }
 act('qa-parse', el => {
   const box = qaBox(el); if (!box) return;
-  const p = parseNL(el.value);
-  const cls = {data:'dt', hora:'hr', dur:'dur', rec:'rec', proj:'proj', tag:'tag', pri:'pri', link:'tag'};
+  const p = parseNL(el.value, box._metasEsc);
+  const cls = {data:'dt', hora:'hr', dur:'dur', rec:'rec', proj:'proj', tag:'tag', pri:'pri', link:'tag', meta:'meta', missao:'meta'};
+  const ico = {data:'calendar', hora:'clock', dur:'hourglass-half', rec:'repeat', proj:'folder', tag:'tag', pri:'flag', link:'link', meta:'bullseye', missao:'crosshairs'};
   box.querySelector('.qa-tokens').innerHTML = p.tokens.map(t =>
-    '<span class="tok '+(cls[t.tipo]||'')+'">'+esc(t.label)+(t.raw?'<button type="button" data-act="qa-tok-rm" data-raw="'+esc(t.raw)+'"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>':'')+'</span>').join('');
+    '<span class="tok '+(cls[t.tipo]||'')+'"><i class="fa-solid fa-'+(ico[t.tipo]||'circle')+'" aria-hidden="true"></i> <span>'+esc(t.label)+'</span>'+(t.raw?'<button type="button" data-act="qa-tok-rm" data-raw="'+esc(t.raw)+'" aria-label="Remover '+esc(t.label)+'"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>':'')+'</span>').join('');
   acAtualizar(el);
 });
 act('qa-tok-rm', el => { const inp = qaInp(qaBox(el)); if (!inp) return;
@@ -1729,23 +1777,72 @@ act('qa-tok-rm', el => { const inp = qaInp(qaBox(el)); if (!inp) return;
 act('qa-sub', el => {
   const box = qaBox(el) || qaAtiva(); const inp = qaInp(box);
   if (!inp) return;
-  const p = parseNL(inp.value);
-  if (!p.titulo) { toast('Escreva o título da tarefa.', {icone:'<i class="fa-solid fa-pen-nib" aria-hidden="true"></i>'}); return; }
-  acFechar();
-  const ctx = qaCtx(box);
-  const concluir = () => { criarTarefaParseada(p, ctx); window._qaRefoco = true; render();
-    if (inp.isConnected && inp.closest('#overlays')) { inp.value = ''; Actions['qa-parse'](inp); inp.focus(); } }; // no modal o texto ficava, e um segundo Enter duplicava
-  if (p.projetoDesconhecido) ofereceCriarProjeto(p, concluir); else concluir();
+  qaEnviar(box, inp, () => { window._qaRefoco = true; render();
+    if (inp.isConnected && inp.closest('#overlays')) { inp.value = ''; Actions['qa-parse'](inp); inp.focus(); } }); // no modal o texto ficava, e um segundo Enter duplicava
 });
 
-/* ---- Autocomplete de # (projetos) e @ (etiquetas) — Tab/Enter completa, ↑/↓ navega ---- */
+/* Do texto à tarefa: resolve o que falta (projeto novo, meta ambígua, missão), cria e chama `depois`.
+   Só desistir da meta ambígua ou do projeto novo volta ao campo; as perguntas da missão nunca impedem a criação. */
+function qaEnviar(box, inp, depois) {
+  const p = parseNL(inp.value, box._metasEsc), ctx = qaCtx(box);
+  if (!p.titulo) { toast('Escreva o título da tarefa.', {icone:'<i class="fa-solid fa-pen-nib" aria-hidden="true"></i>'}); return; }
+  acFechar();
+  const criar = () => { criarTarefaParseada(p, ctx); depois(); if (p.irParaMetas) { closeModal(true); nav('metas'); } };
+  const missao = () => qaResolverMissao(p, ctx, criar);
+  const projeto = () => { if (p.projetoDesconhecido) ofereceCriarProjeto(p, missao); else missao(); };
+  if (p.projetoDesconhecido || p.metasPossiveis || p.missao) inp.blur(); // um segundo Enter com a pergunta aberta enviaria de novo
+  if (!p.metasPossiveis) { projeto(); return; }
+  qaPergunta('Qual meta?', '<p class="muted">“' + esc(p.metasPossiveis.frag) + '” serve para mais de uma meta ativa.</p>' + qaMetasHTML(p.metasPossiveis.ids.map(id => byId('metas', id))),
+    [['', 'Voltar'], ['sem', 'Criar sem meta']], v => {
+      if (!v) { if (inp.isConnected) inp.focus(); return; }
+      if (v !== 'sem') p.meta_id = v;
+      projeto();
+    });
+}
+/* modal com botões [valor, texto]; responde uma vez só, e fechar de qualquer jeito vale '' */
+function qaPergunta(titulo, corpo, botoes, responder) {
+  let feito = false; const fim = v => { if (!feito) { feito = true; responder(v); } };
+  modal('<div class="bx-h"><div class="h2">' + titulo + '</div></div><div class="qa-perg">' + corpo + '</div><div class="bx-foot qa-perg-pe">'
+    + botoes.map(([v, l], i) => '<button type="button" class="btn' + (i ? (i === botoes.length - 1 && v !== 'sem' ? ' primary' : '') : ' ghost') + '" data-qa="' + v + '">' + l + '</button>').join('') + '</div>',
+    { onClose: () => fim(''), onMount: ov => ov.addEventListener('click', e => { const b = e.target.closest('[data-qa]'); if (!b || feito) return;
+      feito = true; closeModal(); responder(b.dataset.qa); }) });
+}
+/* a área e o ano separam metas de mesmo nome */
+const metaDetalhe = m => [(areaDe(m.area_id) || {}).nome, MetasCalc.anoDaMeta(m)].filter(Boolean).join(' · ');
+const qaMetasHTML = ms => '<div class="qa-metas">' + ms.map(m => '<button type="button" class="btn" data-qa="' + esc(m.id) + '"><i class="fa-solid fa-bullseye" aria-hidden="true"></i><span>' + esc(m.nome) + '<small>' + esc(metaDetalhe(m)) + '</small></span></button>').join('') + '</div>';
+const qaMetaDe = (p, ctx) => byId('metas', MetasCalc.metaIdDe({ meta_id: p.meta_id || ctx.meta_id || null, projeto_id: p.projeto_id || ctx.projeto_id || null }, projetoPorId)) || null;
+/* !missao: confere data, meta-chave e missão que já existe. Fecha com p.missao = true só se puder virar missão. */
+function qaResolverMissao(p, ctx, criar) {
+  if (!p.missao) { criar(); return; }
+  const h = spHoje(), chave = metasChaveAgora(), sem = aviso => { p.missao = false; p.avisoMissao = aviso; criar(); };
+  if (!p.vencimento) p.vencimento = ctx.def_venc || h; // missão sem data é para hoje
+  if (p.vencimento !== h) { sem('A missão vale só para hoje: esta tarefa é para ' + relData(p.vencimento) + ' e não virou missão.'); return; }
+  if (!chave.length) {
+    qaPergunta('Sem meta-chave', '<p class="muted">A missão vem de uma meta-chave, e este trimestre ainda não tem nenhuma. A tarefa será criada sem virar missão.</p>',
+      [['', 'Criar e ficar aqui'], ['metas', 'Criar e ir para Metas']], v => { p.irParaMetas = v === 'metas'; sem('Sem meta-chave no trimestre, ela não virou missão.'); });
+    return;
+  }
+  const meta = () => {
+    const m = qaMetaDe(p, ctx); if (m && chave.some(x => x.id === m.id)) { criar(); return; }
+    qaPergunta('Qual meta-chave?', '<p class="muted">A missão precisa de uma meta-chave. ' + (m ? 'Esta tarefa está na meta <b>' + esc(m.nome) + '</b>, que não é meta-chave; escolher outra troca a meta da tarefa.' : 'Escolha a desta tarefa.') + '</p>' + qaMetasHTML(chave),
+      [['', 'Criar sem missão']], v => { if (v) { p.meta_id = v; criar(); } else sem('Ela não virou missão.'); });
+  };
+  const at = Missao.hoje();
+  if (!at || (!at.item && !at.resultado)) { meta(); return; }
+  const nome = at.item ? (at.tipo === 'tarefa' ? at.item.titulo : at.item.nome) : 'um item que não está mais na lista';
+  qaPergunta('Trocar a missão de hoje?', '<p class="muted">A missão de hoje já é <b>' + esc(nome) + '</b>. A nova seria <b>' + esc(p.titulo) + '</b>.' + (at.resultado ? ' A atual já tem resposta, e trocar apaga esse registro.' : '') + '</p>',
+    [['', 'Manter a atual'], ['trocar', 'Trocar a missão']], v => { if (v) meta(); else sem('A missão de hoje continua a mesma.'); });
+}
+
+/* ---- Autocomplete de # (projetos), @ (etiquetas) e > (metas ativas) — Tab/Enter completa, ↑/↓ navega ---- */
 function acAtualizar(inp) {
   const box = qaBox(inp); const ac = box && box.querySelector('.qa-ac'); if (!ac) return;
   const pos = inp.selectionStart != null ? inp.selectionStart : inp.value.length;
-  const m = inp.value.slice(0, pos).match(/([#@])([\p{L}\d_-]*)$/u);
+  const antes = inp.value.slice(0, pos), m = antes.match(/([#@])([\p{L}\d_-]*)$/u) || acFragMeta(antes);
   if (!m) { acFechar(); return; }
   const tipo = m[1], frag = m[2];
   let itens;
+  if (tipo === '>') itens = m.itens; else
   if (tipo === '#') itens = ordenar(T('projetos').filter(p => p.status !== 'arquivado' && norm(p.nome).includes(norm(frag))), p => p.nome)
     .slice(0, 6).map(p => ({ valor: p.nome, html: projIconeHTML(p) + ' ' + esc(p.nome) + ' <span class="muted tiny">' + esc((areaDe(p.area_id) || {}).nome || '') + '</span>' }));
   else itens = ordenar(T('etiquetas').filter(e => norm(e.nome).includes(norm(frag))), e => e.nome)
@@ -1753,6 +1850,16 @@ function acAtualizar(inp) {
   if (!itens.length) { acFechar(); return; }
   window._ac = { aberto: true, box, tipo, start: pos - m[0].length, len: m[0].length, itens, idx: 0 };
   acRender();
+}
+/* ">" e o que veio depois até o cursor. Aceita espaço enquanto o texto ainda couber no nome de alguma meta. */
+function acFragMeta(antes) {
+  const m = antes.match(/(?:^|\s)(>(?!\s)([^>]*))$/); if (!m) return null;
+  const f = norm(m[2]).replace(/\s+/g, ' '), num = /^\d/.test(f);
+  const ms = T('metas').filter(metaAtiva);
+  if (/\s$/.test(f) && ms.some(x => nlChave(x.nome) === f.trim())) return null; // nome já completo
+  const itens = ordenar(ms.filter(x => { const n = nlChave(x.nome); return num ? n.startsWith(f) : n.includes(f); }), x => nlChave(x.nome))
+    .slice(0, 6).map(x => ({ valor: x.nome.replace(/\s+/g, ' ').trim(), id: x.id, html: '<i class="fa-solid fa-bullseye" aria-hidden="true"></i> <span class="qa-ac-n">' + esc(x.nome) + '</span> <span class="muted tiny">' + esc(metaDetalhe(x)) + '</span>' }));
+  return Object.assign([m[1], '>', m[2]], { itens });
 }
 function acRender() {
   const st = window._ac; if (!st || !st.aberto) return;
@@ -1770,6 +1877,7 @@ function acFechar() {
 function acCompletar(inp, i) {
   const st = window._ac; if (!st || !st.aberto) return false;
   const it = st.itens[i == null ? st.idx : i]; if (!it) return false;
+  if (it.id) st.box._metasEsc = { ...st.box._metasEsc, [nlChave(it.valor)]: it.id };
   const v = inp.value;
   inp.value = v.slice(0, st.start) + st.tipo + it.valor + ' ' + v.slice(st.start + st.len);
   const caret = st.start + st.tipo.length + it.valor.length + 1;
@@ -1810,9 +1918,10 @@ function criarTarefaParseada(p, ctx) {
   // Etapa E: com o dia já planejado, a tarefa entra no bloco ATIVO agora (que inclua o projeto),
   // senão no PRÓXIMO bloco a começar. ctx.bloco_id força (ex.: criada dentro de um bloco).
   const bloco_id = ctx.bloco_id !== undefined ? ctx.bloco_id : blocoParaTarefaNova({ projeto_id });
+  const meta_id = p.meta_id || ctx.meta_id || null, metaEsc = byId('metas', p.meta_id);
   const t = dbUpsert('tarefas', {
     titulo: p.titulo, descricao: null,
-    area_id: proj ? proj.area_id : (ctx.area_id || null), // área herdada do projeto escolhido
+    area_id: proj ? proj.area_id : (ctx.area_id || (metaEsc && metaEsc.area_id) || null), // do projeto escolhido; sem ele, da tela ou da meta
     projeto_id, secao_id: p.projeto_id ? null : (ctx.secao_id || null),
     vencimento: p.vencimento || ctx.def_venc || null,
     hora: p.hora, prioridade: p.prioridade,
@@ -1821,9 +1930,14 @@ function criarTarefaParseada(p, ctx) {
     comentarios: [], links: p.links || [], ordem: Date.now() % 100000, origem: ctx.origem || null,
     abandonada: false, concluida: false, concluida_em: null, bloco_id: bloco_id || null,
     // só grava a meta quando ela não vem do projeto: a do projeto é lida, nunca copiada
-    meta_id: ctx.meta_id && MetasCalc.metaIdDe({ projeto_id }, projetoPorId) !== ctx.meta_id ? ctx.meta_id : null
+    meta_id: meta_id && MetasCalc.metaIdDe({ projeto_id }, projetoPorId) !== meta_id ? meta_id : null
   });
-  toast('Tarefa criada', {icone:'<i class="fa-solid fa-circle-check" aria-hidden="true"></i>', undo: () => { dbDelete('tarefas', t.id); render(); }});
+  const volta = p.missao ? Missao.definir('tarefa', t.id, {}) : null; // null: a meta deixou de ser meta-chave no meio do caminho
+  const avisos = [p.metaDesconhecida ? 'Nenhuma meta ativa com “' + esc(p.metaDesconhecida) + '”: ficou sem essa ligação, e o texto continua no título.' : '',
+    p.missao && !volta ? 'Ela não virou missão: a meta não é meta-chave deste trimestre.' : p.avisoMissao || ''].filter(Boolean);
+  toast((volta ? 'Tarefa criada como missão de hoje' : 'Tarefa criada') + (avisos.length ? '. ' + avisos.join(' ') : ''), {
+    icone: '<i class="fa-solid fa-' + (volta ? 'crosshairs' : 'circle-check') + '" aria-hidden="true"></i>', ms: avisos.length ? 8000 : undefined,
+    undo: () => { if (volta && Missao.ehMissao(t)) volta(); dbDelete('tarefas', t.id); render(); }});
   return t;
 }
 
@@ -2506,8 +2620,8 @@ function soltarTarefa(antesDeId, secBody) {
 act('qa-tarefa', () => {
   closeModal();
   modal('<div class="bx-h"><div class="h2"><i class="fa-solid fa-circle-check" aria-hidden="true"></i> Nova tarefa</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
-    + quickAddHTML({ph:'ex.: Reunião sexta 14:30 #trabalho @urgente p1'})
-    + '<p class="tiny muted" style="margin:10px 2px 0">Entendo: <kbd>amanhã</kbd> <kbd>sexta 14:30</kbd> <kbd>d30</kbd> (duração) <kbd>a cada 3 dias</kbd> <kbd>dia 15</kbd> <kbd>#projeto</kbd> <kbd>@etiqueta</kbd> <kbd>p1</kbd>–<kbd>p4</kbd></p>'
+    + quickAddHTML({ph:'ex.: Enviar proposta hoje 9h >meta !missao'})
+    + '<p class="tiny muted" style="margin:10px 2px 0">Entendo: <kbd>amanhã</kbd> <kbd>sexta 14:30</kbd> <kbd>d30</kbd> (duração) <kbd>a cada 3 dias</kbd> <kbd>dia 15</kbd> <kbd>#projeto</kbd> <kbd>@etiqueta</kbd> <kbd>&gt;meta</kbd> <kbd>!missao</kbd> (missão de hoje) <kbd>p1</kbd>–<kbd>p4</kbd></p>'
     + '<div class="bx-foot"><button class="btn primary" data-act="qa-sub-modal">Criar tarefa</button></div>',
     { onMount: ov => setTimeout(() => { const i = ov.querySelector('.qa-inp'); if (i) i.focus(); }, 80) });
 });
@@ -2515,12 +2629,7 @@ act('qa-sub-modal', el => {
   // a caixa é a DESTE modal — nunca a da tela que ficou atrás
   const box = (el.closest('.box') && el.closest('.box').querySelector('.qa-box')) || qaAtiva();
   const inp = qaInp(box); if (!inp) return;
-  const p = parseNL(inp.value);
-  if (!p.titulo) { toast('Escreva o título da tarefa.', {icone:'<i class="fa-solid fa-pen-nib" aria-hidden="true"></i>'}); return; }
-  acFechar();
-  const ctx = qaCtx(box);
-  const concluir = () => { criarTarefaParseada(p, ctx); closeModal(); render(); };
-  if (p.projetoDesconhecido) ofereceCriarProjeto(p, concluir); else concluir();
+  qaEnviar(box, inp, () => { closeModal(); render(); });
 });
 /* ════════════════ ETAPA 4 — HÁBITOS (3 tipos, streaks, heatmap, fonte_auto) ════════════════ */
 const regDoDia = (h, data) => T('habito_registros').find(r => r.habito_id === h.id && r.data === (data || hoje()));

@@ -89,7 +89,8 @@ act('nav-close', el => { closeModal(); nav(el.dataset.r); });
 
 /* ============ MENU + (registro em ≤ 2 toques) ============ */
 const FAB_ITENS = [
-  ['qa-tarefa','circle-check','Tarefa'], ['qa-habito','repeat','Rotina'], ['qa-treino','dumbbell','Treino'],
+  ['qa-tarefa','circle-check','Tarefa'], ['qa-missao','crosshairs','Missão de hoje'], ['qa-avanco','bullseye','Avanço de meta'],
+  ['qa-habito','repeat','Rotina'], ['qa-treino','dumbbell','Treino'],
   ['qa-corrida','person-running','Corrida'], ['qa-leitura','book-open','Leitura'], ['qa-gasto','money-bill-transfer','Gasto'],
   ['qa-aporte','chart-line','Aporte'], ['qa-peso','scale-balanced','Peso']
   // ['qa-bloco','stopwatch','Bloco']  // OCULTO junto com a Agenda (blocos de tempo desativados)

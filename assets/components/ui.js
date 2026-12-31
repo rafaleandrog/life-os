@@ -344,8 +344,8 @@ function _sincHist() {
     for (let i = _histReal; i < alvo; i++) { try { history.pushState({ lifeosModal: i + 1 }, ''); } catch (_) {} }
     _histReal = alvo;
   } else if (_histReal > alvo) {
-    const d = _histReal - alvo; _histReal = alvo; _pulaPop += d;
-    try { history.go(-d); } catch (_) { _pulaPop -= d; }
+    const d = _histReal - alvo; _histReal = alvo; _pulaPop++; // go(-2) volta duas entradas, mas dispara um popstate só
+    try { history.go(-d); } catch (_) { _pulaPop--; }
   }
 }
 function _agendarSincHist() { if (!_sincAgendada) { _sincAgendada = true; Promise.resolve().then(_sincHist); } }
