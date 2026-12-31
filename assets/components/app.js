@@ -1900,7 +1900,7 @@ function concluirTarefa(id) {
 /* ---- rollover consciente (regras 13 / 3.2) ---- */
 act('rollover-menu', el => abrirRollover(el.dataset.id));
 /* aoDecidir(acao, antes); o.backlog (fechamento da semana): no lugar da caixa de entrada, que apaga o projeto,
-   tira só a data, e quem chamou mostra o desfazer */
+   tira a data e passa a P4 (é o que a vista Backlog mostra), e quem chamou mostra o desfazer */
 function abrirRollover(id, aoDecidir, o={}) {
   const t = byId('tarefas', id); if (!t) return;
   modal('<div class="bx-h"><div class="h2">Tarefa vencida</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
@@ -1909,16 +1909,16 @@ function abrirRollover(id, aoDecidir, o={}) {
     + '<div class="col">'
     + '<button class="btn big" data-rv="hoje"><i class="fa-solid fa-sun" aria-hidden="true"></i> Fazer hoje</button>'
     + '<div class="row"><input type="date" class="input" id="rv-data" value="'+addDias(hoje(),1)+'" style="flex:1"><button class="btn" data-rv="reagendar"><i class="fa-solid fa-calendar" aria-hidden="true"></i> Reagendar</button></div>'
-    + (o.backlog ? '<button class="btn big" data-rv="backlog"><i class="fa-solid fa-layer-group" aria-hidden="true"></i> Backlog (só tira a data)</button>'
+    + (o.backlog ? '<button class="btn big" data-rv="backlog"><i class="fa-solid fa-layer-group" aria-hidden="true"></i> Backlog (sem data, prioridade P4)</button>'
       : '<button class="btn big" data-rv="inbox"><i class="fa-solid fa-inbox" aria-hidden="true"></i> Caixa de entrada (sem data)</button>')
     + '<button class="btn big" data-rv="abandonar"><i class="fa-solid fa-dove" aria-hidden="true"></i> Abandonar (sai da lista, fica no histórico)</button>'
     + (o.backlog && t.recorrencia ? '<p class="muted small" style="margin:0">Esta tarefa se repete: abandonar encerra a série.</p>' : '')
     + '</div>',
     { onMount: ov => ov.addEventListener('click', e => {
         const b = e.target.closest('[data-rv]'); if (!b) return;
-        const acao = b.dataset.rv, antes = {vencimento: t.vencimento || null, abandonada: !!t.abandonada};
+        const acao = b.dataset.rv, antes = {vencimento: t.vencimento || null, abandonada: !!t.abandonada, ...(acao === 'backlog' ? {prioridade: t.prioridade || 4} : {})};
         if (o.backlog && acao === 'reagendar' && (ov.querySelector('#rv-data').value || spHoje()) < spHoje()) { toast('Escolha hoje ou uma data depois de hoje.'); return; }
-        if (acao === 'backlog') dbPatch('tarefas', id, {vencimento: null});
+        if (acao === 'backlog') dbPatch('tarefas', id, {vencimento: null, prioridade: 4});
         if (acao === 'hoje') dbPatch('tarefas', id, {vencimento: spHoje()});
         if (acao === 'reagendar') dbPatch('tarefas', id, {vencimento: ov.querySelector('#rv-data').value || addDias(hoje(),1)});
         if (acao === 'inbox') dbPatch('tarefas', id, {vencimento:null, projeto_id:null, secao_id:null});

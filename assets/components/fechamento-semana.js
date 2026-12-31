@@ -410,11 +410,16 @@ function fsImpedimento(v, px) { // por que a meta não pode ser escolhida para o
   if (ano !== px.ano) return 'é de ' + ano;
   return fim < limite ? 'o prazo é ' + fmtDataBR(fim) : null;
 }
+/* meta da fila só vira ativa com algo que a faça andar: rotina, projeto, tarefa ou vínculo automático */
+const fsTemLigacao = m => (m.tipo !== 'sim_nao' && !fsMetaManual(m)) || T('habitos').some(h => h.meta_id === m.id && h.ativo !== false)
+  || T('projetos').some(p => p.meta_id === m.id && p.status !== 'arquivado') || T('tarefas').some(t => !t.abandonada && (metaDe(t) || {}).id === m.id);
+const fsPassoDe = (r, id) => String((r.passos || {})[id] || '').trim();
+const fsFaltaPasso = (v, r) => v.status === 'fila' && !fsTemLigacao(v) && !fsPassoDe(r, v.id);
 function fsEscolhaTri(q, r) { // candidatas, as que pedem ajuste e as escolhidas
   const px = fsTriProximo(q), vs = ordenar(T('metas').map(m => fsMetaDepois(m, r, q)).filter(v => ['ativa', 'fila'].includes(v.status)), v => (v.status === 'fila' ? '1' : '0') + norm(v.nome));
   const podem = vs.filter(v => !fsImpedimento(v, px)), ids = new Set(podem.map(v => v.id));
   const marcadas = r.escolha || podem.filter(v => v.status === 'ativa' && fsLista(v.trimestres_chave).map(Number).includes(px.tri)).map(v => v.id);
-  return { px, podem, ajustar: vs.filter(v => fsImpedimento(v, px)), escolhidas: marcadas.filter(id => ids.has(id)) };
+  return { px, podem, ajustar: vs.filter(v => fsImpedimento(v, px)), escolhidas: marcadas.filter(id => ids.has(id) && !fsFaltaPasso(podem.find(v => v.id === id), r)) };
 }
 function fsTriPerguntas(q, r) {
   const ms = fsMetasDoTri(q);
@@ -440,7 +445,7 @@ function fsTriProximoHTML(q, r) {
   return fsSecao('star', 'Metas-chave do ' + fsTriNome(px), '<p class="fs-n" role="status">' + escolhidas.length + ' de 3 escolhidas</p>'
       + (podem.length ? podem.map(v => { const on = escolhidas.includes(v.id);
         return '<button type="button" class="fs-op' + (on ? ' on' : '') + '" aria-pressed="' + on + '"' + (cheio && !on ? ' disabled' : '') + ' data-act="fs-tri-escolher" data-id="' + v.id + '">' + fsIco(on ? 'square-check' : 'square')
-          + '<span class="fs-tx">' + esc(v.nome) + '<small>' + (v.status === 'fila' ? 'na fila; escolher ativa a meta' : 'até ' + fmtDataBR(MetasCalc.fimDaMeta(v))) + (r.ajustes[v.id] ? ', ajustada' : '') + '</small></span></button>'; }).join('')
+          + '<span class="fs-tx">' + esc(v.nome) + '<small>' + (v.status === 'fila' ? (fsPassoDe(r, v.id) ? 'próximo passo: ' + esc(fsPassoDe(r, v.id)) : fsFaltaPasso(v, r) ? 'na fila; precisa de um próximo passo' : 'na fila; escolher ativa a meta') : 'até ' + fmtDataBR(MetasCalc.fimDaMeta(v))) + (r.ajustes[v.id] ? ', ajustada' : '') + '</small></span></button>'; }).join('')
         : '<p class="fs-v">Nenhuma meta vale para ' + px.ano + ' ainda.</p>')
       + (ajustar.length ? '<h3 class="fs-gp">Precisam de ajuste antes</h3>' + ajustar.map(v => '<div class="fs-li"><span class="fs-tx">' + esc(v.nome) + '<small>' + esc(fsImpedimento(v, px)) + '</small></span><button type="button" class="btn" data-act="fs-tri-ajustar" data-id="' + v.id + '">Ajustar</button></div>').join('') : '')
       + podem.filter(v => r.ajustes[v.id]).map(v => '<div class="fs-li"><span class="fs-tx">' + esc(v.nome) + '<small>ajustada ao concluir</small></span><button type="button" class="btn ghost" data-act="fs-tri-desajustar" data-id="' + v.id + '">Desfazer ajuste</button></div>').join('')
@@ -452,8 +457,22 @@ act('fs-tri-frase', el => fsEditaTri(fsTriNaTela(), r => { r.frase = el.value; }
 act('fs-tri-decidir', el => { fsEditaTri(fsTriNaTela(), r => { if (r.decisoes[el.dataset.id] === el.dataset.v) delete r.decisoes[el.dataset.id]; else r.decisoes[el.dataset.id] = el.dataset.v; }); fsRedesenha(); });
 act('fs-tri-escolher', el => {
   const k = fsTriNaTela(), id = el.dataset.id, [a, t] = k.split('-').map(Number);
-  fsEditaTri(k, r => { const e = fsEscolhaTri(fsTri(a, t), r).escolhidas; r.escolha = e.includes(id) ? e.filter(x => x !== id) : e.length < 3 ? [...e, id] : e; });
-  fsRedesenha();
+  const q = fsTri(a, t), r0 = fsRascunhoTri(k), m = byId('metas', id); if (!m) return;
+  const alternar = passo => { fsEditaTri(k, r => {
+    if (passo) r.passos = { ...(r.passos || {}), [id]: passo };
+    const e = fsEscolhaTri(q, r).escolhidas, sai = e.includes(id);
+    r.escolha = sai ? e.filter(x => x !== id) : e.length < 3 ? [...e, id] : e;
+    if (sai && r.passos) delete r.passos[id];
+  }); fsRedesenha(); };
+  if (!fsFaltaPasso(fsMetaDepois(m, r0, q), r0)) { alternar(); return; }
+  modal('<div class="bx-h"><div class="h2">Qual é o próximo passo?</div><button class="iconbtn" data-act="m-close" aria-label="Fechar">' + fsIco('xmark') + '</button></div>'
+    + '<p class="fc-ti">' + esc(m.nome) + '</p><div class="fs"><p class="fs-n">Esta meta está na fila e ainda não tem rotina, projeto nem tarefa. Para virar meta-chave ela precisa de um primeiro passo, que vira tarefa ligada à meta quando você concluir a revisão.</p>'
+    + '<label class="fs-lb" for="fs-passo-novo">Próximo passo</label><input class="input" id="fs-passo-novo" autocomplete="off" autofocus><button type="button" class="btn primary fs-larga">' + fsIco('check') + ' Escolher esta meta</button></div>',
+    { onMount: ov => { ov.querySelector('.fs-larga').onclick = () => {
+      const v = ov.querySelector('#fs-passo-novo').value.trim();
+      if (!v) { toast('Escreva o próximo passo para escolher esta meta.'); return; }
+      closeModal(); alternar(v);
+    }; } });
 });
 act('fs-tri-ajustar', el => {
   const k = fsTriNaTela(), id = el.dataset.id, m = byId('metas', id), [a, t] = k.split('-').map(Number), px = fsTriProximo(fsTri(a, t)); if (!m) return;
@@ -470,7 +489,13 @@ act('fs-tri-ajustar', el => {
 });
 act('fs-tri-desajustar', el => { fsEditaTri(fsTriNaTela(), r => { delete r.ajustes[el.dataset.id]; }); fsRedesenha(); });
 act('fs-tri-concluir', () => {
-  const k = fsTriNaTela(), [a, t] = k.split('-').map(Number), q = fsTri(a, t), r = fsRascunhoTri(k), { px, escolhidas } = fsEscolhaTri(q, r);
+  const k = fsTriNaTela(), [a, t] = k.split('-').map(Number), q = fsTri(a, t), r = fsRascunhoTri(k), { px, podem, escolhidas } = fsEscolhaTri(q, r);
+  // a ligação pode ter sumido com o rascunho aberto: não ativa a meta calada
+  const semPasso = podem.filter(v => fsLista(r.escolha).includes(v.id) && fsFaltaPasso(v, r));
+  if (semPasso.length) {
+    fsEditaTri(k, x => { x.escolha = escolhidas; x.passo = 3; }); fsRedesenha();
+    toast('"' + esc(semPasso[0].nome) + '" ficou sem rotina, projeto ou tarefa e saiu da escolha. Escreva o próximo passo para escolher de novo.', { ms: 6000 }); return;
+  }
   if (escolhidas.length > 3) { toast('Escolha no máximo 3 metas-chave.'); return; }
   const rev = fsRevisaoDe('trimestral', q.fim), ativadasAntes = fsLista(objOu(rev && rev.respostas).ativadas), ativadas = [];
   const missoes = fsMissoes(q.ini, q.fim), decidir = fsMetasParaDecidir(q);
@@ -478,6 +503,9 @@ act('fs-tri-concluir', () => {
     missoes: { ...missoes, lista: undefined } };
   for (const m of [...T('metas')]) {
     const v = fsMetaDepois(m, r, q), on = escolhidas.includes(m.id);
+    // sem data e P4: aparece na vista Backlog e entre os focos do fechamento da semana
+    if (on && fsPassoDe(r, m.id)) dbUpsert('tarefas', { titulo: fsPassoDe(r, m.id), prioridade: 4, vencimento: null, meta_id: m.id, area_id: m.area_id || null, projeto_id: null,
+      origem: 'revisao_trimestral', ordem: 0, urgencia: 'nenhuma', subtarefas: [], etiquetas: [], comentarios: [], links: [], abandonada: false, concluida: false });
     if (on && v.status === 'fila') { v.status = 'ativa'; ativadas.push(m.id); }
     else if (on && ativadasAntes.includes(m.id)) ativadas.push(m.id);
     else if (!on && ativadasAntes.includes(m.id) && v.status === 'ativa') v.status = 'fila'; // só estava ativa por causa da escolha desfeita
