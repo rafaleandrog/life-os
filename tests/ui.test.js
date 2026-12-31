@@ -305,7 +305,7 @@ let falhas = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : 'FALHA ') + m)
     await p.setViewportSize({ width: 390, height: 844 });
     ok(!ruins.length, 'F1 ' + nome + ': 360/390/430 sem rolagem, sem glifo, alvos de 44px' + (ruins.length ? ' — ' + [...new Set(ruins)].slice(0, 4).join('; ') : ''));
   }
-  let m = await celular();
+  let m = await celular('2026-12-14T10:00:00-03:00'); // segunda-feira: o aviso do fechamento depende do dia e da hora
   ok(/Planejar o dia/.test(await m.$eval('[data-act=ritual-planejar]', e => e.textContent)) && await m.$('[data-act=ritual-encerrar]') === null, 'F1 Principal tem "Planejar o dia" e não tem "Encerrar o dia"');
   ok(await m.$eval('.banner[data-r="revisao/semanal"]', e => e.tagName === 'BUTTON'), 'F1 aviso da revisão semanal voltou, como botão');
   await m.evaluate(() => { HojeExtras.alertas.unshift(() => { throw new Error('x'); }); dbUpsert('lancamentos_financeiros', { tipo: 'saida', valor: 10, data: spHoje(), pago: false }); window._lim = finLimitesStatusMes; finLimitesStatusMes = () => ({ estourou: [1, 2], perto: [1] }); MOV.status[mesDe(hoje())] = 'ok';
@@ -314,7 +314,7 @@ let falhas = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : 'FALHA ') + m)
   ok(avs.length === 3 && avs.some(a => /2 categorias estouraram o limite · .*1 perto do limite/.test(a)) && avs.some(a => /entrar com o Google/.test(a)) && !avs.some(a => /vencendo/.test(a)), 'F1 avisos: limites, revisão e login aparecem; contas vencendo não; aviso com erro não derruba os outros (' + avs.length + ')');
   await confere(m, '#main', 'Principal'); await foto(m, 'principal');
   await m.click('.banner[data-r="revisao/semanal"]'); await m.waitForTimeout(300);
-  ok(/Revisão semanal/.test(await m.$eval('#main .h1', e => e.textContent)), 'F1 o aviso abre a revisão semanal, não a das 22h');
+  ok(/Fechamento da semana/.test(await m.$eval('#main h1', e => e.textContent)), 'F1 o aviso abre o fechamento da semana, não a revisão das 22h');
   await m.evaluate(() => { HojeExtras.alertas.shift(); finLimitesStatusMes = window._lim; CFG.url = ''; CFG.key = ''; nav('hoje'); }); await m.waitForTimeout(300);
   await m.tap('[data-act=ritual-planejar]'); await m.waitForSelector('[data-act=plan-atr-tog]');
   await confere(m, '#overlays .box', 'planejar 1/2'); await foto(m, 'planejar-1');
@@ -380,12 +380,12 @@ let falhas = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : 'FALHA ') + m)
   // prioridades da semana: 12/12/2026 é sábado; segunda = 14/12
   for (const [q, esp, txt] of [['2026-12-12', '2026-12-14', 'segunda'], ['2026-12-13', '2026-12-14', 'segunda'], ['2026-12-14', '2026-12-14', 'segunda'], ['2026-12-16', '2026-12-16', 'hoje']]) {
     m = await celular(q + 'T10:00:00-03:00');
-    await m.evaluate(() => { window._revPasso = 3; nav('revisao/semanal'); }); await m.waitForSelector('#rev-p0');
-    await m.fill('#rev-p0', 'Prioridade A'); await m.tap('[data-act=rev-prox]'); await m.waitForSelector('[data-act=rev-concluir]');
+    await m.evaluate(() => nav('revisao/semanal')); await m.tap('.fs-ps [data-p="3"]'); await m.waitForSelector('#fs-novo');
+    await m.fill('#fs-novo', 'Prioridade A'); await m.tap('[data-sub=fs-foco-novo] button'); await m.waitForSelector('[data-act=fs-foco-tirar]');
     const pass = await m.$eval('#main', e => e.textContent);
-    await m.tap('[data-act=rev-concluir]'); await m.waitForTimeout(300);
-    const v = await m.evaluate(() => T('tarefas').find(t => t.titulo === 'Prioridade A').vencimento), tt = await m.$eval('#toasts', e => e.textContent);
-    ok(v === esp && tt.includes('P1 de ' + txt) && pass.includes(txt), 'F1 revisão em ' + q + ': prioridade vence em ' + v + ' (' + txt + ')');
+    await m.tap('[data-act=fs-concluir]'); await m.waitForTimeout(300);
+    const { vencimento: v, prioridade: pr } = await m.evaluate(() => T('tarefas').find(t => t.titulo === 'Prioridade A')), tt = await m.$eval('#toasts', e => e.textContent);
+    ok(v === esp && pr === 2 && tt.includes(txt) && pass.includes(txt), 'F1 fechamento em ' + q + ': foco P2 vence em ' + v + ' (' + txt + ')');
     await m.context().close();
   }
   ok(errosM.length === 0, 'F1 sem erros de JavaScript no celular' + (errosM.length ? ': ' + errosM[0] : ''));

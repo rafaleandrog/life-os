@@ -1346,6 +1346,9 @@ function prefsFields() {
     {k:'nome', l:'Seu nome (para a saudação)', ph:'ex.: Rafael'},
     {k:'janela_util', t:'num', l:'Janela útil do dia (horas) — barra de capacidade', meia:1, def:8},
     {k:'fechamento_hora', t:'num', l:'Fechamento do dia: a partir de que hora (0–23)', def:19},
+    {k:'fs_dia', t:'sel', l:'Fechamento da semana: dia', meia:1, def:0, opts:DIAS_SEM_FULL.map((t, v) => ({v, t})), dica:'fecha sempre a última semana de domingo a sábado'},
+    {k:'fs_hora', t:'time', l:'Fechamento da semana: a partir das', meia:1},
+    {k:'fs_min', t:'num', l:'Fechamento da semana: duração (min)', def:20},
     {k:'reps_padrao', t:'num', l:'Repetições por série (estimar 1RM)', meia:1, def:10},
     {k:'pomo_foco', t:'num', l:'Pomodoro: foco (min)', meia:1, def:15},
     {k:'pomo_pausa', t:'num', l:'Pomodoro: pausa (min)', meia:1, def:5},
@@ -1354,12 +1357,14 @@ function prefsFields() {
   ];
 }
 function prefsVals() {
-  return { fechamento_hora:getCfg('fechamento_hora',19), nome:getCfg('nome',''), janela_util:getCfg('janela_util',8), reps_padrao:getCfg('reps_padrao',10),
+  const fs = fechamentoSemanaCfg();
+  return { fs_dia:fs.dia, fs_hora:fs.hora, fs_min:fs.min, fechamento_hora:getCfg('fechamento_hora',19), nome:getCfg('nome',''), janela_util:getCfg('janela_util',8), reps_padrao:getCfg('reps_padrao',10),
     pomo_foco:getCfg('pomo_foco',15), pomo_pausa:getCfg('pomo_pausa',5), foco_playlist_url:getCfg('foco_playlist_url',''), editor_serif:getCfg('editor_serif',false) };
 }
 act('cfg-prefs-save', () => {
   const v = lerForm($('#cfg-prefs'), prefsFields()); if (!v) return;
   setCfg('fechamento_hora', Math.min(23, Math.max(0, Math.round(Number(v.fechamento_hora)) || 19))); setCfg('nome', v.nome||''); setCfg('janela_util', v.janela_util||8); setCfg('reps_padrao', v.reps_padrao||10);
+  setCfg('fechamento_semana', { ...fechamentoSemanaCfg(), dia: Number(v.fs_dia) || 0, hora: v.fs_hora || '18:00', min: Math.max(1, Math.round(Number(v.fs_min)) || 20) });
   setCfg('pomo_foco', v.pomo_foco||15); setCfg('pomo_pausa', v.pomo_pausa||5); setCfg('foco_playlist_url', (v.foco_playlist_url||'').trim()); setCfg('editor_serif', !!v.editor_serif);
   toast('Preferências salvas', {icone:'<i class="fa-solid fa-circle-check" aria-hidden="true"></i>'});
 });
@@ -1887,7 +1892,9 @@ function concluirTarefa(id) {
 
 /* ---- rollover consciente (regras 13 / 3.2) ---- */
 act('rollover-menu', el => abrirRollover(el.dataset.id));
-function abrirRollover(id, aoDecidir) {
+/* aoDecidir(acao, antes); o.backlog (fechamento da semana): no lugar da caixa de entrada, que apaga o projeto,
+   tira só a data, e quem chamou mostra o desfazer */
+function abrirRollover(id, aoDecidir, o={}) {
   const t = byId('tarefas', id); if (!t) return;
   modal('<div class="bx-h"><div class="h2">Tarefa vencida</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + '<p style="margin:0 0 4px;font-weight:700">'+esc(t.titulo)+'</p>'
@@ -1895,19 +1902,23 @@ function abrirRollover(id, aoDecidir) {
     + '<div class="col">'
     + '<button class="btn big" data-rv="hoje"><i class="fa-solid fa-sun" aria-hidden="true"></i> Fazer hoje</button>'
     + '<div class="row"><input type="date" class="input" id="rv-data" value="'+addDias(hoje(),1)+'" style="flex:1"><button class="btn" data-rv="reagendar"><i class="fa-solid fa-calendar" aria-hidden="true"></i> Reagendar</button></div>'
-    + '<button class="btn big" data-rv="inbox"><i class="fa-solid fa-inbox" aria-hidden="true"></i> Caixa de entrada (sem data)</button>'
+    + (o.backlog ? '<button class="btn big" data-rv="backlog"><i class="fa-solid fa-layer-group" aria-hidden="true"></i> Backlog (só tira a data)</button>'
+      : '<button class="btn big" data-rv="inbox"><i class="fa-solid fa-inbox" aria-hidden="true"></i> Caixa de entrada (sem data)</button>')
     + '<button class="btn big" data-rv="abandonar"><i class="fa-solid fa-dove" aria-hidden="true"></i> Abandonar (sai da lista, fica no histórico)</button>'
+    + (o.backlog && t.recorrencia ? '<p class="muted small" style="margin:0">Esta tarefa se repete: abandonar encerra a série.</p>' : '')
     + '</div>',
     { onMount: ov => ov.addEventListener('click', e => {
         const b = e.target.closest('[data-rv]'); if (!b) return;
-        const acao = b.dataset.rv;
-        if (acao === 'hoje') dbPatch('tarefas', id, {vencimento: hoje()});
+        const acao = b.dataset.rv, antes = {vencimento: t.vencimento || null, abandonada: !!t.abandonada};
+        if (o.backlog && acao === 'reagendar' && (ov.querySelector('#rv-data').value || spHoje()) < spHoje()) { toast('Escolha hoje ou uma data depois de hoje.'); return; }
+        if (acao === 'backlog') dbPatch('tarefas', id, {vencimento: null});
+        if (acao === 'hoje') dbPatch('tarefas', id, {vencimento: spHoje()});
         if (acao === 'reagendar') dbPatch('tarefas', id, {vencimento: ov.querySelector('#rv-data').value || addDias(hoje(),1)});
         if (acao === 'inbox') dbPatch('tarefas', id, {vencimento:null, projeto_id:null, secao_id:null});
         if (acao === 'abandonar') { dbPatch('tarefas', id, {abandonada:true});
-          toast('Abandonar também é decidir.', {undo: () => { dbPatch('tarefas', id, {abandonada:false}); render(); }}); }
+          if (!o.backlog) toast('Abandonar também é decidir.', {undo: () => { dbPatch('tarefas', id, {abandonada:false}); render(); }}); }
         closeModal();
-        if (aoDecidir) aoDecidir(); else render();
+        if (aoDecidir) aoDecidir(acao, antes); else render();
       }) });
 }
 
@@ -6359,23 +6370,19 @@ act('saldo-salvar', el => {
   render();
 });
 /* ════════════════ ETAPA 15 — REVISÃO SEMANAL GUIADA ════════════════ */
-function semanaEmRevisao() { // última semana (dom–sáb) cujo sábado já chegou
-  const dom = fimSemana(hoje());
-  const fim = dom <= hoje() ? dom : addDias(dom, -7);
-  return { ini: addDias(fim, -6), fim };
-}
+/* A tela é a de fechamento-semana.js; os quatro passos daqui ficaram sem rota. metricasSemana continua em uso. */
+const semanaEmRevisao = () => MetasCalc.semanaRevisada(spHoje()); // última semana (dom–sáb) cujo sábado já chegou
 /* dia das prioridades: a segunda-feira depois do sábado `fim`; se ela já passou, hoje (não nasce atrasada) */
 function diaDasPrioridades(fim) { const seg = addDias(fim, 2), h = spHoje(); return seg < h ? h : seg; }
 function revisaoPendente() {
   const { fim } = semanaEmRevisao();
   return !T('revisoes').some(r => r.tipo === 'semanal' && r.periodo_fim === fim);
 }
-HojeExtras.alertas.push(() => revisaoPendente()
-  ? avisoHTML('acc', 'data-act="nav" data-r="revisao/semanal"', 'compass', 'Revisão semanal pendente — ~10 min para fechar a semana com clareza') : '');
+HojeExtras.alertas.push(() => fsAvisosHTML()); // fechamento da semana e revisão do trimestre (fechamento-semana.js)
 
 function metricasSemana(ini, fim) {
   const noPeriodo = d => d >= ini && d <= fim;
-  const tarefas = T('tarefas').filter(t => t.concluida && noPeriodo((t.concluida_em||'').slice(0,10))).length;
+  const tarefas = T('tarefas').filter(t => t.concluida && t.concluida_em && noPeriodo(fsDia(t.concluida_em))).length; // dia em São Paulo, não em UTC
   let habPoss = 0, habFeitos = 0;
   for (const h of habitosAtivos()) {
     if (h.tipo === 'semanal') { habPoss += h.freq_semanal || 1;
