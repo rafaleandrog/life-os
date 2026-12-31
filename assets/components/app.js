@@ -2639,6 +2639,9 @@ function diaFeito(h, data) {
   if (h.tipo === 'quantidade') return Number(r.valor) >= Number(h.meta_quantidade || 1);
   return Number(r.valor) > 0;
 }
+/* rotina sem ícone (importada, por exemplo) usa o ícone padrão, e nunca "undefined" ou "null" na tela */
+const ICONE_ROTINA = '<i class="fa-solid fa-repeat" aria-hidden="true"></i>';
+const iconeRotina = h => { const i = h && h.icone ? String(h.icone).trim() : ''; return !i || i === 'undefined' || i === 'null' ? ICONE_ROTINA : i; };
 const habitosAtivos = () => T('habitos').filter(h => h.ativo !== false);
 
 /* streaks (regra 2): diário quebra em dia ativo sem registro (tolerância perdoa 1 a cada 7 dias ativos);
@@ -2689,7 +2692,7 @@ function marcarHabito(h, delta, data) {
     const novo = Math.max(0, (reg ? Number(reg.valor) : 0) + (delta === undefined ? 1 : delta));
     if (reg) dbPatch('habito_registros', reg.id, { valor: novo });
     else dbUpsert('habito_registros', { habito_id: h.id, data, valor: novo });
-    if (novo >= Number(h.meta_quantidade || 1)) toast(h.icone + ' ' + esc(h.nome) + ': meta do dia batida!', {icone:'<i class="fa-solid fa-bullseye" aria-hidden="true"></i>'});
+    if (novo >= Number(h.meta_quantidade || 1)) toast(iconeRotina(h) + ' ' + esc(h.nome) + ': meta do dia batida!', {icone:'<i class="fa-solid fa-bullseye" aria-hidden="true"></i>'});
   } else {
     if (reg) dbDelete('habito_registros', reg.id);
     else { dbUpsert('habito_registros', { habito_id: h.id, data, valor: 1 });
@@ -2722,14 +2725,14 @@ function habitoChipsHTML() {
     let extra = '';
     if (h.tipo === 'quantidade') extra = ' ' + fmtNum(reg ? reg.valor : 0) + '/' + fmtNum(h.meta_quantidade||1);
     if (h.tipo === 'semanal') { const s = streakSemanal(h); extra = ' ' + s.estaSemana + '/' + (h.freq_semanal||1) + ' sem.'; }
-    return '<span class="chip'+(feito?' done':'')+'" data-act="hab-marcar" data-id="'+h.id+'">'+h.icone+' '+esc(h.nome)+extra+(h.fonte_auto?' <i class="fa-solid fa-link" aria-hidden="true"></i>':'')+'</span>';
+    return '<span class="chip'+(feito?' done':'')+'" data-act="hab-marcar" data-id="'+h.id+'">'+iconeRotina(h)+' '+esc(h.nome)+extra+(h.fonte_auto?' <i class="fa-solid fa-link" aria-hidden="true"></i>':'')+'</span>';
   }).join('') + '</div>';
 }
 act('hab-marcar', el => {
   const h = byId('habitos', el.dataset.id); if (!h) return;
   if (h.tipo === 'quantidade' && Number(h.meta_quantidade) > 1 && !h.fonte_auto) {
     const reg = regDoDia(h);
-    modal('<div class="bx-h"><div class="h2">'+h.icone+' '+esc(h.nome)+'</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
+    modal('<div class="bx-h"><div class="h2">'+iconeRotina(h)+' '+esc(h.nome)+'</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
       + '<p class="muted small" style="margin-top:0">Hoje: <b>'+fmtNum(reg?reg.valor:0)+'</b> / '+fmtNum(h.meta_quantidade)+' '+esc(h.unidade||'')+'</p>'
       + '<div class="row"><button class="btn big" data-act="hab-qtd" data-id="'+h.id+'" data-d="1">+1</button>'
       + '<button class="btn big" data-act="hab-qtd" data-id="'+h.id+'" data-d="-1">−1</button></div>'
@@ -2764,7 +2767,7 @@ reg('habitos', {
       const s = habitoStreak(h);
       const tipoLabel = h.tipo === 'diario' ? 'diário' : h.tipo === 'semanal' ? (h.freq_semanal||1)+'×/semana' : fmtNum(h.meta_quantidade||1)+' '+esc(h.unidade||'')+'/dia';
       const recomeço = s.atual === 0 && s.recorde > 0;
-      return '<div class="card"><div class="card-h"><span style="font-size:22px">'+h.icone+'</span>'
+      return '<div class="card"><div class="card-h"><span style="font-size:22px">'+iconeRotina(h)+'</span>'
         + '<div style="flex:1"><div class="h2" style="margin:0">'+esc(h.nome)+(h.fonte_auto?' <span class="badge acc">auto <i class="fa-solid fa-link" aria-hidden="true"></i></span>':'')+'</div>'
         + '<div class="tiny muted">'+tipoLabel+' · '+(areaDe(h.area_id)?esc(areaDe(h.area_id).nome):'sem área')+(h.hora?' · '+fmtHora(h.hora):'')+(byId('metas', h.meta_id)?' · <i class="fa-solid fa-bullseye" aria-hidden="true"></i> '+esc(byId('metas', h.meta_id).nome):'')+(h.tolerancia_streak?' · tolerância <i class="fa-solid fa-check" aria-hidden="true"></i>':'')+'</div></div>'
         + '<div class="center"><div style="font-size:17px;font-weight:800">'+(s.atual>0?'<span class="fire"><i class="fa-solid fa-fire" aria-hidden="true"></i></span> '+s.atual:'—')+'</div><div class="tiny muted">recorde '+s.recorde+'</div></div>'
@@ -2773,7 +2776,7 @@ reg('habitos', {
         + heatmapHabito(h) + '</div>';
     }).join('') || '<div class="card"><div class="empty"><span class="em"><i class="fa-solid fa-repeat" aria-hidden="true"></i></span>Crie sua primeira rotina — pequena e fácil de manter.</div></div>';
     if (arquivados.length) html += '<details class="help"><summary><i class="fa-solid fa-box" aria-hidden="true"></i> Arquivados ('+arquivados.length+')</summary><div class="row wrap" style="margin-top:8px">'
-      + arquivados.map(h => '<span class="chip" data-act="hab-edit" data-id="'+h.id+'">'+h.icone+' '+esc(h.nome)+'</span>').join('') + '</div></details>';
+      + arquivados.map(h => '<span class="chip" data-act="hab-edit" data-id="'+h.id+'">'+iconeRotina(h)+' '+esc(h.nome)+'</span>').join('') + '</div></details>';
     return html;
   }
 });
@@ -2800,7 +2803,7 @@ function diasAtivosChips(sel) {
 function validarRotina(v) {
   if (v.duracao_min != null) { v.duracao_min = Math.round(v.duracao_min); if (v.duracao_min < 1) return 'A duração precisa ser de pelo menos 1 minuto.'; }
   v.dias_ativos = $$('#hab-dias .chip.sel').map(c => Number(c.dataset.d)); if (!v.dias_ativos.length) v.dias_ativos = [0,1,2,3,4,5,6];
-  v.fonte_auto = v.fonte_auto || null; v.icone = v.icone || '<i class="fa-solid fa-repeat" aria-hidden="true"></i>';
+  v.fonte_auto = v.fonte_auto || null; v.icone = iconeRotina(v);
   return '';
 }
 function novaRotina(vals) { // vals: o que já vem preenchido (meta e área, quando nasce de uma meta)
@@ -6505,7 +6508,7 @@ reg('revisao', {
       const streaks = habitosAtivos().map(h => ({ h, s: habitoStreak(h) })).filter(x => x.s.atual > 0).sort((a, b) => b.s.atual - a.s.atual).slice(0, 5);
       const emRisco = T('metas').filter(metaAtiva).map(m => ({ m, p: metaProgresso(m) })).filter(x => x.p.status === 'risco' || x.p.status === 'vencida');
       html += '<div class="card"><div class="h2">2/4 · Streaks vivos <i class="fa-solid fa-fire" aria-hidden="true"></i></div>'
-        + (streaks.length ? '<div class="row wrap">'+streaks.map(x => '<span class="chip">'+x.h.icone+' '+esc(x.h.nome)+' <b>'+x.s.atual+(x.h.tipo==='semanal'?'sem':'d')+'</b></span>').join('')+'</div>'
+        + (streaks.length ? '<div class="row wrap">'+streaks.map(x => '<span class="chip">'+iconeRotina(x.h)+' '+esc(x.h.nome)+' <b>'+x.s.atual+(x.h.tipo==='semanal'?'sem':'d')+'</b></span>').join('')+'</div>'
           : '<span class="muted small">Nenhum streak ativo — recomeçar também é constância.</span>') + '</div>'
         + '<div class="card"><div class="h2">Metas pedindo atenção <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i></div>'
         + (emRisco.length ? emRisco.map(x => metaCardHTML(x.m)).join('') : '<span class="muted small">Nenhuma meta em risco. <i class="fa-solid fa-hands-clapping" aria-hidden="true"></i></span>') + '</div>'

@@ -639,7 +639,7 @@
   });
 
   /* mesmos padrões dos formulários do app para o campo de ícone */
-  const iconePadrao = { projetos: () => (projFields.find(f => f.k === 'icone') || {}).def, habitos: () => (habFields().find(f => f.k === 'icone') || {}).def };
+  const iconePadrao = { projetos: () => (projFields.find(f => f.k === 'icone') || {}).def, habitos: () => ICONE_ROTINA };
   /* grava o plano e devolve a função que desfaz tudo */
   function gravar(p) {
     const volta = [];
