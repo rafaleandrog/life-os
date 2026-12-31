@@ -33,7 +33,7 @@ act('qa-avanco', () => {
     return;
   }
   modal(cab + '<p class="muted">Qual meta avançou?</p><div class="qa-metas">' + ms.map(m => '<button type="button" class="btn" data-act="qa-avanco-meta" data-id="' + esc(m.id) + '">' + mtIco('bullseye') + '<span>' + esc(m.nome)
-    + '<small>' + fmtNum(MetasCalc.atualManual(m, T('meta_registros')), 2) + ' de ' + fmtNum(m.valor_alvo, 2) + (m.unidade ? ' ' + esc(m.unidade) : '') + '</small></span></button>').join('') + '</div>');
+    + '<small>' + fmtNum(MetasCalc.atualManual(m, T('meta_registros')), 2) + ' de ' + fmtNum(m.valor_alvo, 2) + (m.unidade ? ' ' + esc(m.unidade) : '') + ' · ' + esc(metaDetalhe(m)) + '</small></span></button>').join('') + '</div>');
 });
 act('qa-avanco-meta', el => { const m = byId('metas', el.dataset.id); closeModal(); if (m) mtRegistroModal(m); });
 act('qa-avanco-criar', () => { closeModal(); metaModal(null, {}); });

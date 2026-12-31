@@ -102,7 +102,7 @@ const DADOS = `
     await digita('x >correr'); ok((await sug(p)).length === 2, 'duas sugestões'); await confere(p, CAIXA, 'sugestões'); await foto(p, '03-sugestoes');
     await p.press(INP, 'ArrowDown'); await p.press(INP, 'Tab'); await espera(p); ok(/>Correr meia maratona até amanhã $/.test(await p.$eval(INP, e => e.value)), 'seta e Tab escolhem');
     await digita('x >correr m'); ok((await sug(p)).length === 1, 'a busca continua depois do espaço'); await p.press(INP, 'Escape'); ok(!(await sug(p)).length && await modais(p) === 1, 'Esc fecha só a lista');
-    await digita('x >'); ok((await sug(p)).length === 6 && !(await sug(p)).some(x => /Guardar/.test(x)), '">" abre as metas ativas, sem a da fila'); await confere(p, CAIXA, 'lista cheia'); await foto(p, '11-lista-cheia');
+    await digita('x >'); ok((await sug(p)).length === 6 && !(await sug(p)).some(x => /Guardar/.test(x)), '">" abre as metas ativas, sem a da fila'); await confere(p, CAIXA, 'lista cheia'); ok(await p.evaluate(() => { const r = [...document.querySelectorAll('#overlays .qa-ac-item')].pop().getBoundingClientRect(); return r.bottom <= innerHeight; }), 'as 6 sugestões cabem na tela, sem corte'); await foto(p, '11-lista-cheia');
     for (const t of ['a > b', 'x ->con', '5>3', 'x >contratos !missao']) { await digita(t); ok(!(await sug(p)).length, 'sem lista em: ' + t); }
     await digita('Livro >ler'); ok(/Mente/.test((await sug(p))[0]) && /Pessoal/.test((await sug(p))[1]), 'metas de mesmo nome mostram a área');
     await p.locator('#overlays .qa-ac-item').nth(1).tap(); await espera(p); await p.press(INP, 'Enter'); await espera(p); ok((await acha(p, 'Livro')).meta_id === 'mI2', 'a sugestão tocada decide entre metas de mesmo nome');
