@@ -77,7 +77,7 @@ const COLS = {
   projetos:['id','area_id','nome','icone','status','prazo','criado_em','tipo','pai_id','meta_id'],
   secoes:['id','projeto_id','nome','ordem'],
   etiquetas:['id','nome','cor'],
-  tarefas:['id','titulo','descricao','area_id','projeto_id','secao_id','vencimento','hora','prioridade','estimativa_min','recorrencia','subtarefas','etiquetas','comentarios','links','ordem','origem','abandonada','concluida','concluida_em','criado_em','bloco_id','tipo_acao','urgencia','responder_a','meta_id','versao_minima'],
+  tarefas:['id','titulo','descricao','area_id','projeto_id','secao_id','vencimento','hora','prioridade','estimativa_min','recorrencia','subtarefas','etiquetas','comentarios','links','ordem','origem','abandonada','concluida','concluida_em','criado_em','bloco_id','tipo_acao','urgencia','responder_a','meta_id','versao_minima','formato'],
   filtros:['id','nome','criterios','ordem'],
   habitos:['id','nome','icone','area_id','tipo','meta_quantidade','unidade','freq_semanal','dias_ativos','tolerancia_streak','fonte_auto','ativo','criado_em','meta_id','hora','duracao_min','versao_minima'],
   habito_registros:['id','habito_id','data','valor'],
