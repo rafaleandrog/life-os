@@ -29,6 +29,7 @@ const DADOS = `
       const u = new URL(r.request().url()); if (!o.nuvem || p.semRede || !u.pathname.startsWith('/rest/v1/')) return r.abort();
       const t = u.pathname.replace('/rest/v1/', ''), m = r.request().method(), pk = PK[t] || 'id', N = o.nuvem; N[t] = N[t] || [];
       if (m === 'GET') return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(N[t]) });
+      if (m === 'PATCH') { const k = u.search.slice(1).split('=')[0], id = decodeURIComponent(u.search.split('=eq.')[1].split('&')[0]), y = (N[t] || []).find(z => String(z[k]) === id); if (!y) return r.fulfill({ status: 200, contentType: 'application/json', body: '[]' }); const x = JSON.parse(r.request().postData()); p.posts.push([t, x]); Object.assign(y, x); return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([{ [k]: id }]) }); }
       if (m === 'POST') { for (const x of JSON.parse(r.request().postData())) { p.posts.push([t, x]); if (p.recusar && p.recusar(t, x)) return r.fulfill({ status: 400, contentType: 'application/json', body: '{"message":"recusado"}' });
         const i = N[t].findIndex(y => y[pk] === x[pk]); if (i < 0) N[t].push(x); else N[t][i] = { ...N[t][i], ...x }; } return r.fulfill({ status: 204, body: '' }); }
       if (m === 'DELETE') { const id = decodeURIComponent(u.search.split('=eq.')[1]); N[t] = N[t].filter(y => String(y[pk]) !== id); return r.fulfill({ status: 204, body: '' }); }

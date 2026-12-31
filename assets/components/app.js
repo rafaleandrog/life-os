@@ -433,15 +433,33 @@ function notificarFalhaSync(e, it) {
   toast(msg + dica, { icone:'<i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>', ms:7000 });
 }
 
+/* Envio de uma linha. A que já existiu na nuvem vai por PATCH: o upsert criaria de novo o que foi apagado em outro
+   aparelho. PATCH sem nenhuma linha atingida só é exclusão se a tabela ainda responde com outras linhas; resposta vazia
+   pode ser sessão expirada (RLS), e aí vale o upsert, que o banco recusa sem perda. Tabelas de chave natural (dias,
+   configuracoes…) seguem no upsert: ali a linha é o dia ou o ajuste, não um item. Devolve false se foi apagada lá. */
+const jaVista = (t, id, uid) => S.vistos.uid === uid && (S.vistos.t[t] || []).includes(id);
+async function enviarLinha(t, id, payload, uid) {
+  const pk = TABLES[t], oc = ON_CONFLICT[t] || pk;
+  if (oc === pk && jaVista(t, id, uid)) {
+    const r = await sb('PATCH', t + '?' + pk + '=eq.' + encodeURIComponent(id) + '&select=' + pk, payload, { Prefer: 'return=representation' });
+    if (r && r.length) return true;
+    const outras = await sb('GET', t + '?select=' + pk + '&limit=1');
+    if (jaVista(t, id, uid) && outras && outras.length) return false; // deixou de ser vista: excluída e refeita aqui nesse instante
+  }
+  await sb('POST', t + '?on_conflict=' + oc, [payload], { Prefer: 'resolution=merge-duplicates,return=minimal' });
+  if (S.vistos.uid === uid && !jaVista(t, id, uid)) { (S.vistos.t[t] = S.vistos.t[t] || []).push(id); saveVistos(); }
+  return true;
+}
+let _baixando = 0; // o envio automático espera o download: o próprio pullAll envia a fila depois de limpar as exclusões
 let _enviados = 0; // linhas que a nuvem já confirmou (gravadas ou apagadas): diz ao pullAll se a foto baixada envelheceu
 async function flush(forcar) {
-  if (S.flushing) return;
+  if (S.flushing || (_baixando && !forcar)) return;
   if (S.syncPausado && !forcar) { atualizarSyncUI(); return; }   // não retenta em loop: espera o usuário
   if (!CFG.url || !CFG.key || !usuarioAutenticado() || !S.queue.length) { atualizarSyncUI(); return; }
   if (S.retryTimer) { clearTimeout(S.retryTimer); S.retryTimer = null; }
   S.flushing = true; atualizarSyncUI();
   const me = usuarioAtual();
-  let transitorio = false;
+  let transitorio = false, sumiu = false;
   if (me && me.id) {
     // Ordem: todos os UPSERTS primeiro (pai→filho), depois os DELETES (filho→pai).
     // Assim a repontagem de filhos é gravada antes de apagar pais duplicados (sem FK/cascade indevido).
@@ -472,7 +490,6 @@ async function flush(forcar) {
         continue;
       }
       // 'up' — UM registro por requisição, normalizado (à prova de "All object keys must match")
-      const oc = ON_CONFLICT[it.t] || TABLES[it.t];
       const restantes = it.rows.slice();
       if (it.t === 'projetos') restantes.sort((a, b) => (a.pai_id ? 1 : 0) - (b.pai_id ? 1 : 0)); // frente antes do projeto dentro dela
       while (restantes.length) {
@@ -481,8 +498,9 @@ async function flush(forcar) {
         if (s.descartar) { paraQuarentena({ op:'up', t:it.t, rows:[r] }, s.motivo, normalizar(it.t, r, me.id)); restantes.shift(); continue; }
         const payload = normalizar(it.t, s.row, me.id);   // cada linha pertence à conta logada (RLS)
         try {
-          await sb('POST', it.t + '?on_conflict=' + oc, [payload], { Prefer: 'resolution=merge-duplicates,return=minimal' });
+          const id = r[TABLES[it.t]], existe = await enviarLinha(it.t, id, payload, me.id);
           _enviados++; restantes.shift();
+          if (!existe) { S.vistos.t[it.t] = (S.vistos.t[it.t] || []).filter(x => x !== id); saveVistos(); aplicarExclusoesRemotas({ [it.t]: new Set([id]) }); sumiu = true; }
         } catch (e) {
           S.syncErr = e.msg || String(e);
           if (e.tipo === 'rede' || e.tipo === 'servidor') { transitorio = true; it.rows = restantes; saveQueue(); notificarFalhaSync(e); break laco; }
@@ -507,6 +525,8 @@ async function flush(forcar) {
   } else if (!S.syncPausado && S.queue.length && me && me.id) {
     scheduleFlush();   // mudanças feitas durante o envio
   }
+  const digitando = document.activeElement && document.activeElement.matches('#main input,#main textarea,#main [contenteditable]');
+  if (sumiu && !_modals.length && !digitando) render({ manterScroll:true, semFade:true });
   atualizarSyncUI();
 }
 async function pullTable(t) {
@@ -580,10 +600,18 @@ function detectarExcluidosNaNuvem(novo) {
   }
   return out;
 }
+/* a exclusão feita em outro aparelho vale, mas a edição daqui não some calada: dá para recriar o item com ela */
+function avisarApagadas(linhas) {
+  const n = linhas.length, r = linhas[0][1], nome = r.titulo || r.nome;
+  toast((n > 1 ? n + ' itens editados aqui foram apagados em outro aparelho.' : (nome ? '"' + esc(nome) + '"' : 'Um registro de ' + rotuloTabela(linhas[0][0])) + ' foi apagado em outro aparelho.') + ' A edição daqui não foi enviada.',
+    { icone:'<i class="fa-solid fa-trash" aria-hidden="true"></i>', ms: 15000, desfaz: 'Desfazer recria ' + (n > 1 ? 'os itens' : 'o item') + ' com a sua edição.',
+      undo: () => { for (const [t, l] of ordenar(linhas, x => tableRank(x[0]))) if (!byId(t, l[TABLES[t]])) dbUpsert(t, l); render({ manterScroll:true, semFade:true }); } });
+}
 function aplicarExclusoesRemotas(excl) {
-  let n = 0;
+  let n = 0; const perdidas = []; // edições daqui que não chegaram a sair
   for (const t of Object.keys(excl)) {
-    const pk = TABLES[t], ids = excl[t];
+    const pk = TABLES[t], ids = excl[t], editadas = new Set([...S.queue, ...S.deadQueue].filter(it => it.op === 'up' && it.t === t && it.rows).flatMap(it => it.rows.map(r => r[pk])));
+    for (const r of S.data[t] || []) if (ids.has(r[pk]) && editadas.has(r[pk])) perdidas.push([t, r]);
     const antes = (S.data[t] || []).length;
     S.data[t] = (S.data[t] || []).filter(r => !ids.has(r[pk]));
     n += antes - S.data[t].length;
@@ -595,6 +623,7 @@ function aplicarExclusoesRemotas(excl) {
     S.deadQueue = S.deadQueue.filter(it => !(it.t === t && it.op === 'up' && it.rows && it.rows.every(r => ids.has(r[pk]))));
   }
   saveQueue(); saveDead();
+  if (perdidas.length) avisarApagadas(perdidas);
   if (n) { FLAGS.removidosNuvem = { quando: nowISO(), n: (FLAGS.removidosNuvem && FLAGS.removidosNuvem.n || 0) + n }; saveFlags(); }
   return n;
 }
@@ -615,7 +644,7 @@ async function pullAll(silencioso) {
     for (let i = 0; i < PULL_TENTATIVAS && !valida; i++) {
       await esperarEnvio();
       const antes = _enviados, envelheceu = () => S.flushing || _enviados !== antes;
-      novo = await baixarTudo();
+      _baixando++; try { novo = await baixarTudo(); } finally { _baixando--; if (S.queue.length && !S.syncPausado) scheduleFlush(); }
       if (envelheceu()) continue;
       // 1) exclusões feitas fora do app: limpa cache e fila ANTES de enviar qualquer coisa
       const excl = detectarExcluidosNaNuvem(novo);
@@ -647,6 +676,7 @@ async function pullAll(silencioso) {
   return true;
 }
 async function fullPush() { // conectar depois: envia tudo que existe localmente
+  S.vistos.t = {}; saveVistos(); // recriar é a intenção (nuvem vazia ou backup): não conferir se cada linha ainda existe
   for (const t of Object.keys(TABLES)) {
     if (SOMENTE_LEITURA.has(t)) continue;
     // frente antes do projeto que aponta para ela (pai_id é chave para a própria tabela)
