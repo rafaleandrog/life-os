@@ -14,7 +14,7 @@ function gFiltro() {
   if (f.periodo === undefined) f.periodo = '30d';
   for (const k of ['de', 'ate']) if (f[k] === undefined) f[k] = '';
   for (const k of ['ideias', 'semProj']) if (f[k] === undefined) f[k] = false;
-  for (const k of ['q', 'prio', 'tipo', 'etq']) if (f[k] === undefined) f[k] = '';
+  for (const k of ['q', 'prio', 'tipo', 'etq', 'meta']) if (f[k] === undefined) f[k] = '';
   return f;
 }
 const ESTADOS = [['abertas', 'Abertas'], ['backlog', 'Backlog'], ['concluidas', 'Concluídas'], ['todas', 'Todas']];
@@ -50,6 +50,7 @@ function gBase(f) { // tudo menos a pasta: usado para as contagens da árvore
     if (f.prio && String(prioDe(t)) !== f.prio) return false;
     if (f.tipo && t.tipo_acao !== f.tipo) return false;
     if (f.etq && !(t.etiquetas || []).includes(f.etq)) return false;
+    if (f.meta) { const m = metaDe(t); if (f.meta === '0' ? m : !m || m.id !== f.meta) return false; }
     if (q && !norm([t.titulo, t.descricao, t.responder_a, (t.etiquetas || []).join(' ')].join(' ')).includes(q)) return false;
     return true;
   });
@@ -263,6 +264,7 @@ reg('geral', {
       + selectHTML('prio', 'Prioridade', [['', 'Todas'], ['1', 'P1'], ['2', 'P2'], ['3', 'P3'], ['4', 'P4']], f.prio, 'geral')
       + selectHTML('tipo', 'Ação', [['', 'Todas']].concat(Object.entries(TIPO_ACAO)), f.tipo, 'geral')
       + selectHTML('etq', 'Etiqueta', [['', 'Todas']].concat(etqs.map(e => [e, e])), f.etq, 'geral')
+      + selectHTML('meta', 'Meta', mtOpcoesFiltro(f), f.meta, 'geral')
       + '<label class="flt busca"><span class="vh">Buscar</span>' + ICO.search + '<input type="search" class="flt-i" placeholder="Buscar em tudo" value="' + esc(f.q) + '" data-inp="g-busca" aria-label="Buscar tarefas"></label></div>'
       + (f.estado === 'backlog' ? backlogTopoHTML(f) : '')
       + '<div class="g-cols"><nav class="pt" id="g-arvore" aria-label="Pastas">' + arvorePastas(base, f) + '</nav>'

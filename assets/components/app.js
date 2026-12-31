@@ -1733,7 +1733,8 @@ act('qa-sub', el => {
   if (!p.titulo) { toast('Escreva o título da tarefa.', {icone:'<i class="fa-solid fa-pen-nib" aria-hidden="true"></i>'}); return; }
   acFechar();
   const ctx = qaCtx(box);
-  const concluir = () => { criarTarefaParseada(p, ctx); window._qaRefoco = true; render(); };
+  const concluir = () => { criarTarefaParseada(p, ctx); window._qaRefoco = true; render();
+    if (inp.isConnected && inp.closest('#overlays')) { inp.value = ''; Actions['qa-parse'](inp); inp.focus(); } }; // no modal o texto ficava, e um segundo Enter duplicava
   if (p.projetoDesconhecido) ofereceCriarProjeto(p, concluir); else concluir();
 });
 
@@ -1818,7 +1819,9 @@ function criarTarefaParseada(p, ctx) {
     estimativa_min: (p.estimativa_min != null ? p.estimativa_min : 5), // toda tarefa tem duração; padrão 5min
     recorrencia: p.recorrencia, subtarefas: [], etiquetas: p.etiquetas,
     comentarios: [], links: p.links || [], ordem: Date.now() % 100000, origem: ctx.origem || null,
-    abandonada: false, concluida: false, concluida_em: null, bloco_id: bloco_id || null
+    abandonada: false, concluida: false, concluida_em: null, bloco_id: bloco_id || null,
+    // só grava a meta quando ela não vem do projeto: a do projeto é lida, nunca copiada
+    meta_id: ctx.meta_id && MetasCalc.metaIdDe({ projeto_id }, projetoPorId) !== ctx.meta_id ? ctx.meta_id : null
   });
   toast('Tarefa criada', {icone:'<i class="fa-solid fa-circle-check" aria-hidden="true"></i>', undo: () => { dbDelete('tarefas', t.id); render(); }});
   return t;
@@ -1844,7 +1847,7 @@ function taskItemHTML(t, o={}) {
     vencHTML(t),
     t.recorrencia ? '<span class="acc"><i class="fa-solid fa-repeat" aria-hidden="true"></i> '+esc(recLabel(t.recorrencia))+'</span>' : '',
     (!o.semProjeto && proj) ? '<span>'+projLabelHTML(proj)+'</span>' : '',
-    (t.etiquetas||[]).map(e => '<span class="tag" style="background:'+etiquetaCor(e)+'22;color:'+etiquetaCor(e)+'">@'+esc(e)+'</span>').join(''),
+    (t.etiquetas||[]).filter(e => e !== ETQ_MANUTENCAO).map(e => '<span class="tag" style="background:'+etiquetaCor(e)+'22;color:'+etiquetaCor(e)+'">@'+esc(e)+'</span>').join(''),
     (t.subtarefas||[]).length ? '<span><i class="fa-solid fa-square-check" aria-hidden="true"></i> '+(t.subtarefas.filter(s=>s.feito).length)+'/'+t.subtarefas.length+'</span>' : '',
     (t.comentarios||[]).length ? '<span><i class="fa-solid fa-comment" aria-hidden="true"></i> '+t.comentarios.length+'</span>' : '',
     (t.links||[]).length ? '<span><i class="fa-solid fa-link" aria-hidden="true"></i> '+t.links.length+'</span>' : '',
@@ -1948,8 +1951,9 @@ function abrirTarefa(id) {
     + '<div class="field"><label>Repetir</label><select class="select" id="td-rec">'
     + REC_TIPOS.map(([v,l]) => '<option value="'+v+'"'+(v===recT?' selected':'')+'>'+l+'</option>').join('') + '</select></div></div>'
     + '<div id="td-rec-extra">'+recExtraHTML(t.recorrencia)+'</div><div class="tiny muted" id="td-rec-prev" role="status" style="margin:-6px 0 12px">'+recPreviaTxt(t.recorrencia, t.vencimento)+'</div>'
+    + mtCampoTarefaHTML(t)
     + '<div class="field"><label>Etiquetas</label><div class="row wrap" id="td-tags">'
-    + T('etiquetas').map(e => '<span class="chip mini'+((t.etiquetas||[]).includes(e.nome)?' sel':'')+'" data-act="td-tag" data-n="'+esc(e.nome)+'" style="color:'+(e.cor||'inherit')+'">@'+esc(e.nome)+'</span>').join('')
+    + T('etiquetas').filter(e => e.nome !== ETQ_MANUTENCAO).map(e => '<span class="chip mini'+((t.etiquetas||[]).includes(e.nome)?' sel':'')+'" data-act="td-tag" data-n="'+esc(e.nome)+'" style="color:'+(e.cor||'inherit')+'">@'+esc(e.nome)+'</span>').join('')
     + '<span class="chip mini" data-act="etq-add">+ nova</span></div></div>'
     + '<div class="field"><label>Subtarefas</label><div id="td-subs">'+subtarefasHTML(t)+'</div>'
     + '<form data-sub="td-sub-add" class="row"><input class="input" id="td-sub-inp" placeholder="+ subtarefa"><button class="btn small" type="submit">Add</button></form></div>'
@@ -2037,7 +2041,7 @@ function recPreviaTxt(rec, venc) {
 const recAtualizaPrevia = () => { const c = $('#td-rec-prev'); if (c) c.innerHTML = recPreviaTxt(recLerEditor(), ($('#td-venc')||{}).value); };
 /* a seção acompanha a data, não o projeto — o espelho é atualizado ao mexer no vencimento */
 act('td-venc-chg', () => { const c = $('#td-sec'); if (c) c.innerHTML = secaoAtualHTML({ vencimento: $('#td-venc').value || null }); recAtualizaPrevia(); });
-act('td-proj-chg', () => {});
+act('td-proj-chg', () => mtAtualizarHeranca());
 act('td-rec', () => {});
 document.addEventListener('change', e => {
   const id = e.target.id || '';
@@ -2107,7 +2111,10 @@ act('td-save', () => {
     hora: $('#td-hora').value || null,
     estimativa_min: Number($('#td-est').value) || 5, // toda tarefa tem duração; padrão 5min
     recorrencia: rec,
-    etiquetas: $$('#td-tags .chip.sel').map(c => c.dataset.n)
+    ...mtLerCampoTarefa(t),
+    // etiqueta que não aparece como opção (triagem, manutencao, reavaliar:…) não pode sumir ao salvar
+    etiquetas: (() => { const ops = $$('#td-tags [data-n]').map(c => c.dataset.n);
+      return $$('#td-tags .chip.sel').map(c => c.dataset.n).concat((t.etiquetas||[]).filter(e => !ops.includes(e))); })()
   });
   closeModal(); render(); toast('Salvo');
 });
@@ -2391,7 +2398,8 @@ const projFields = [
   {k:'icone', l:'Emoji do projeto', meia:1, def:'📁'},
   {k:'area_id', t:'sel', l:'Área da vida (obrigatória)', meia:1, req:1, opts: () => optsAreas(true)},
   {k:'status', t:'sel', l:'Status', meia:1, opts:[['ativo','ativo'],['pausado','pausado'],['concluido','concluído'],['arquivado','arquivado']].map(([v,t])=>({v,t}))},
-  {k:'prazo', t:'date', l:'Prazo', meia:1}
+  {k:'prazo', t:'date', l:'Prazo', meia:1},
+  {k:'meta_id', t:'sel', l:'Meta', dica:'vale para as tarefas daqui que não têm meta própria', opts: () => mtOpcoes()}
 ];
 const resolveOpts = fields => fields.map(f => ({...f, opts: typeof f.opts === 'function' ? f.opts() : f.opts}));
 const optsFrentes = atual => [{v:'',t:'— escolha a frente —'}].concat(ordenar(T('projetos').filter(p => p.id === atual || (p.tipo !== 'projeto' && p.status !== 'arquivado')), p => norm(p.nome))
@@ -2402,6 +2410,7 @@ const projetosDaFrente = id => T('projetos').filter(p => p.pai_id === id);
 function projModal(o) { // {titulo, vals, id, onSave, onDelete}
   const fields = resolveOpts(projFields), campo = k => fields.find(f => f.k === k);
   campo('pai_id').opts = optsFrentes(o.vals.pai_id).filter(x => x.v !== o.id);   // nunca dentro de si mesmo
+  campo('meta_id').opts = mtOpcoes(o.vals.meta_id);
   editModal({ titulo: o.titulo, fields, vals: o.vals, onDelete: o.onDelete,
     onMount: ov => {
       const el = k => ov.querySelector('[name="'+k+'"]');
@@ -2636,59 +2645,71 @@ function heatmapHabito(h, nDias) {
 
 /* página HÁBITOS */
 reg('habitos', {
-  titulo: 'Hábitos',
+  titulo: 'Rotinas',
   render: () => {
     const hs = habitosAtivos();
     const arquivados = T('habitos').filter(h => h.ativo === false);
-    let html = '<div class="row" style="margin-bottom:10px"><div class="h1" style="flex:1"><i class="fa-solid fa-repeat" aria-hidden="true"></i> Hábitos</div><button class="btn primary small" data-act="hab-add"><i class="fa-solid fa-plus" aria-hidden="true"></i> Hábito</button></div>';
-    html += '<div class="card"><div class="h3">Hoje</div>' + (habitoChipsHTML() || '<span class="muted small">Nenhum hábito para hoje.</span>') + '</div>';
+    let html = '<div class="row" style="margin-bottom:10px"><div class="h1" style="flex:1"><i class="fa-solid fa-repeat" aria-hidden="true"></i> Rotinas</div><button class="btn primary small" data-act="hab-add"><i class="fa-solid fa-plus" aria-hidden="true"></i> Rotina</button></div>';
+    html += '<div class="card"><div class="h3">Hoje</div>' + (habitoChipsHTML() || '<span class="muted small">Nenhuma rotina para hoje.</span>') + '</div>';
     html += hs.map(h => {
       const s = habitoStreak(h);
       const tipoLabel = h.tipo === 'diario' ? 'diário' : h.tipo === 'semanal' ? (h.freq_semanal||1)+'×/semana' : fmtNum(h.meta_quantidade||1)+' '+esc(h.unidade||'')+'/dia';
       const recomeço = s.atual === 0 && s.recorde > 0;
       return '<div class="card"><div class="card-h"><span style="font-size:22px">'+h.icone+'</span>'
         + '<div style="flex:1"><div class="h2" style="margin:0">'+esc(h.nome)+(h.fonte_auto?' <span class="badge acc">auto <i class="fa-solid fa-link" aria-hidden="true"></i></span>':'')+'</div>'
-        + '<div class="tiny muted">'+tipoLabel+' · '+(areaDe(h.area_id)?areaDe(h.area_id).nome:'sem área')+(h.tolerancia_streak?' · tolerância <i class="fa-solid fa-check" aria-hidden="true"></i>':'')+'</div></div>'
+        + '<div class="tiny muted">'+tipoLabel+' · '+(areaDe(h.area_id)?esc(areaDe(h.area_id).nome):'sem área')+(h.hora?' · '+fmtHora(h.hora):'')+(byId('metas', h.meta_id)?' · <i class="fa-solid fa-bullseye" aria-hidden="true"></i> '+esc(byId('metas', h.meta_id).nome):'')+(h.tolerancia_streak?' · tolerância <i class="fa-solid fa-check" aria-hidden="true"></i>':'')+'</div></div>'
         + '<div class="center"><div style="font-size:17px;font-weight:800">'+(s.atual>0?'<span class="fire"><i class="fa-solid fa-fire" aria-hidden="true"></i></span> '+s.atual:'—')+'</div><div class="tiny muted">recorde '+s.recorde+'</div></div>'
         + '<button class="iconbtn" data-act="hab-edit" data-id="'+h.id+'"><i class="fa-solid fa-pen" aria-hidden="true"></i></button></div>'
         + (recomeço ? '<div class="banner acc" style="margin:4px 0 10px"><i class="fa-solid fa-seedling" aria-hidden="true"></i> Recomeço faz parte. Seu recorde de <b>'+s.recorde+(h.tipo==='semanal'?' semanas':' dias')+'</b> continua seu.</div>' : '')
         + heatmapHabito(h) + '</div>';
-    }).join('') || '<div class="card"><div class="empty"><span class="em"><i class="fa-solid fa-repeat" aria-hidden="true"></i></span>Crie seu primeiro hábito — pequeno e fácil de manter.</div></div>';
+    }).join('') || '<div class="card"><div class="empty"><span class="em"><i class="fa-solid fa-repeat" aria-hidden="true"></i></span>Crie sua primeira rotina — pequena e fácil de manter.</div></div>';
     if (arquivados.length) html += '<details class="help"><summary><i class="fa-solid fa-box" aria-hidden="true"></i> Arquivados ('+arquivados.length+')</summary><div class="row wrap" style="margin-top:8px">'
       + arquivados.map(h => '<span class="chip" data-act="hab-edit" data-id="'+h.id+'">'+h.icone+' '+esc(h.nome)+'</span>').join('') + '</div></details>';
     return html;
   }
 });
-const habFields = () => [
+const habFields = metaAtual => [
   {k:'nome', l:'Nome', req:1, foco:1, ph:'ex.: Meditar'},
-  {k:'icone', l:'Ícone (emoji)', meia:1, def:'✅'},
+  {k:'icone', l:'Ícone (opcional)', meia:1},
   {k:'area_id', t:'sel', l:'Área', meia:1, opts: optsAreas()},
+  {k:'meta_id', t:'sel', l:'Meta', opts: mtOpcoes(metaAtual)},
+  {k:'hora', t:'time', l:'Hora (entra na agenda)', meia:1},
+  {k:'duracao_min', t:'num', l:'Duração (min)', meia:1, step:'1', ph:'ex.: 30'},
+  {k:'versao_minima', l:'Versão mínima', ph:'ex.: 5 minutos', dica:'o menor jeito de cumprir em um dia difícil'},
   {k:'tipo', t:'sel', l:'Tipo', opts:[{v:'diario',t:'Diário (marcar o dia)'},{v:'semanal',t:'Semanal (X vezes por semana)'},{v:'quantidade',t:'Quantidade por dia (ex.: 8 copos)'}]},
   {k:'meta_quantidade', t:'num', l:'Meta por dia (se quantidade)', meia:1},
   {k:'unidade', l:'Unidade', meia:1, ph:'copos, páginas…'},
   {k:'freq_semanal', t:'num', l:'Vezes por semana (se semanal)', meia:1},
-  {k:'fonte_auto', t:'sel', l:'Marcação automática', meia:1, opts:[{v:'',t:'manual'},{v:'treino',t:'🏋️ ao registrar treino'},{v:'corrida',t:'🏃 ao registrar corrida'},{v:'leitura',t:'📖 ao registrar leitura'}], dica:'hábito automático nunca é marcado à mão'},
+  {k:'fonte_auto', t:'sel', l:'Marcação automática', meia:1, opts:[{v:'',t:'manual'},{v:'treino',t:'ao registrar treino'},{v:'corrida',t:'ao registrar corrida'},{v:'leitura',t:'ao registrar leitura'}], dica:'rotina automática nunca é marcada à mão'},
   {k:'tolerancia_streak', t:'chk', l:'Tolerância no streak', dica:'perdoa 1 falha a cada 7 dias ativos'}
 ];
 function diasAtivosChips(sel) {
   return '<div class="field"><label>Dias ativos</label><div class="row wrap" id="hab-dias">'
     + DIAS_SEM.map((d,i) => '<span class="chip mini'+((sel||[0,1,2,3,4,5,6]).includes(i)?' sel':'')+'" data-act="td-rec-dia" data-d="'+i+'">'+d+'</span>').join('') + '</div></div>';
 }
-act('hab-add', () => editModal({ titulo:'Novo hábito', fields: habFields(), extra: diasAtivosChips(null),
-  onSave: v => { v.dias_ativos = $$('#hab-dias .chip.sel').map(c => Number(c.dataset.d)); if (!v.dias_ativos.length) v.dias_ativos = [0,1,2,3,4,5,6];
-    v.fonte_auto = v.fonte_auto || null; v.ativo = true; dbUpsert('habitos', v); render(); } }));
+/* os chips de dias somem com o modal: precisam ser lidos na validação, antes de ele fechar */
+function validarRotina(v) {
+  if (v.duracao_min != null) { v.duracao_min = Math.round(v.duracao_min); if (v.duracao_min < 1) return 'A duração precisa ser de pelo menos 1 minuto.'; }
+  v.dias_ativos = $$('#hab-dias .chip.sel').map(c => Number(c.dataset.d)); if (!v.dias_ativos.length) v.dias_ativos = [0,1,2,3,4,5,6];
+  v.fonte_auto = v.fonte_auto || null; v.icone = v.icone || '<i class="fa-solid fa-repeat" aria-hidden="true"></i>';
+  return '';
+}
+function novaRotina(vals) { // vals: o que já vem preenchido (meta e área, quando nasce de uma meta)
+  editModal({ titulo:'Nova rotina', fields: habFields(vals && vals.meta_id), vals, extra: diasAtivosChips(null), validar: validarRotina,
+    onSave: v => { v.ativo = true; dbUpsert('habitos', v); render(); } });
+}
+act('hab-add', () => novaRotina(null));
 act('hab-edit', el => {
   const h = byId('habitos', el.dataset.id);
-  editModal({ titulo:'Editar hábito', fields: habFields(), vals: h, extra: diasAtivosChips(h.dias_ativos)
-      + '<button type="button" class="btn small'+(h.ativo===false?' ok':'')+'" data-act="hab-arq" data-id="'+h.id+'" style="margin-bottom:10px">'+(h.ativo===false?'<i class="fa-solid fa-play" aria-hidden="true"></i> Reativar hábito':'<i class="fa-solid fa-box" aria-hidden="true"></i> Arquivar hábito (pausa sem perder histórico)')+'</button>',
-    onSave: v => { v.dias_ativos = $$('#hab-dias .chip.sel').map(c => Number(c.dataset.d)); if (!v.dias_ativos.length) v.dias_ativos = [0,1,2,3,4,5,6];
-      v.fonte_auto = v.fonte_auto || null; dbPatch('habitos', h.id, v); render(); },
+  editModal({ titulo:'Editar rotina', fields: habFields(h.meta_id), vals: h, validar: validarRotina, extra: diasAtivosChips(h.dias_ativos)
+      + '<button type="button" class="btn small'+(h.ativo===false?' ok':'')+'" data-act="hab-arq" data-id="'+h.id+'" style="margin-bottom:10px">'+(h.ativo===false?'<i class="fa-solid fa-play" aria-hidden="true"></i> Reativar rotina':'<i class="fa-solid fa-box" aria-hidden="true"></i> Arquivar rotina (pausa sem perder histórico)')+'</button>',
+    onSave: v => { dbPatch('habitos', h.id, v); render(); },
     onDelete: () => {
       const regs = T('habito_registros').filter(r => r.habito_id === h.id);
       const bkpH = {...h}, bkpR = regs.map(r => ({...r}));
       regs.forEach(r => dbDelete('habito_registros', r.id));
       dbDelete('habitos', h.id); render();
-      toast('Hábito e histórico excluídos.', {undo: () => { dbUpsert('habitos', bkpH); bkpR.forEach(r => dbUpsert('habito_registros', r)); render(); }});
+      toast('Rotina e histórico excluídos.', {undo: () => { dbUpsert('habitos', bkpH); bkpR.forEach(r => dbUpsert('habito_registros', r)); render(); }});
     } });
 });
 act('hab-arq', el => { const h = byId('habitos', el.dataset.id); dbPatch('habitos', h.id, {ativo: h.ativo === false}); closeModal(); render(); });
@@ -2696,8 +2717,8 @@ act('hab-arq', el => { const h = byId('habitos', el.dataset.id); dbPatch('habito
 /* FAB: hábito */
 act('qa-habito', () => {
   closeModal();
-  modal('<div class="bx-h"><div class="h2"><i class="fa-solid fa-repeat" aria-hidden="true"></i> Marcar hábito</div><button class="btn small" data-act="hab-add-close"><i class="fa-solid fa-plus" aria-hidden="true"></i> Novo</button></div>'
-    + (habitoChipsHTML() || '<div class="empty"><span class="em"><i class="fa-solid fa-repeat" aria-hidden="true"></i></span>Nenhum hábito ainda.</div>'));
+  modal('<div class="bx-h"><div class="h2"><i class="fa-solid fa-repeat" aria-hidden="true"></i> Marcar rotina</div><button class="btn small" data-act="hab-add-close"><i class="fa-solid fa-plus" aria-hidden="true"></i> Nova</button></div>'
+    + (habitoChipsHTML() || '<div class="empty"><span class="em"><i class="fa-solid fa-repeat" aria-hidden="true"></i></span>Nenhuma rotina ainda.</div>'));
 });
 act('hab-add-close', () => { closeModal(); Actions['hab-add'](); });
 /* ════════════════ ETAPA 5 — TELA HOJE v1 (tarefas + hábitos + agenda + timer + capacidade) ════════════════ */
@@ -5055,7 +5076,7 @@ function relatorioTabHTML(ini) {
 }
 /* ════════════════ ETAPA 12 — METAS (vínculos automáticos + visão anual) ════════════════ */
 const VINCULOS_META = [ // só texto: os rótulos vão para <option>
-  ['', 'manual'], ['habito', 'hábito'], ['categoria_financeira', 'categoria financeira'], ['aportes', 'aportes em investimentos'],
+  ['', 'manual'], ['habito', 'rotina'], ['categoria_financeira', 'categoria financeira'], ['aportes', 'aportes em investimentos'],
   ['corrida_km', 'km de corrida'], ['livros', 'livros concluídos'],
   ['treino_sessoes', 'sessões de treino'], ['peso', 'peso corporal'], ['patrimonio', 'patrimônio']
 ];
@@ -5147,7 +5168,7 @@ function metaRitmoTxt(m, p) {
   if (!p.reduzir) return 'precisa de ' + b(p.ritmo, '/sem');
   return 'precisa reduzir ' + (p.fin ? b(p.atual - p.alvo, ' por mês') : b(p.ritmo, '/sem')); // gasto é total do mês, não acumula por semana
 }
-function metaCardHTML(m) {
+function metaCardHTML(m, extra) { // extra: HTML no pé do cartão (ignora o índice quando usado em map)
   const p = metaProgresso(m);
   const cor = p.status === 'batida' ? 'var(--ok)' : p.status === 'risco' ? 'var(--warn)' : p.status === 'vencida' ? 'var(--err)' : 'var(--acc)';
   // reduzir sem valor inicial: não há de onde medir a barra
@@ -5165,7 +5186,7 @@ function metaCardHTML(m) {
     : p.semDados ? metaSemDadosTxt(m, p)+' · alvo '+fmtNum(p.alvo, 1)+' '+un
     : '<b style="color:var(--txt)">'+fmtNum(p.atual, 1)+'</b> / '+fmtNum(p.alvo, 1)+' '+un;
   const ritmo = metaRitmoTxt(m, p);
-  return '<div class="card"><div class="card-h"><div class="h2" style="font-size:15px">'+esc(m.nome)+'</div>'+stBadge
+  return '<div class="card"><div class="card-h"><button type="button" class="h2 mt-nm" data-act="nav" data-r="metas/ver/'+m.id+'">'+esc(m.nome)+'</button>'+stBadge
     + '<button class="iconbtn" data-act="meta-edit" data-id="'+m.id+'" aria-label="Editar meta"><i class="fa-solid fa-pen" aria-hidden="true"></i></button></div>'
     + '<div class="row" style="margin-bottom:6px"><div class="bar thick" style="flex:1"><i style="width:'+(p.semDados ? 0 : Math.round(p.pct*100))+'%;background:'+cor+'"></i></div>'
     + '<b class="small">'+pct+'</b></div>'
@@ -5180,7 +5201,7 @@ function metaCardHTML(m) {
     + (areaDe(m.area_id) ? '<span>· '+areaChipHTML(m.area_id)+'</span>' : '') + '</div>'
     + (p.fin && p.fin.estado === 'erro' ? '<button class="btn small" data-act="meta-fin-recarregar" style="margin-top:8px"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i> Tentar de novo</button>' : '')
     + (!m.vinculo_tipo && !simNao && p.status !== 'encerrada' ? '<button class="btn small" data-act="meta-reg" data-id="'+m.id+'" style="margin-top:8px"><i class="fa-solid fa-plus" aria-hidden="true"></i> Registrar progresso</button>' : '')
-    + '</div>';
+    + (typeof extra === 'string' ? extra : '') + '</div>';
 }
 reg('metas', {
   titulo: 'Metas',
@@ -5211,76 +5232,7 @@ reg('metas', {
     return html;
   }
 });
-function metaModal(m) {
-  const vals = m || { direcao:'aumentar', ano: new Date().getFullYear(), fator_conversao: 1 };
-  const vincOpts = tipo => tipo === 'habito' ? habitosAtivos().map(h => ({v:h.id, t:h.icone+' '+h.nome}))
-    : tipo === 'categoria_financeira' ? T('categorias_financeiras').map(c => ({v:c.id, t:c.nome})) : [];
-  modal('<div class="bx-h"><div class="h2">'+(m?'Editar':'Nova')+' meta</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
-    + '<div class="field"><label>Nome *</label><input class="input" id="mt-nome" value="'+esc(vals.nome||'')+'" autofocus placeholder="ex.: Correr 300 km no ano"></div>'
-    + '<div class="frow"><div class="field"><label>Alvo *</label><input class="input" type="number" step="any" id="mt-alvo" value="'+(vals.valor_alvo??'')+'"></div>'
-    + '<div class="field"><label>Unidade</label><input class="input" id="mt-uni" value="'+esc(vals.unidade||'')+'" placeholder="km, livros, R$…"></div></div>'
-    + '<div class="frow"><div class="field"><label>Vínculo automático</label><select class="select" id="mt-vinc" data-chg="mt-vinc-chg">'
-    + VINCULOS_META.map(([v,l]) => '<option value="'+v+'"'+(v===(vals.vinculo_tipo||'')?' selected':'')+'>'+l+'</option>').join('')+'</select></div>'
-    + '<div class="field"><label>Direção</label><select class="select" id="mt-dir">'
-    + [['aumentar','aumentar'],['reduzir','reduzir']].map(([v,l]) => '<option value="'+v+'"'+(v===vals.direcao?' selected':'')+'>'+l+'</option>').join('')+'</select></div></div>'
-    + '<div class="field" id="mt-vinc-id-box" style="'+(vincOpts(vals.vinculo_tipo).length?'':'display:none')+'"><label>Qual?</label><select class="select" id="mt-vinc-id">'
-    + vincOpts(vals.vinculo_tipo).map(o => '<option value="'+o.v+'"'+(o.v===vals.vinculo_id?' selected':'')+'>'+esc(o.t)+'</option>').join('')+'</select></div>'
-    + '<div class="frow"><div class="field"><label>Ano (opcional)</label><input class="input" type="number" id="mt-ano" value="'+(vals.ano||'')+'"></div>'
-    + '<div class="field"><label>Prazo (opcional)</label><input class="input" type="date" id="mt-prazo" value="'+(vals.prazo||'')+'"></div></div>'
-    + '<div class="frow"><div class="field"><label>Área</label><select class="select" id="mt-area">'
-    + optsAreas().map(o => '<option value="'+o.v+'"'+(o.v===(vals.area_id||'')?' selected':'')+'>'+esc(o.t)+'</option>').join('')+'</select></div>'
-    + '<div class="field"><label>Fator de conversão</label><input class="input" type="number" step="any" id="mt-fator" value="'+(vals.fator_conversao??1)+'"></div></div>'
-    + (m ? '<label class="checkline"><input type="checkbox" id="mt-conc"'+(MetasCalc.statusDe(m) === 'batida'?' checked':'')+'> marcar como concluída</label>' : '')
-    + '<div class="bx-foot">'+(m?'<button class="btn danger" data-act="meta-del" data-id="'+m.id+'">Excluir</button><span class="sp"></span>':'')
-    + '<button class="btn ghost" data-act="m-close">Cancelar</button><button class="btn primary" data-act="meta-save" data-id="'+(m?m.id:'')+'">Salvar</button></div>');
-}
-act('mt-vinc-chg', el => {
-  const tipo = el.value;
-  const box = $('#mt-vinc-id-box'), sel = $('#mt-vinc-id');
-  const opts = tipo === 'habito' ? habitosAtivos().map(h => ({v:h.id, t:h.icone+' '+h.nome}))
-    : tipo === 'categoria_financeira' ? T('categorias_financeiras').map(c => ({v:c.id, t:c.nome})) : [];
-  if (opts.length) { box.style.display = ''; sel.innerHTML = opts.map(o => '<option value="'+o.v+'">'+esc(o.t)+'</option>').join(''); }
-  else box.style.display = 'none';
-  if (tipo === 'peso') $('#mt-dir').value = 'reduzir';
-});
-act('meta-add', () => metaModal(null));
-act('meta-edit', el => metaModal(byId('metas', el.dataset.id)));
-act('meta-save', el => {
-  const nome = $('#mt-nome').value.trim(), alvo = Number($('#mt-alvo').value);
-  if (!nome || !(alvo > 0)) { toast('Preencha nome e alvo.'); return; }
-  const tipo = $('#mt-vinc').value || null;
-  const ant = el.dataset.id ? byId('metas', el.dataset.id) : null, stAnt = ant ? MetasCalc.statusDe(ant) : 'ativa';
-  if (!(ant && ant.tipo === 'sim_nao') && alvo === (Number(ant && ant.valor_inicial) || 0)) { toast('O alvo precisa ser diferente do valor inicial.'); return; }
-  const status = $('#mt-conc') && $('#mt-conc').checked ? 'batida' : stAnt === 'batida' ? 'ativa' : stAnt;
-  // parte da linha que já existe: o formulário não mostra todos os campos
-  dbUpsert('metas', { tipo: 'numero', valor_inicial: 0, trimestres_chave: [], valor_atual: 0, ...ant, id: el.dataset.id || undefined, nome, valor_alvo: alvo, unidade: $('#mt-uni').value.trim() || null,
-    vinculo_tipo: tipo, vinculo_id: ($('#mt-vinc-id-box').style.display === 'none' ? null : $('#mt-vinc-id').value || null),
-    direcao: $('#mt-dir').value, ano: Number($('#mt-ano').value) || null, prazo: $('#mt-prazo').value || null,
-    area_id: $('#mt-area').value || null, fator_conversao: Number($('#mt-fator').value) || 1,
-    status, concluida: status === 'batida' });
-  closeModal(); render();
-});
-act('meta-del', el => { const m = {...byId('metas', el.dataset.id)};
-  const regs = T('meta_registros').filter(r => r.meta_id === m.id).map(r => ({...r}));
-  regs.forEach(r => dbDelete('meta_registros', r.id));
-  dbDelete('metas', el.dataset.id); closeModal(); render();
-  toast('Meta excluída.', {undo: () => { dbUpsert('metas', m); regs.forEach(r => dbUpsert('meta_registros', r)); render(); }}); });
-act('meta-reg', el => {
-  const m = byId('metas', el.dataset.id);
-  modal('<div class="bx-h"><div class="h2">'+esc(m.nome)+'</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
-    + '<div class="frow"><div class="field"><label>Quanto somar</label><input class="input" type="number" step="any" id="mr-val" autofocus></div>'
-    + '<div class="field"><label>Data</label><input class="input" type="date" id="mr-data" value="'+hoje()+'"></div></div>'
-    + '<div class="field"><label>Nota</label><input class="input" id="mr-nota"></div>'
-    + '<div class="bx-foot"><button class="btn primary" data-act="meta-reg-save" data-id="'+m.id+'"><i class="fa-solid fa-check" aria-hidden="true"></i> Registrar</button></div>');
-});
-act('meta-reg-save', el => {
-  const v = Number($('#mr-val').value);
-  if (!v) { toast('Informe o valor.'); return; }
-  dbUpsert('meta_registros', { meta_id: el.dataset.id, data: $('#mr-data').value || hoje(), valor: v, nota: $('#mr-nota').value.trim() || null });
-  closeModal(); render();
-  const m = byId('metas', el.dataset.id), p = metaProgresso(m);
-  toast(p.atingida ? ' Meta "'+esc(m.nome)+'" batida!' : 'Progresso registrado ('+Math.round(p.pct*100)+'%)');
-});
+/* formulário (metaModal), registro de avanço e exclusão de metas: assets/components/tela-metas.js */
 /* ════════════════ ETAPA 13 — FINANÇAS · FLUXO (Painel A) ════════════════ */
 const lancDoMes = ym => T('lancamentos_financeiros').filter(l => mesDe(l.data) === ym);
 const catFin = id => byId('categorias_financeiras', id);
@@ -6334,7 +6286,8 @@ function investTabHTML() {
     + inativos.map(a => '<span class="chip" data-act="ativo-edit" data-id="'+a.id+'">'+esc(a.nome)+'</span>').join('') + '</div></details>';
   return html;
 }
-act('invest-meta-criar', () => { metaModal(null); setTimeout(() => { $('#mt-vinc').value = 'patrimonio'; $('#mt-uni').value = 'R$'; $('#mt-nome').value = 'Chegar a R$ '; $('#mt-nome').focus(); }, 80); });
+act('invest-meta-criar', () => { const fin = T('areas').find(a => norm(a.nome).trim() === 'financas');
+  metaModal(null, { vinculo_tipo: 'patrimonio', unidade: 'R$', nome: 'Chegar a R$ ', area_id: fin ? fin.id : null }); });
 act('mov-del', el => { const m = {...byId('investimentos_movimentos', el.dataset.id)}; dbDelete('investimentos_movimentos', el.dataset.id); render();
   toast('Movimento excluído.', {undo: () => { dbUpsert('investimentos_movimentos', m); render(); }}); });
 const ativoFields = [
