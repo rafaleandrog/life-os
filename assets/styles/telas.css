@@ -427,6 +427,50 @@ button>.fa-solid:only-child,.iconbtn>.fa-solid,.tb .fa-solid{margin-right:0}
 .fc-am{width:100%;min-height:44px}
 .fc-ou{margin:14px 0 8px;font-size:12px;color:var(--txt3);text-align:center}
 .fc-dt{display:flex;gap:8px}.fc-dt input{flex:1;min-height:44px;font-size:16px}
+/* Fase 4: missão do dia (Principal, Planejar o dia e modais) */
+.ms,.ms-convite{max-width:960px}
+.ms{margin:0 0 14px}
+.ms-tri{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;font-size:13px;color:var(--txt2)}
+.ms-tri b{color:var(--txt);font-weight:600}
+.ms-tri p{flex-basis:100%;margin:4px 0 0;font-family:var(--serif);font-size:17px;line-height:1.35;color:var(--txt);overflow-wrap:anywhere}
+.ms-convite{display:flex;align-items:center;gap:9px;width:100%;min-height:44px;margin:0 0 12px;padding:4px 0;border:0;background:none;color:var(--txt2);font-size:13.5px;text-align:left;cursor:pointer}
+.ms-convite i{color:var(--acc-txt)}
+.ms-metas{display:grid;gap:0 20px;margin:8px 0 12px}
+@media (min-width:900px){.ms-metas{grid-template-columns:repeat(3,minmax(0,1fr));align-items:start}}
+.ms-meta{display:grid;gap:5px;width:100%;min-width:0;min-height:44px;padding:8px 0;border:0;background:none;color:var(--txt);text-align:left;cursor:pointer}
+.ms-mn{font-size:13.5px;font-weight:500;line-height:1.35;overflow-wrap:anywhere}
+.ms-mb{display:block;height:5px;border-radius:3px;background:rgba(255,255,255,.09);overflow:hidden}
+.ms-mb>i{display:block;height:100%;background:var(--acc);border-radius:3px}
+.ms-meta.batida .ms-mb>i{background:var(--ok)}.ms-meta.risco .ms-mb>i{background:var(--warn)}.ms-meta.vencida .ms-mb>i{background:var(--err)}
+.ms-mv{font-size:12px;color:var(--txt2);overflow-wrap:anywhere}
+.ms-px{justify-content:flex-start;padding:0;color:var(--acc-txt)}
+.ms-c{padding:14px 16px;border:1px solid color-mix(in srgb,var(--acc) 40%,var(--line));border-radius:var(--r-card);background:var(--raised)}
+.ms-c.fechada{border-color:var(--line-strong)}
+.ms-c h2{display:flex;align-items:center;gap:7px;margin:0 0 6px;font-size:12.5px;font-weight:600;color:var(--acc-txt)}
+.ms-nome{display:block;width:100%;margin:0 0 4px;padding:0;border:0;background:none;color:var(--txt);font-size:16px;font-weight:600;line-height:1.35;text-align:left;overflow-wrap:anywhere}
+.ms-abre{min-height:44px;cursor:pointer}
+.ms-p{margin:0 0 8px;font-size:13.5px;line-height:1.45;color:var(--txt2);overflow-wrap:anywhere}
+.ms-r{display:flex;align-items:center;gap:8px;margin:8px 0 4px;font-size:14px}
+.ms-r i{color:var(--acc-txt)}
+.ms .btn,.ms-m .btn,.ms-pl .btn,.fc-b .btn{min-height:44px}
+.ms-bt{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0 4px}
+.ms-bt .btn{padding:0 8px}
+.ms-bt .primary{grid-column:1/-1}
+.ms-larga{width:100%}
+@media (min-width:900px){.ms-c .ms-bt{display:flex}.ms-c .ms-bt .btn{padding:0 16px}.ms-c .ms-larga{width:auto}}
+.ms-ops{display:grid;gap:8px;margin:0 0 10px}
+.ms-op{display:flex;align-items:flex-start;gap:11px;width:100%;min-height:48px;padding:11px 12px;border:1px solid var(--line-strong);border-radius:var(--r-card);background:none;color:var(--txt);text-align:left;cursor:pointer}
+.ms-op:hover{background:var(--hover)}
+.ms-op>i{width:18px;margin-top:3px;text-align:center;color:var(--acc-txt)}
+.ms-op span{flex:1;min-width:0}
+.ms-op b{display:block;font-size:14px;font-weight:500;line-height:1.4;overflow-wrap:anywhere}
+.ms-op small{display:block;margin-top:2px;font-size:12px;color:var(--txt2);overflow-wrap:anywhere}
+.ms-op em{font-style:normal;color:var(--acc-txt)}
+.ms-novo{margin-bottom:8px;border-style:dashed}
+.ms-m .input{min-width:0;min-height:44px;font-size:16px}
+.ms-dica{margin:0 0 8px;font-size:12px;line-height:1.4;color:var(--txt2)}
+.ms-err{margin:0;font-size:13px;color:var(--err)}
+.cm.ms-mk{color:var(--acc-on);background:var(--acc);border-color:var(--acc);font-weight:600}
 
 /* Geral: vistas, concluídas e backlog */
 .g-vistas{display:flex;flex-wrap:wrap;gap:8px;margin:2px 0 10px}

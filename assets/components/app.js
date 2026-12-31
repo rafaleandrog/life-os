@@ -3182,7 +3182,8 @@ function janelaMin() { return Math.max(1, Number(getCfg('janela_util', 8))) * 60
 function planejarDia() {
   const atrasadas = ordenar(tarefasPendentes().filter(t => t.vencimento && t.vencimento < spHoje()), t => t.vencimento);
   window._planAtr = { lista: atrasadas, sel: new Set() };
-  if (!atrasadas.length) { planejarProjetos(); return; }
+  MissaoUI.iniciarPlano();
+  if (!atrasadas.length) { MissaoUI.planejar(); return; } // missão do dia e, depois dela, os projetos
   modal('<div id="plan-box"></div>', { onMount: () => planAtrasadasDraw(), fixo: true });
 }
 function planAtrasadasDraw() {
@@ -3198,7 +3199,7 @@ function planAtrasadasDraw() {
   };
   const escolhidas = A.lista.filter(t => A.sel.has(t.id));
   const soma = sum(escolhidas.map(estMin)), janela = janelaMin();
-  box.innerHTML = '<div class="bx-h"><div class="h2"><i class="fa-solid fa-sun" aria-hidden="true"></i> 1/2 · Atrasadas</div><button class="iconbtn" data-act="m-close" aria-label="Fechar"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
+  box.innerHTML = '<div class="bx-h"><div class="h2"><i class="fa-solid fa-sun" aria-hidden="true"></i> '+MissaoUI.passoPlano('atrasadas')+'Atrasadas</div><button class="iconbtn" data-act="m-close" aria-label="Fechar"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + '<p class="muted small" style="margin-top:0">Antes de montar o dia: <b>quais destas '+A.lista.length+' atrasada'+(A.lista.length===1?'':'s')+' entram hoje?</b> '
     + 'As escolhidas passam a valer como tarefas de hoje e seguem as regras normais do planejamento. As demais continuam atrasadas — dá para decidir depois na tela Hoje.</p>'
     + '<div class="row wrap" style="gap:6px;margin-bottom:8px"><button class="btn small" data-act="plan-atr-todas">Selecionar todas</button>'
@@ -3212,18 +3213,19 @@ act('plan-atr-tog', el => { const A = window._planAtr, id = el.dataset.id;
   if (A.sel.has(id)) A.sel.delete(id); else A.sel.add(id); planAtrasadasDraw(); });
 act('plan-atr-todas', () => { const A = window._planAtr; A.lista.forEach(t => A.sel.add(t.id)); planAtrasadasDraw(); });
 act('plan-atr-nenhuma', () => { window._planAtr.sel.clear(); planAtrasadasDraw(); });
-act('plan-atr-ok', () => planejarProjetos());
+act('plan-atr-ok', () => MissaoUI.planejar());
 
 /* ---- Passo 2: projetos + corte da janela (regras atuais, inalteradas) ---- */
 function planejarProjetos() {
   const A = window._planAtr || { sel: new Set() };
   // as atrasadas escolhidas entram no mesmo bolo das de hoje
-  const doDia = tarefasPendentes().filter(t => t.vencimento === spHoje() || A.sel.has(t.id));
+  const doDia = tarefasPendentes().filter(t => t.vencimento === spHoje() || A.sel.has(t.id) || MissaoUI.noPlano(t));
   const grupos = {};
   for (const t of doDia) { const k = t.projeto_id || '__none__'; (grupos[k] = grupos[k] || []).push(t); }
   const chaves = Object.keys(grupos).sort((a, b) => (a === '__none__') - (b === '__none__')
     || (byId('projetos', a) ? norm(byId('projetos', a).nome) : '').localeCompare(byId('projetos', b) ? norm(byId('projetos', b).nome) : ''));
   const veioDoPasso1 = !!$('#plan-box');   // já existe caixa aberta: reaproveita em vez de empilhar
+  if (!chaves.length && MissaoUI.concluirSoMissao()) return;
   if (!chaves.length) {
     const vazio = '<div class="bx-h"><div class="h2"><i class="fa-solid fa-sun" aria-hidden="true"></i> Planejar o dia</div><button class="iconbtn" data-act="m-close" aria-label="Fechar"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
       + '<div class="empty"><span class="em"><i class="fa-solid fa-cloud-sun" aria-hidden="true"></i></span>Nenhuma tarefa com vencimento hoje.'
@@ -3273,11 +3275,11 @@ function planDraw() {
   const foraN = tarefas.length - cut, over = soma > janela;
   const A = window._planAtr || { lista: [], sel: new Set() };
   const temPasso1 = !!(A.lista && A.lista.length);
-  box.innerHTML = '<div class="bx-h"><div class="h2"><i class="fa-solid fa-sun" aria-hidden="true"></i> '+(temPasso1?'2/2 · ':'')+'Planejar o dia</div><button class="iconbtn" data-act="m-close" aria-label="Fechar"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
+  box.innerHTML = '<div class="bx-h"><div class="h2"><i class="fa-solid fa-sun" aria-hidden="true"></i> '+MissaoUI.passoPlano('projetos')+'Planejar o dia</div><button class="iconbtn" data-act="m-close" aria-label="Fechar"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + (temPasso1 ? '<div class="banner '+(A.sel.size?'acc':'warn')+'">'+(A.sel.size
         ? '<i class="fa-solid fa-alarm-clock" aria-hidden="true"></i><span class="bn-t">'+A.sel.size+' atrasada'+(A.sel.size===1?'':'s')+' entra'+(A.sel.size===1?'':'m')+' no dia — passam a valer como de hoje ao confirmar.'
         : '<i class="fa-solid fa-alarm-clock" aria-hidden="true"></i><span class="bn-t">Nenhuma atrasada escolhida — elas continuam atrasadas.')
-      + '</span><button class="btn small ghost" data-act="plan-voltar-atr">rever</button></div>' : '')
+      + '</span><button class="btn small ghost" data-act="plan-voltar-atr">rever</button></div>' : '') + MissaoUI.planoAvisoHTML()
     + '<p class="muted small" style="margin-top:0">Escolha os projetos do dia (todos já vêm marcados). A lista é montada por <b>prioridade da tarefa</b> <i class="fa-solid fa-arrow-right" aria-hidden="true"></i> menor duração, até o limite de <b>'+fmtMin(janela)+'</b>. O que passar fica <b>fora do plano</b> (mas continua de hoje).</p>'
     + '<div class="row wrap" style="gap:6px;margin-bottom:10px">'+(chips || '<span class="tiny muted">Nenhum projeto com tarefa hoje.</span>')+'</div>'
     + '<div class="card pad0"><div class="list" style="padding:0 10px;max-height:44vh;overflow:auto">'
@@ -3297,6 +3299,7 @@ act('plan-concluir', () => {
   let repro = 0;
   for (const t of tarefas) if (A.sel.has(t.id) && t.vencimento !== spHoje()) { dbPatch('tarefas', t.id, { vencimento: spHoje() }); repro++; }
   salvarPlanoDia([...P.sel], ordem);
+  MissaoUI.aplicarPlano();
   dbUpsert('dias', { data: spHoje(), ...(diaRow(spHoje())||{}), planejado: true });
   closeModal(true); render();
   const foraN = tarefas.length - cut;
