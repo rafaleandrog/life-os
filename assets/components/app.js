@@ -342,6 +342,8 @@ function enqueue(op, t, payload, se) {
     } else S.queue.push({ op:'up', t, rows: payload.map(r => ({...r})) });
     // "Desfazer" antes do envio: o flush manda os 'del' por último e apagaria na nuvem o que acabou de voltar
     const desfeito = it => it.op === 'del' && it.t === t && payload.some(r => r[pk] === it.id);
+    // o DELETE pode ter chegado sem a resposta voltar: não conta mais como vista, para ir por upsert e ser recriada
+    if (S.vistos.t[t] && [...S.queue, ...S.deadQueue].some(desfeito)) { S.vistos.t[t] = S.vistos.t[t].filter(id => ![...S.queue, ...S.deadQueue].some(it => desfeito(it) && it.id === id)); saveVistos(); }
     S.queue = S.queue.filter(it => !desfeito(it));
     if (S.deadQueue.some(desfeito)) { S.deadQueue = S.deadQueue.filter(it => !desfeito(it)); saveDead(); } // "reenviar" apagaria o item recriado
   } else {
@@ -563,15 +565,18 @@ async function flush(forcar) {
   if (sumiu && !_modals.length && !digitando) render({ manterScroll:true, semFade:true });
   atualizarSyncUI();
 }
+/* Sem ordem, o banco pode repetir uma linha e pular outra entre duas páginas, e a pulada pareceria apagada. Quem cabe em uma
+   página vem como sempre (há listas que mostram nessa ordem); se a primeira encher, recomeça pela chave. */
 async function pullTable(t) {
-  let out = [], from = 0; const page = 1000;
+  let out = [], from = 0, ordem = ''; const page = 1000;
   for (;;) {
-    const r = await sb('GET', t + '?select=*', null, { Range: from + '-' + (from + page - 1) });
+    const r = await sb('GET', t + '?select=*' + ordem, null, { Range: from + '-' + (from + page - 1) });
+    if (!ordem && r && r.length >= page) { ordem = '&order=' + TABLES[t] + '.asc'; continue; }
     out = out.concat(r || []);
     if (!r || r.length < page) break;
     from += page;
   }
-  return out;
+  return ordem && COLS[t].includes('criado_em') ? ordenar(out, r => r.criado_em || '') : out;
 }
 /* Conjunto de ids com escrita PENDENTE (na fila ou em quarentena) por tabela.
    Usado para (a) não deixar o servidor remover otimistas da UI e (b) marcar "salvando". */
