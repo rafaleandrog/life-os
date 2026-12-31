@@ -23,7 +23,7 @@ const DADOS = `
   /* o: { quando, dados: código sobre d, nuvem: objeto { tabela: [linhas] } que vários aparelhos dividem, semDados, rota } */
   async function abrir(o = {}) {
     const c = await b.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, timezoneId: o.fuso || 'America/Sao_Paulo', locale: 'pt-BR' });
-    const p = await c.newPage(); p.setDefaultTimeout(4000); p.on('pageerror', e => { if (!/Access is denied/.test(e.message)) erros.push(e.message); }); p.posts = []; p.semRede = false;
+    const p = await c.newPage(); p.setDefaultTimeout(4000); p.setDefaultNavigationTimeout(30000); p.on('pageerror', e => { if (!/Access is denied/.test(e.message)) erros.push(e.message); }); p.posts = []; p.semRede = false;
     const PK = { dias: 'data', configuracoes: 'chave' };
     await p.route(/^https?:\/\/(?!localhost)/, async r => {
       const u = new URL(r.request().url()); if (!o.nuvem || p.semRede || !u.pathname.startsWith('/rest/v1/')) return r.abort();
