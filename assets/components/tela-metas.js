@@ -145,7 +145,7 @@ act('mt-nova-tarefa', el => {
   const m = byId('metas', el.dataset.id), p = byId('projetos', el.dataset.proj); if (!m) return; closeModal();
   modal('<div class="bx-h"><div class="h2">' + mtIco('circle-check') + ' Nova tarefa</div><button class="iconbtn" data-act="m-close" aria-label="Fechar">' + mtIco('xmark') + '</button></div>'
     + '<p class="muted small" style="margin-top:0">Meta: <b>' + esc(m.nome) + '</b>' + (p ? '<br>Projeto: <b>' + esc(p.nome) + '</b>' : '') + '</p>'
-    + quickAddHTML(p ? { projeto_id: p.id, ph: 'ex.: Pedir orçamento hoje d30' } : { meta_id: m.id, area_id: m.area_id, ph: 'ex.: Marcar consulta amanhã 9h' })
+    + quickAddHTML(p ? { projeto_id: p.id, ph: 'ex.: Pedir orçamento hoje 14h d30 !missao' } : { meta_id: m.id, area_id: m.area_id, ph: 'ex.: Marcar consulta hoje 9h d30 !missao' })
     + '<p class="tiny muted" style="margin:10px 2px 0">Enter cria e deixa pronto para a próxima.</p>'
     + '<div class="bx-foot"><button class="btn ghost" data-act="m-close">Fechar</button><button class="btn primary" data-act="qa-sub-modal">Criar tarefa</button></div>',
     { onMount: ov => setTimeout(() => { const i = ov.querySelector('.qa-inp'); if (i) i.focus(); }, 80) });

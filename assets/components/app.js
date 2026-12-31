@@ -357,7 +357,7 @@ const scheduleFlush = debounce(() => flush(), 900);
 
 /* Rótulos amigáveis das tabelas (mensagens de erro em pt-BR) */
 const TABELA_ROTULO = { areas:'área', projetos:'projeto', secoes:'seção', tarefas:'tarefa',
-  objetivos:'objetivo', habitos:'hábito', habito_registros:'registro de hábito', metas:'meta', meta_registros:'registro de meta',
+  objetivos:'objetivo', habitos:'rotina', habito_registros:'registro de rotina', metas:'meta', meta_registros:'registro de meta',
   lancamentos_financeiros:'lançamento', investimentos_ativos:'ativo', investimentos_movimentos:'movimento',
   investimentos_saldos:'saldo', treino_planilhas:'planilha de treino', treino_sessoes:'sessão de treino',
   treino_registros:'registro de treino', corridas:'corrida', corpo_registros:'medida corporal',
@@ -796,34 +796,36 @@ window.addEventListener('online', () => {
 });
 
 /* ---- Helpers de formulário genérico (usados por todos os módulos) ---- */
+let _fldSeq = 0; // id único por campo: dois formulários podem estar abertos ao mesmo tempo
 function fldHTML(f, v) {
+  const id = 'fld-' + (++_fldSeq) + '-' + f.k, dica = f.dica ? ' aria-describedby="' + id + '-d"' : '', grupo = ' role="group" aria-labelledby="' + id + '-l"';
   const val = v === undefined || v === null ? (f.def !== undefined ? f.def : '') : v;
   const req = f.req ? ' data-req="1"' : '';
   let inp = '';
   switch (f.t || 'text') {
-    case 'text': inp = '<input class="input" name="'+f.k+'" value="'+esc(val)+'" placeholder="'+esc(f.ph||'')+'"'+req+(f.foco?' autofocus':'')+'>'; break;
-    case 'num': inp = '<input class="input" name="'+f.k+'" type="number" inputmode="decimal" step="'+(f.step||'any')+'" value="'+esc(val)+'" placeholder="'+esc(f.ph||'')+'"'+req+'>'; break;
-    case 'money': inp = '<input class="input" name="'+f.k+'" inputmode="decimal" value="'+(val!==''?String(val).replace('.',','):'')+'" placeholder="'+esc(f.ph||'0,00')+'"'+req+'>'; break;
-    case 'date': inp = '<input class="input" name="'+f.k+'" type="date" value="'+esc(val)+'"'+req+'>'; break;
-    case 'time': inp = '<input class="input" name="'+f.k+'" type="time" value="'+esc(fmtHora(val))+'">'; break;
-    case 'ta': inp = '<textarea class="textarea" name="'+f.k+'" rows="'+(f.rows||3)+'" placeholder="'+esc(f.ph||'')+'">'+esc(val)+'</textarea>'; break;
-    case 'sel': inp = '<select class="select" name="'+f.k+'">'+(f.opts||[]).map(o => {
+    case 'text': inp = '<input class="input" id="'+id+'"'+dica+' name="'+f.k+'" value="'+esc(val)+'" placeholder="'+esc(f.ph||'')+'"'+req+(f.foco?' autofocus':'')+'>'; break;
+    case 'num': inp = '<input class="input" id="'+id+'"'+dica+' name="'+f.k+'" type="number" inputmode="decimal" step="'+(f.step||'any')+'" value="'+esc(val)+'" placeholder="'+esc(f.ph||'')+'"'+req+'>'; break;
+    case 'money': inp = '<input class="input" id="'+id+'"'+dica+' name="'+f.k+'" inputmode="decimal" value="'+(val!==''?String(val).replace('.',','):'')+'" placeholder="'+esc(f.ph||'0,00')+'"'+req+'>'; break;
+    case 'date': inp = '<input class="input" id="'+id+'"'+dica+' name="'+f.k+'" type="date" value="'+esc(val)+'"'+req+'>'; break;
+    case 'time': inp = '<input class="input" id="'+id+'"'+dica+' name="'+f.k+'" type="time" value="'+esc(fmtHora(val))+'">'; break;
+    case 'ta': inp = '<textarea class="textarea" id="'+id+'"'+dica+' name="'+f.k+'" rows="'+(f.rows||3)+'" placeholder="'+esc(f.ph||'')+'">'+esc(val)+'</textarea>'; break;
+    case 'sel': inp = '<select class="select" id="'+id+'"'+dica+' name="'+f.k+'">'+(f.opts||[]).map(o => {
         const ov = o.v !== undefined ? o.v : o, ot = o.t !== undefined ? o.t : o;
         return '<option value="'+esc(ov)+'"'+(String(ov)===String(val)?' selected':'')+'>'+esc(ot)+'</option>';
       }).join('')+'</select>'; break;
     case 'chk': return '<label class="checkline"><input type="checkbox" name="'+f.k+'"'+(val?' checked':'')+'> '+esc(f.l)+(f.dica?' <span class="muted small">— '+esc(f.dica)+'</span>':'')+'</label>';
-    case 'cor': return '<div class="field"><label>'+esc(f.l)+'</label><div class="row wrap" data-cor="'+f.k+'" data-val="'+esc(val||PALETA[0])+'">'
+    case 'cor': return '<div class="field"><label id="'+id+'-l">'+esc(f.l)+'</label><div class="row wrap"'+grupo+' data-cor="'+f.k+'" data-val="'+esc(val||PALETA[0])+'">'
       + PALETA.map(c => '<span class="dot" data-act="fld-cor" data-c="'+c+'" style="width:26px;height:26px;cursor:pointer;background:'+c+';outline:'+(c===(val||PALETA[0])?'2px solid #fff':'none')+';outline-offset:2px"></span>').join('')+'</div></div>';
-    case 'stars': return '<div class="field"><label>'+esc(f.l)+'</label><div class="stars" data-stars="'+f.k+'" data-val="'+(val||0)+'">'
+    case 'stars': return '<div class="field"><label id="'+id+'-l">'+esc(f.l)+'</label><div class="stars"'+grupo+' data-stars="'+f.k+'" data-val="'+(val||0)+'">'
       + [1,2,3,4,5].map(n => '<span data-act="fld-star" data-v="'+n+'" class="'+(n<=(val||0)?'on':'')+'"><i class="fa-solid fa-star" aria-hidden="true"></i></span>').join('')+'</div></div>';
-    case 'range': inp = '<div class="row"><input type="range" name="'+f.k+'" min="'+(f.min||1)+'" max="'+(f.max||5)+'" value="'+(val||f.min||1)+'" style="flex:1;accent-color:var(--acc)" data-inp="fld-range"><b data-rangeval>'+(val||f.min||1)+'</b></div>'; break;
+    case 'range': inp = '<div class="row"><input type="range" id="'+id+'"'+dica+' name="'+f.k+'" min="'+(f.min||1)+'" max="'+(f.max||5)+'" value="'+(val||f.min||1)+'" style="flex:1;accent-color:var(--acc)" data-inp="fld-range"><b data-rangeval>'+(val||f.min||1)+'</b></div>'; break;
     case 'seg': { const def0 = f.opts && f.opts[0] && (f.opts[0].v !== undefined ? f.opts[0].v : f.opts[0]); const cur = val !== '' ? val : def0;
-      return '<div class="field'+(f.meia?' meia':'')+'"><label>'+esc(f.l)+(f.req?' *':'')+'</label><div class="seg" data-seg="'+f.k+'" data-val="'+esc(cur)+'">'
+      return '<div class="field'+(f.meia?' meia':'')+'"><label id="'+id+'-l">'+esc(f.l)+(f.req?' *':'')+'</label><div class="seg"'+grupo+' data-seg="'+f.k+'" data-val="'+esc(cur)+'">'
         + (f.opts||[]).map(o => { const ov = o.v !== undefined ? o.v : o, ot = o.t !== undefined ? o.t : o;
             return '<button type="button" class="seg-b'+(String(ov)===String(cur)?' on':'')+'" data-act="fld-seg" data-v="'+esc(ov)+'">'+esc(ot)+'</button>'; }).join('')
         + '</div></div>'; }
   }
-  return '<div class="field'+(f.meia?' meia':'')+'"><label>'+esc(f.l)+(f.req?' *':'')+'</label>'+inp+(f.dica?'<span class="tiny muted">'+esc(f.dica)+'</span>':'')+'</div>';
+  return '<div class="field'+(f.meia?' meia':'')+'"><label for="'+id+'">'+esc(f.l)+(f.req?' *':'')+'</label>'+inp+(f.dica?'<span class="tiny muted" id="'+id+'-d">'+esc(f.dica)+'</span>':'')+'</div>';
 }
 // menu lateral recolhível (desktop) — estado persistido por dispositivo
 function aplicarSidebar() { document.body.classList.toggle('sb-collapsed', !!FLAGS.sidebarColapsada); }
@@ -966,7 +968,7 @@ function seedData() {
   const proj = dbUpsert('projetos', {id:detUUID('proj:comecar'), area_id:aP.id, nome:'Começar no Life OS', status:'ativo'});
   // sem seção criada à mão: a seção vem da data de vencimento (#24)
   dbUpsert('tarefas', {titulo:'Explorar a tela Hoje', projeto_id:proj.id, area_id:aP.id, vencimento:hoje(), prioridade:2, estimativa_min:10, ordem:0});
-  dbUpsert('tarefas', {titulo:'Criar meu primeiro hábito', projeto_id:proj.id, area_id:aP.id, vencimento:hoje(), prioridade:3, estimativa_min:5, ordem:1});
+  dbUpsert('tarefas', {titulo:'Criar minha primeira rotina', projeto_id:proj.id, area_id:aP.id, vencimento:hoje(), prioridade:3, estimativa_min:5, ordem:1});
   dbUpsert('tarefas', {titulo:'Fazer um backup (Config → Exportar)', projeto_id:proj.id, area_id:aP.id, vencimento:addDias(hoje(), 7), prioridade:4, estimativa_min:5, ordem:2});
   dbUpsert('habitos', {nome:'Beber água', icone:'<i class="fa-solid fa-droplet" aria-hidden="true"></i>', area_id:aS.id, tipo:'quantidade', meta_quantidade:8, unidade:'copos'});
   dbUpsert('habitos', {nome:'Meditar', icone:'<i class="fa-solid fa-spa" aria-hidden="true"></i>', area_id:aM.id, tipo:'diario'});
@@ -1001,7 +1003,7 @@ function showOnboarding() {
     if (passo === 0) {
       pg.innerHTML = '<div class="inner center">'
         + '<div style="font-size:54px"><i class="fa-solid fa-bolt" aria-hidden="true"></i></div><div class="h1" style="font-size:28px">Life OS</div>'
-        + '<p class="muted">Tarefas, hábitos, tempo, metas, treino, corrida, leitura, escrita e finanças — tudo em um lugar, com Supabase já configurado.</p>'
+        + '<p class="muted">Tarefas, rotinas, tempo, metas, treino, corrida, leitura, escrita e finanças — tudo em um lugar, com Supabase já configurado.</p>'
         + '<div class="col" style="margin-top:22px">'
         + '<button class="btn primary big" data-ob="start">Começar agora</button>'
         + '<span class="tiny muted">Entre com Google quando quiser sincronizar seus dados entre dispositivos.</span></div>'+dots+'</div>';
@@ -1194,7 +1196,7 @@ async function rodarSaude() {
   let html = '';
   if (!CFG.url || !CFG.key) {
     html += linha('err', 'Supabase não inicializado', 'A configuração embutida do app não foi carregada. Recarregue a página limpando o cache do navegador.');
-    html += linha('ok', 'Dados locais', T('tarefas').length + ' tarefas, ' + T('habito_registros').length + ' registros de hábito salvos neste dispositivo.');
+    html += linha('ok', 'Dados locais', T('tarefas').length + ' tarefas, ' + T('habito_registros').length + ' registros de rotina salvos neste dispositivo.');
     out.innerHTML = '<div class="card pad0"><div class="list">'+html+'</div></div>';
     return;
   }
@@ -2696,7 +2698,7 @@ function habitoStreak(h) { return h.tipo === 'semanal' ? streakSemanal(h) : stre
 /* marcar / desmarcar (manual) — regra 3: fonte_auto nunca manual */
 function marcarHabito(h, delta, data) {
   data = data || hoje();
-  if (h.fonte_auto) { toast('Este hábito é automático — registre '+({treino:'um treino',corrida:'uma corrida',leitura:'páginas lidas'}[h.fonte_auto]||'no módulo')+' e ele marca sozinho.', {icone:'<i class="fa-solid fa-link" aria-hidden="true"></i>'}); return false; }
+  if (h.fonte_auto) { toast('Esta rotina é automática — registre '+({treino:'um treino',corrida:'uma corrida',leitura:'páginas lidas'}[h.fonte_auto]||'no módulo')+' e ela marca sozinha.', {icone:'<i class="fa-solid fa-link" aria-hidden="true"></i>'}); return false; }
   const reg = regDoDia(h, data);
   if (h.tipo === 'quantidade') {
     const novo = Math.max(0, (reg ? Number(reg.valor) : 0) + (delta === undefined ? 1 : delta));
@@ -2806,7 +2808,7 @@ const habFields = metaAtual => [
   {k:'tolerancia_streak', t:'chk', l:'Tolerância no streak', dica:'perdoa 1 falha a cada 7 dias ativos'}
 ];
 function diasAtivosChips(sel) {
-  return '<div class="field"><label>Dias ativos</label><div class="row wrap" id="hab-dias">'
+  return '<div class="field"><label id="hab-dias-l">Dias ativos</label><div class="row wrap" id="hab-dias" role="group" aria-labelledby="hab-dias-l">'
     + DIAS_SEM.map((d,i) => '<span class="chip mini'+((sel||[0,1,2,3,4,5,6]).includes(i)?' sel':'')+'" data-act="td-rec-dia" data-d="'+i+'">'+d+'</span>').join('') + '</div></div>';
 }
 /* os chips de dias somem com o modal: precisam ser lidos na validação, antes de ele fechar */
@@ -3289,7 +3291,7 @@ reg('hoje', {
     let html = '<div class="h1">'+saud+'</div>'
       + '<p class="muted small" style="margin:-2px 0 12px">'+ucfirst(fmtData(hoje(),{semHoje:1}))+' · '
       + deHoje.length+' tarefa'+(deHoje.length===1?'':'s')+' hoje'+(atrasadas.length?' <span class="err">(+'+atrasadas.length+' atrasadas)</span>':'')
-      + ' · '+habPend+' hábito'+(habPend===1?'':'s')+' pendente'+(habPend===1?'':'s')+' · '+fmtMin(cap.min)+' no plano</p>';
+      + ' · '+habPend+' rotina'+(habPend===1?'':'s')+' pendente'+(habPend===1?'':'s')+' · '+fmtMin(cap.min)+' no plano</p>';
     for (const fn of HojeExtras.alertas) { try { html += fn() || ''; } catch(e) {} }
     if (window.ritualBotoesHTML) html += ritualBotoesHTML();
     html += capacidadeHTML() + velocimetroDiaHTML();
@@ -3303,7 +3305,7 @@ reg('hoje', {
       + hojeAtrasadasHTML()
       + hojeSemanaHTML()
       + hojeBacklogHTML()
-      + '<div class="card"><div class="h3"><i class="fa-solid fa-repeat" aria-hidden="true"></i> Hábitos de hoje</div>'+(habitoChipsHTML() || '<span class="muted small">Nenhum hábito ativo.</span>')+'</div>'
+      + '<div class="card"><div class="h3"><i class="fa-solid fa-repeat" aria-hidden="true"></i> Rotinas de hoje</div>'+(habitoChipsHTML() || '<span class="muted small">Nenhuma rotina ativa.</span>')+'</div>'
       + timerCardHTML() + '</div></div>';
     return html;
   },
@@ -3575,7 +3577,7 @@ act('ritual-encerrar', () => {
     + [1,2,3,4,5].map(n => '<button type="button" class="chip'+(val===n?' sel':'')+'" data-rit-esc="'+nome+'" data-v="'+n+'" style="flex:1;justify-content:center">'+emojis[n-1]+'</button>').join('')+'</div></div>';
   modal('<div class="bx-h"><div class="h2"><i class="fa-solid fa-moon" aria-hidden="true"></i> Encerrar o dia</div><button class="iconbtn" data-act="m-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>'
     + '<div class="row" style="margin-bottom:12px"><div class="kpi" style="flex:1"><div class="l">tarefas</div><div class="v">'+feitas+'</div></div>'
-    + '<div class="kpi" style="flex:1"><div class="l">hábitos</div><div class="v">'+habsOk+'</div></div>'
+    + '<div class="kpi" style="flex:1"><div class="l">rotinas</div><div class="v">'+habsOk+'</div></div>'
     + '<div class="kpi" style="flex:1"><div class="l">tempo real</div><div class="v" style="font-size:17px">'+fmtMin(minFoco)+'</div></div></div>'
     + escala('Energia', d.energia, ['🪫','😴','😐','🙂','⚡'])
     + escala('Humor', d.humor, ['😞','😕','😐','🙂','😄'])
@@ -6492,7 +6494,7 @@ function metricasSemana(ini, fim) {
 function metricasCardsHTML(mx) {
   const kpi = (l, v, d) => '<div class="kpi"><div class="l">'+l+'</div><div class="v" style="font-size:19px">'+v+'</div>'+(d?'<div class="d muted tiny">'+d+'</div>':'')+'</div>';
   return '<div class="grid4" style="margin-bottom:4px">'
-    + kpi('✅ tarefas', mx.tarefas) + kpi('🔁 hábitos', mx.habitos_pct != null ? mx.habitos_pct + '%' : '—')
+    + kpi('✅ tarefas', mx.tarefas) + kpi('🔁 rotinas', mx.habitos_pct != null ? mx.habitos_pct + '%' : '—')
     + kpi('🏋️ treinos', mx.treinos) + kpi('🏃 km', fmtNum(mx.km,1))
     + kpi('📖 páginas', mx.paginas) + kpi('✍️ palavras', fmtNum(mx.palavras))
     + kpi('🎯 foco', fmtMin(mx.foco_min)) + kpi('⚡ energia média', mx.energia_media != null ? mx.energia_media + '/5' : '—')
@@ -6628,7 +6630,7 @@ reg('dashboard', {
       + '<button class="btn small" data-act="nav" data-r="retro"><i class="fa-solid fa-cloud-sun" aria-hidden="true"></i> Retrospectiva</button></div>'
       + '<div class="grid4" style="margin-bottom:14px">'
       + kpiHTML('<i class="fa-solid fa-circle-check" aria-hidden="true"></i> tarefas hoje', feitasHoje + '<span class="muted" style="font-size:14px"> feitas</span>', pendHoje ? pendHoje + ' pendentes' : 'dia limpo')
-      + kpiHTML('🔁 hábitos (7d)', mx.habitos_pct != null ? mx.habitos_pct + '%' : '—', melhor ? '🔥 melhor streak: ' + melhor.atual + (melhor.h.tipo === 'semanal' ? ' sem' : ' dias') : '')
+      + kpiHTML('🔁 rotinas (7d)', mx.habitos_pct != null ? mx.habitos_pct + '%' : '—', melhor ? '🔥 melhor streak: ' + melhor.atual + (melhor.h.tipo === 'semanal' ? ' sem' : ' dias') : '')
       + kpiHTML('🎯 foco (7d)', fmtMin(mx.foco_min), mx.energia_media != null ? '⚡ energia ' + mx.energia_media + '/5' : '')
       + kpiHTML('🏋️ treinos (7d)', mx.treinos, '🏃 ' + fmtNum(mx.km, 1) + ' km')
       + kpiHTML('📖 páginas (7d)', fmtNum(mx.paginas), '✍️ ' + fmtNum(mx.palavras) + ' palavras')
@@ -6641,7 +6643,7 @@ reg('dashboard', {
       + '<div class="card"><div class="h3" style="margin-bottom:6px"><i class="fa-solid fa-building-columns" aria-hidden="true"></i> Patrimônio — 12 meses</div>'
         + (serieP.some(p => p.y > 0) ? svgLinha(serieP, { h:150, fmt: v => fmtBRL(v) }) : '<div class="empty small">registre saldos em Finanças <i class="fa-solid fa-arrow-right" aria-hidden="true"></i> Investimentos</div>') + '</div>'
       + '</div>'
-      + (hsDiarios.length ? '<div class="card"><div class="h3" style="margin-bottom:6px"><i class="fa-solid fa-repeat" aria-hidden="true"></i> Constância dos hábitos — 12 semanas</div>'
+      + (hsDiarios.length ? '<div class="card"><div class="h3" style="margin-bottom:6px"><i class="fa-solid fa-repeat" aria-hidden="true"></i> Constância das rotinas — 12 semanas</div>'
         + heatmapHTML(porDia, 84, v => v >= 1 ? 4 : v >= 0.75 ? 3 : v >= 0.4 ? 2 : v > 0 ? 1 : 0) + '</div>' : '')
       + (topMetas.length ? '<div class="card"><div class="card-h"><div class="h2"><i class="fa-solid fa-bullseye" aria-hidden="true"></i> Metas em destaque</div>'
         + '<button class="btn small" data-act="nav" data-r="metas">ver todas <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button></div>'
@@ -6662,9 +6664,9 @@ const CONQUISTAS_DEF = [
     check: () => T('tarefas').some(t => t.concluida) },
   { id:'tarefas_100', icon:'💯', nome:'Centenário', desc:'Conclua 100 tarefas.',
     check: () => T('tarefas').filter(t => t.concluida).length >= 100 },
-  { id:'streak_7', icon:'🔥', nome:'Em chamas', desc:'Streak de 7 em algum hábito.',
+  { id:'streak_7', icon:'🔥', nome:'Em chamas', desc:'Streak de 7 em alguma rotina.',
     check: () => habitosAtivos().some(h => habitoStreak(h).atual >= 7) },
-  { id:'streak_30', icon:'🌟', nome:'Mês sólido', desc:'Streak de 30 em algum hábito.',
+  { id:'streak_30', icon:'🌟', nome:'Mês sólido', desc:'Streak de 30 em alguma rotina.',
     check: () => habitosAtivos().some(h => habitoStreak(h).atual >= 30) },
   { id:'treino_1', icon:'🏋️', nome:'Primeiro treino', desc:'Registre seu primeiro treino.',
     check: () => T('treino_sessoes').length > 0 },
@@ -6786,7 +6788,7 @@ reg('retro', {
       + (ano === anoAtual && hoje().slice(5,7) !== '12' ? '<div class="banner acc tiny" style="margin-bottom:10px">O ano ainda está rolando — estes números crescem até dezembro. <i class="fa-solid fa-face-smile-wink" aria-hidden="true"></i></div>' : '')
       + '<div class="grid4" style="margin-bottom:14px">'
       + kpiHTML('✅ tarefas concluídas', fmtNum(tarefas), '')
-      + kpiHTML('🔁 dias com hábitos', fmtNum(diasComHabito), 'de ' + (ano === anoAtual ? diffDias(ini, hoje()) + 1 : 365))
+      + kpiHTML('🔁 dias com rotinas', fmtNum(diasComHabito), 'de ' + (ano === anoAtual ? diffDias(ini, hoje()) + 1 : 365))
       + kpiHTML('🏃 km corridos', fmtNum(km, 1), corridasAno.length + ' corridas')
       + kpiHTML('🏋️ treinos', fmtNum(treinos), '')
       + kpiHTML('📚 livros concluídos', fmtNum(livros), fmtNum(paginas) + ' páginas')

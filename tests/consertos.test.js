@@ -64,6 +64,66 @@ const DADOS = `
     await p.fill(INP, 'joao@con'); ok(!(await p.$$('#overlays .qa-ac-item')).length, 'F3 e-mail não abre a lista de etiquetas');
     await p.fill(INP, 'x @con'); ok((await p.$$('#overlays .qa-ac-item')).length === 1, '@ depois de espaço abre a lista'); await p.press(INP, 'Enter'); ok(await p.$eval(INP, e => e.value) === 'x @contas ', '@ completa sem comer o espaço');
     await p.context().close();
+  },
+  async function voltar() {
+    const p = await abrir({ rota: 'hoje' }); await ir(p, 'geral'); await ir(p, 'agenda');
+    const pausa = () => p.waitForTimeout(120), abre = (...n) => p.evaluate(n => n.forEach(x => modal('<p class="mx">' + x + '</p>')), n);
+    const est = () => p.evaluate(() => [...document.querySelectorAll('#overlays .mx')].map(e => e.textContent).join() + '|' + location.hash);
+    const volta = async () => { await p.evaluate(() => history.back()); await pausa(); };
+    const casos = { 'juntos (fechar tudo)': () => p.evaluate(() => closeModal(true)), 'um depois do outro': () => p.evaluate(() => { closeModal(); closeModal(); }), 'em dois momentos': async () => { await p.evaluate(() => closeModal()); await p.evaluate(() => closeModal()); } };
+    for (const [nome, fecha] of Object.entries(casos)) {
+      await abre('A', 'B'); await pausa(); await fecha(); await pausa(); ok(await est() === '|#/agenda', 'M5 fechar dois modais ' + nome + ' não muda de tela');
+      await abre('C'); await pausa(); await abre('D'); await pausa(); ok(await est() === 'C,D|#/agenda', 'M5 dois modais novos abertos');
+      await volta(); ok(await est() === 'C|#/agenda', 'M5 Voltar fecha só o de cima (' + await est() + ')');
+      await volta(); ok(await est() === '|#/agenda', 'M5 Voltar fecha o que sobrou, sem sair da tela (' + await est() + ')');
+    }
+    await abre('A', 'B'); await pausa(); await p.evaluate(() => { closeModal(true); modal('<p class="mx">C</p>'); }); await pausa(); ok(await est() === 'C|#/agenda', 'M5 fechar dois e abrir outro no mesmo toque');
+    await volta(); ok(await est() === '|#/agenda', 'M5 e o Voltar fecha esse outro');
+    await abre('A', 'B'); await pausa(); await p.evaluate(() => { closeModal(true); setTimeout(() => modal('<p class="mx">C</p>'), 0); }); await pausa(); ok(await est() === 'C|#/agenda', 'M5 abrir outro logo depois de fechar dois');
+    await volta(); ok(await est() === '|#/agenda', 'M5 e o Voltar fecha esse outro também (' + await est() + ')');
+    await volta(); ok(await est() === '|#/geral', 'M5 sem modal, o Voltar volta uma tela só (' + await est() + ')'); await p.context().close();
+  },
+  async function rotulos() {
+    const p = await abrir({ rota: 'habitos' });
+    const abrirForm = { rotina: () => Actions['hab-edit']({ dataset: { id: 'hQ' } }), projeto: () => projModal({ titulo: 'x', vals: {}, onSave() {} }), area: () => Actions['area-add'](), erro: () => Actions['feedback-open'](),
+      todos: () => editModal({ titulo: 'x', onSave() {}, fields: ['text', 'num', 'money', 'date', 'time', 'ta', 'sel', 'chk', 'cor', 'stars', 'range', 'seg'].map(t => ({ k: t, t, l: 'Campo ' + t, dica: 'dica', opts: [{ v: 'a', t: 'A' }] })) }) };
+    for (const [n, f] of Object.entries(abrirForm)) {
+      await p.evaluate(() => closeModal(true)); await p.evaluate(`(${f})()`); await p.waitForTimeout(60);
+      const r = await p.evaluate(() => { const b = document.querySelector('#overlays .overlay:last-child .box'), ids = [...document.querySelectorAll('[id]')].map(e => e.id);
+        const campos = [...b.querySelectorAll('input,select,textarea')], grupos = [...b.querySelectorAll('[data-cor],[data-stars],[data-seg],#hab-dias')];
+        return { n: campos.length, sem: campos.filter(c => !(c.labels && c.labels.length && c.labels[0].textContent.trim())).map(c => c.name || c.id), semG: grupos.filter(g => !(document.getElementById(g.getAttribute('aria-labelledby')) || {}).textContent).length,
+          orfaos: [...b.querySelectorAll('label[for]')].filter(l => !document.getElementById(l.htmlFor)).length, dup: ids.filter((x, i) => ids.indexOf(x) !== i) }; });
+      ok(r.n > 0 && !r.sem.length && !r.semG && !r.orfaos && !r.dup.length, 'M8 formulário ' + n + ': todo campo tem rótulo ligado a ele ' + JSON.stringify(r));
+    }
+    await p.evaluate(() => { closeModal(true); Actions['hab-edit']({ dataset: { id: 'hQ' } }); }); await p.waitForTimeout(100); await p.locator('#overlays label', { hasText: 'Unidade' }).tap();
+    ok(await p.evaluate(() => document.activeElement.name) === 'unidade', 'M8 tocar no rótulo leva ao campo'); await p.context().close();
+  },
+  ...[360, 390, 430].map(w => async function flutuantes() {
+    const p = await abrir({ w }), cobertos = [], largas = [];
+    if (w === 390) { await (await p.context().newCDPSession(p)).send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: 34 } }); await p.waitForTimeout(60); ok(await p.$eval('#tabbar', e => e.offsetHeight) === 94, '390px com a barra de gestos do aparelho (34px)'); }
+    const rotas = await p.evaluate(() => Object.keys(Views)); // todas as telas
+    for (const r of rotas.concat(['hoje/semana', 'metas/ano', 'metas/fila', 'meta/m1'])) {
+      await p.evaluate(x => { closeModal(true); nav(x); }, r); await p.waitForTimeout(60);
+      const x = await p.evaluate(() => { const m = document.querySelector('#main'); m.scrollTop = m.scrollHeight;
+        const fl = [...document.querySelectorAll('#feedback-fab,.fab-desktop,.fab')].filter(e => e.offsetWidth), baixo = document.querySelector('#tabbar').getBoundingClientRect().top;
+        const bate = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom, R = fl.map(f => f.getBoundingClientRect());
+        const alvos = [...m.querySelectorAll('button,a,input,select,textarea,summary,[data-act]')].filter(e => { const c = e.getBoundingClientRect(); return c.width && c.height; });
+        return { n: fl.length, cob: alvos.filter(e => { const c = e.getBoundingClientRect(); return R.some(f => bate(c, f)) || (c.bottom > baixo && c.top < innerHeight); }).map(e => e.outerHTML.slice(0, 80)), barra: R.some(f => f.bottom > baixo), larg: document.documentElement.scrollWidth > innerWidth || m.scrollWidth > m.clientWidth }; });
+      if (x.cob.length || x.barra || !x.n) cobertos.push(r + ': ' + (x.cob[0] || (x.n ? 'sobre a barra' : 'sem botão'))); if (x.larg) largas.push(r);
+    }
+    ok(!cobertos.length, 'M8 a ' + w + 'px nada fica coberto no fim das ' + rotas.length + ' telas ' + cobertos.join(' | ')); ok(!largas.length, w + 'px sem rolagem horizontal ' + largas.join()); await p.context().close();
+  }),
+  async function textos() {
+    const p = await abrir(), rotas = await p.evaluate(() => Object.keys(Views)), achou = [];
+    for (const r of rotas.concat(['hoje/semana', 'revisao/historico'])) { await ir(p, r); if (/h[áa]bito/i.test(await p.evaluate(() => document.body.innerText + [...document.querySelectorAll('[placeholder],[title],[aria-label]')].map(e => [e.placeholder, e.title, e.getAttribute('aria-label')].join()).join()))) achou.push(r); }
+    ok(!achou.length, 'nenhuma tela diz "hábito" ' + achou.join());
+    await ir(p, 'dashboard'); ok(/rotinas \(7d\)/i.test(await p.innerText('#main')) && /Constância das rotinas/i.test(await p.innerText('#main')), 'Dashboard fala em rotinas');
+    await p.evaluate(() => marcarHabito(byId('habitos', 'hC'))); ok(/Esta rotina é automática — registre uma corrida e ela marca sozinha\./.test(await p.innerText('#toasts')), 'aviso da rotina automática com concordância');
+    ok(await p.evaluate(() => MENU.find(m => m[0] === 'habitos')[2] === 'Rotinas' && Views.habitos.titulo === 'Rotinas'), 'menu e título da tela iguais');
+    const man = JSON.parse(fs.readFileSync(path.join(__dirname, '../manifest.webmanifest'), 'utf8')); ok(!/h[áa]bitos?["\s,]/i.test(JSON.stringify(man).replace(/#\/habitos/g, '')) && man.shortcuts.some(s => s.name === 'Rotinas' && s.url === './#/habitos'), 'atalho do app instalado: Rotinas, mesma rota');
+    await p.evaluate(() => Actions['mt-nova-tarefa']({ dataset: { id: 'm1' } })); const ph = await p.$eval('#overlays .qa-inp', e => e.placeholder);
+    const x = await p.evaluate(t => parseNL(t), ph.replace('ex.: ', '')); ok(x.titulo === 'Marcar consulta' && x.hora === '09:00' && x.estimativa_min === 30 && x.missao && x.vencimento === D, 'o exemplo de "Criar tarefa" da meta funciona como está escrito (' + ph + ')');
+    await p.context().close();
   }];
   const fila = blocos.filter(f => !process.env.SO || f.name === process.env.SO);
   await Promise.all([0, 1, 2].map(async () => { while (fila.length) { const f = fila.shift(); try { await f(); } catch (e) { ok(false, f.name + ' parou: ' + e.message.split('\n').slice(0, 3).join(' ')); } } }));

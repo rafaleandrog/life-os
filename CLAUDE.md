@@ -26,3 +26,4 @@
 - Fechamento da semana e revisão do trimestre (Fase 5): `NODE_PATH=$(npm root -g) node tests/fase5.test.js` (servidor estático na porta 8765). Cobre registro das metas, remarcação das atrasadas, focos da semana, rascunho, histórico e revisão do trimestre.
 - Criar tarefa (Fase 6): `NODE_PATH=$(npm root -g) node tests/fase6.test.js` (servidor estático na porta 8765). Cobre `>meta`, `!missao`, regressões do `parseNL`, botão de adicionar e meta na Triagem.
 - Importar metas (Fase 7): `NODE_PATH=$(npm root -g) node tests/fase7.test.js` (servidor estático na porta 8765). Cobre leitura do arquivo, prévia, gravação, reimportação sem duplicar, desfazer e sincronização.
+- Consertos pontuais: `NODE_PATH=$(npm root -g) node tests/consertos.test.js` (servidor estático na porta 8765). Cobre ícone da rotina importada, texto comum e datas/horas inválidas no `parseNL`, Voltar do celular com dois modais, rótulos dos campos, botões flutuantes e a palavra "rotina" nas telas.
