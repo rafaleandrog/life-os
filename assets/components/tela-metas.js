@@ -29,10 +29,7 @@ function mtLigados(id) {
     rotinas: T('habitos').filter(h => h.meta_id === id && h.ativo !== false),
     tarefas: T('tarefas').filter(t => !t.abandonada && MetasCalc.metaIdDe(t, projetoPorId) === id) };
 }
-function mtTemLigacao(m) {
-  if (mtVinculoAuto(m)) return true;
-  const l = mtLigados(m.id); return !!(l.projetos.length || l.rotinas.length || l.tarefas.length);
-}
+/* "tem algo ligado": a regra é fsTemLigacao, em fechamento-semana.js, uma só para todas as telas */
 /* de onde viria a meta de uma tarefa sem meta própria neste projeto */
 function mtHeranca(projetoId) {
   const p = byId('projetos', projetoId), pai = p && byId('projetos', p.pai_id);
@@ -115,14 +112,14 @@ const mtSemVinculoTxt = 'Uma meta só fica ativa quando tem um projeto, uma roti
 const MT_ST_MSG = { ativa: 'Meta ativada.', fila: 'Meta na fila.', batida: 'Meta batida!', encerrada: 'Meta encerrada. O histórico continua aqui.' };
 function mtMudarStatus(id, status) {
   const m = byId('metas', id); if (!m) return;
-  if (status === 'ativa' && !mtTemLigacao(m)) { mtModalSemLigacao(m); return; }
+  if (status === 'ativa' && !fsTemLigacao(m)) { mtModalSemLigacao(m); return; }
   const patch = { status, concluida: status === 'batida' };
   mtVagaChave({ ...m, ...patch }, saem => mtAplicar(saem.concat({ t: 'metas', id, patch }), MT_ST_MSG[status] + mtSaiuTxt(saem)));
 }
 act('mt-status', el => mtMudarStatus(el.dataset.id, el.dataset.st));
 act('mt-reabrir', el => {
   const m = byId('metas', el.dataset.id); if (!m) return;
-  if (mtTemLigacao(m)) { mtMudarStatus(m.id, 'ativa'); return; }
+  if (fsTemLigacao(m)) { mtMudarStatus(m.id, 'ativa'); return; }
   mtAplicar([{ t: 'metas', id: m.id, patch: { status: 'fila', concluida: false } }], 'Reaberta na fila. ' + mtSemVinculoTxt);
 });
 function mtBotoesCriar(id) {
@@ -327,7 +324,7 @@ act('meta-save', el => {
   const ant = el.dataset.id ? byId('metas', el.dataset.id) : null, stAnt = ant ? MetasCalc.statusDe(ant) : null;
   const v = mtLerForm(ant); if (typeof v === 'string') { mtAviso(v); return; }
   // ativar pede algo ligado. Quem já estava ativa, ou só teve o "batida" desmarcado, não é rebaixada em silêncio
-  const semNada = v.status === 'ativa' && stAnt !== 'ativa' && stAnt !== 'batida' && !mtTemLigacao({ id: ant ? ant.id : '', ...v });
+  const semNada = v.status === 'ativa' && stAnt !== 'ativa' && stAnt !== 'batida' && !fsTemLigacao({ id: ant ? ant.id : '', ...v });
   if (semNada) v.status = 'fila';
   v.concluida = v.status === 'batida';
   mtVagaChave({ ...ant, ...v }, saem => {
@@ -499,7 +496,7 @@ function mtVerHTML(id) {
   const m = byId('metas', id), voltar = '<button class="btn ghost mt-volta" data-act="nav" data-r="metas">' + mtIco('arrow-left') + ' Metas</button>';
   if (!m) return voltar + vazioHTML('Esta meta não existe mais.', 'Ela pode ter sido excluída neste ou em outro aparelho.');
   const st = MetasCalc.statusDe(m), p = metaProgresso(m), simNao = m.tipo === 'sim_nao', un = m.unidade ? ' ' + esc(m.unidade) : '', o = byId('objetivos', m.objetivo_id), tris = (m.trimestres_chave || []).map(Number).sort();
-  const bt = (a, ic, l, x) => '<button class="btn" data-act="' + a + '" data-id="' + m.id + '"' + (x || '') + '>' + mtIco(ic) + ' ' + l + '</button>', temLig = mtTemLigacao(m);
+  const bt = (a, ic, l, x) => '<button class="btn" data-act="' + a + '" data-id="' + m.id + '"' + (x || '') + '>' + mtIco(ic) + ' ' + l + '</button>', temLig = fsTemLigacao(m);
   const dl = [['Objetivo', o ? esc(o.nome) : ''], ['Resultado', simNao ? 'sim ou não' : ''], ['Valor inicial', simNao ? '' : fmtNum(p.inicial, 2) + un], ['Atual', simNao ? '' : p.semDados ? metaSemDadosTxt(m, p) : fmtNum(p.atual, 2) + un],
     ['Alvo', simNao ? '' : fmtNum(p.alvo, 2) + un], ['Prazo', m.prazo ? fmtDataBR(m.prazo) : m.ano ? 'fim de ' + m.ano : 'sem prazo'], ['Ritmo', metaRitmoTxt(m, p)], ['Meta-chave', tris.length ? tris.map(n => n + 'º tri').join(', ') : ''], ['Mentor', esc(m.mentor || '')]]
     .filter(x => x[1]).map(([k, v]) => '<div><dt>' + k + '</dt><dd>' + v + '</dd></div>').join('');
